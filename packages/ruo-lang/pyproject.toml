@@ -2,6 +2,7 @@
 name = "ruo-lang"
 version = "0.1.0"
 description = "JSX language support for Ruo: transform and import hook"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Ruo Lab" }]

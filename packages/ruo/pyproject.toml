@@ -2,6 +2,7 @@
 name = "ruo"
 version = "0.1.0"
 description = "Core primitives, style engine, layout and reconciler for Ruo"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Ruo Lab" }]

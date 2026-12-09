@@ -2,6 +2,7 @@
 name = "ruo-test"
 version = "0.1.0"
 description = "Headless backend and conformance kit for Ruo"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Ruo Lab" }]
