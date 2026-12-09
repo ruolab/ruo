@@ -286,19 +286,19 @@ def run(
     """Mount *element* in a Toga window and start the event loop."""
     backend = TogaBackend()
 
-    class RuoApp(toga.App):
-        def startup(self) -> None:
-            window = toga.MainWindow(title=title, size=size)  # type: ignore[no-untyped-call]
-            self.main_window = window
-            container = toga.Box(style=Pack(direction="column", flex=1))
-            root = Root(backend, container, size=Size(*size))
-            root.render(element)
+    def startup(app: toga.App, **kwargs: Any) -> toga.Widget:
+        window = app.main_window
+        if not isinstance(window, toga.MainWindow):
+            raise RuntimeError("the main window is not available")
+        container = toga.Box(style=Pack(direction="column", flex=1))
+        root = Root(backend, container, size=Size(*size))
+        root.render(element)
 
-            def onResize(current: toga.Window, **kwargs: Any) -> None:
-                root.setSize(Size(current.size.width, current.size.height))
+        def onResize(current: toga.Window, **kwargs: Any) -> None:
+            root.setSize(Size(current.size.width, current.size.height))
 
-            window.on_resize = onResize
-            window.content = container
-            window.show()
+        window.size = size
+        window.on_resize = onResize
+        return container
 
-    RuoApp(formal_name=title, app_id="org.ruolab.ruo").main_loop()
+    toga.App(formal_name=title, app_id="org.ruolab.ruo", startup=startup).main_loop()
