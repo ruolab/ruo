@@ -27,7 +27,7 @@ uv run pytest
 
 ## Branches
 
-- `main` is the release branch: it only receives release merges and tags.
+- `main` is the release branch: it only receives pull requests from `develop`.
 - `develop` is the integration branch: open pull requests against it.
 - Feature branches start from `develop`.
 

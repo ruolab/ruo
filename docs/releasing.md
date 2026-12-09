@@ -37,20 +37,24 @@ Repeat on TestPyPI with environments `testpypi-<package>` if you want dry runs.
 
 ## Release
 
-Releases are cut from `main`, after merging `develop` into it.
+Releases go `develop` → `main` through a pull request, then a tag on `main`.
 
-1. Bump the version in every `packages/*/pyproject.toml`, then refresh the
-   lockfile with `uv lock`.
-2. Commit: `chore: release vX.Y.Z`.
-3. Tag and push:
+1. On `develop`, bump the version in every `packages/*/pyproject.toml` and
+   refresh the lockfile with `uv lock`.
+2. Commit `chore: release vX.Y.Z` and open a PR from `develop` to `main`.
+3. Merge the PR.
+4. On `main`, tag the merge commit and push the tag:
 
    ```bash
+   git checkout main
+   git pull
    git tag vX.Y.Z
-   git push origin main --tags
+   git push origin vX.Y.Z
    ```
 
-4. The `Release` workflow builds every package, checks that the tag matches
+5. The `Release` workflow builds every package, checks that the tag matches
    the package versions, and publishes each package in its own environment.
+   Pushing a tag is the only way to publish to PyPI.
 
 For a dry run, dispatch the workflow manually with target `testpypi`.
 
