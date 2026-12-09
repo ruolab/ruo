@@ -6,10 +6,10 @@ import pytest
 
 MODULES = (
     "runo",
+    "runo.cli",
     "runo_lang",
     "runo_ui",
     "runo_router",
-    "runo_cli",
     "runo_toga",
     "runo_test",
 )

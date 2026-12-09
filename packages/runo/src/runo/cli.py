@@ -1,4 +1,4 @@
-"""Entry point for the `runo` command."""
+"""Command line interface for Runo."""
 
 
 def main() -> None:

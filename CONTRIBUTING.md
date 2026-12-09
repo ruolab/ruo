@@ -21,7 +21,7 @@ Every change must pass:
 ```bash
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy packages tests
+uv run mypy packages tests scripts
 uv run pytest
 ```
 

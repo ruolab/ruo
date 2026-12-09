@@ -21,13 +21,28 @@ pluggable native backends, a file-based router and community UI libraries.
 
 | Path | Purpose |
 | --- | --- |
-| `packages/runo` | Core: elements, reconciler, hooks, style, layout, host protocol |
+| `packages/runo` | Core: elements, reconciler, hooks, style, layout, host protocol, CLI |
 | `packages/runo-lang` | JSX transform and import hook |
 | `packages/runo-ui` | Official components and default theme |
 | `packages/runo-router` | File-based router |
-| `packages/runo-cli` | `runo` command line interface |
 | `packages/runo-toga` | Toga backend |
 | `packages/runo-test` | Headless backend and backend conformance kit |
+
+## Install
+
+Prerequisites (`uv`) with curl:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/runolab/runo/main/install.sh | sh
+```
+
+Once released on PyPI:
+
+```bash
+uvx runo --help
+```
+
+Until then, from a clone: `uv run runo`.
 
 ## Development
 

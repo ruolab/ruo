@@ -20,6 +20,7 @@ jobs:
       - run: uv sync --locked --all-packages --group dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: sh -n install.sh
 
   typecheck:
     runs-on: ubuntu-latest
@@ -29,7 +30,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --all-packages --group dev
-      - run: uv run mypy packages tests
+      - run: uv run mypy packages tests scripts
 
   test:
     strategy:
@@ -51,3 +52,13 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --all-packages --group dev
       - run: uv run pytest
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - run: uv build --all-packages

@@ -15,7 +15,6 @@ runo = { workspace = true }
 runo-lang = { workspace = true }
 runo-ui = { workspace = true }
 runo-router = { workspace = true }
-runo-cli = { workspace = true }
 runo-toga = { workspace = true }
 runo-test = { workspace = true }
 
@@ -39,7 +38,7 @@ select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["packages", "tests"]
+files = ["packages", "tests", "scripts"]
 pretty = true
 
 [tool.pytest.ini_options]
