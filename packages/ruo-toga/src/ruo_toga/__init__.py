@@ -142,15 +142,7 @@ class TogaBackend:
             self._syncText(textBox)
 
     def setFrame(self, node: Any, frame: Frame) -> None:
-        if id(node) in self._textBoxes:
-            return
-        style = getattr(node, "style", None)
-        if not isinstance(style, Pack):
-            return
-        if frame.width > 0:
-            style.width = round(frame.width)
-        if frame.height > 0:
-            style.height = round(frame.height)
+        """Toga owns placement: frames are ignored until the Skia renderer."""
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         fontSize = style.fontSize or 14.0
@@ -189,6 +181,12 @@ class TogaBackend:
         gap = self._px(style.gap)
         if gap is not None:
             pack.gap = int(gap)
+        width = self._px(style.width)
+        if width is not None:
+            pack.width = int(width)
+        height = self._px(style.height)
+        if height is not None:
+            pack.height = int(height)
         if style.flexGrow is not None:
             pack.flex = float(style.flexGrow)
         for edge in _EDGES:
@@ -288,21 +286,19 @@ def run(
     """Mount *element* in a Toga window and start the event loop."""
     backend = TogaBackend()
 
-    def startup(app: toga.App, **kwargs: Any) -> toga.Widget:
-        container = toga.Box(style=Pack(direction="column", flex=1))
-        root = Root(backend, container, size=Size(*size))
-        root.render(element)
+    class RuoApp(toga.App):
+        def startup(self) -> None:
+            window = toga.MainWindow(title=title, size=size)  # type: ignore[no-untyped-call]
+            self.main_window = window
+            container = toga.Box(style=Pack(direction="column", flex=1))
+            root = Root(backend, container, size=Size(*size))
+            root.render(element)
 
-        def onResize(window: toga.Window, **kwargs: Any) -> None:
-            current = window.size
-            root.setSize(Size(current.width, current.height))
+            def onResize(current: toga.Window, **kwargs: Any) -> None:
+                root.setSize(Size(current.size.width, current.size.height))
 
-        window = app.main_window
-        if not isinstance(window, toga.Window):
-            raise RuntimeError("the main window is not available")
-        window.size = size
-        window.on_resize = onResize
-        return container
+            window.on_resize = onResize
+            window.content = container
+            window.show()
 
-    app = toga.App(formal_name=title, app_id="org.ruolab.ruo", startup=startup)
-    app.main_loop()
+    RuoApp(formal_name=title, app_id="org.ruolab.ruo").main_loop()

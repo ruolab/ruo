@@ -225,10 +225,19 @@ class Root:
 # -- reconciliation ---------------------------------------------------------
 
 
+def _styleProp(props: Mapping[str, Any]) -> Style | None:
+    style = props.get("style")
+    if isinstance(style, Mapping):
+        return Style(**style)
+    return style if isinstance(style, Style) else None
+
+
 def _hostProps(element: Element) -> Mapping[str, Any]:
-    if "key" not in element.props:
-        return element.props
-    return {name: value for name, value in element.props.items() if name != "key"}
+    props = {name: value for name, value in element.props.items() if name != "key"}
+    style = _styleProp(props)
+    if style is not None:
+        props["style"] = style
+    return props
 
 
 def _instanceKey(instance: Instance) -> str | int | None:
@@ -429,8 +438,8 @@ def _placeChildren(
 def _elementStyle(props: Mapping[str, Any], styles: StyleSheet) -> Style:
     className = props.get("className")
     resolved = styles.resolve(className if isinstance(className, str) else None)
-    style = props.get("style")
-    if isinstance(style, Style):
+    style = _styleProp(props)
+    if style is not None:
         return mergeStyles(resolved, style)
     return resolved
 

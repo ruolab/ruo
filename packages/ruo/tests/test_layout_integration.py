@@ -74,3 +74,12 @@ def test_absolute_child_is_positioned() -> None:
     child = view.children[0]
     assert isinstance(child, Node)
     assert child.frame == Frame(160, 70, 30, 20)
+
+
+def test_style_mapping_from_jsx_is_applied() -> None:
+    root, container = makeRoot()
+    root.render(View(style={"padding": 10, "height": 40}))
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 40)
+    assert view.props["style"] == Style(padding=10, height=40)
