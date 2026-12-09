@@ -1,8 +1,11 @@
 #!/bin/sh
-# Install the prerequisites for Ruo: uv, which manages Python on demand.
+# Install Ruo (and its prerequisites) from PyPI.
 #
 # Usage:
 #   curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | sh
+#
+# Pin a release:
+#   curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | RUO_VERSION=0.1.0 sh
 set -eu
 
 PATH="$HOME/.local/bin:$PATH"
@@ -18,7 +21,15 @@ if ! command -v uv >/dev/null 2>&1; then
     exit 1
 fi
 
-uv --version
+if [ -n "${RUO_VERSION:-}" ]; then
+    package="ruo==${RUO_VERSION}"
+else
+    package="ruo"
+fi
+
+echo "Installing ${package}..."
+uv tool install --force "$package"
+
 echo
-echo "Ruo prerequisites are ready."
-echo "Next: uvx ruo --help"
+echo "Ruo installed. Run 'ruo --help' to get started."
+echo "If 'ruo' is not found, add $HOME/.local/bin to your PATH."

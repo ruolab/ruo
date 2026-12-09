@@ -30,19 +30,19 @@ pluggable native backends, a file-based router and community UI libraries.
 
 ## Install
 
-Prerequisites (`uv`) with curl:
-
 ```bash
 curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | sh
+ruo --help
 ```
 
-Once released on PyPI:
+The script installs `uv` if needed, then the latest `ruo` release. To pin a
+version:
 
 ```bash
-uvx ruo --help
+curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | RUO_VERSION=0.1.0 sh
 ```
 
-Until then, from a clone: `uv run ruo`.
+Or run it without installing: `uvx ruo --help`.
 
 ## Development
 

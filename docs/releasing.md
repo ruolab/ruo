@@ -57,6 +57,10 @@ dispatch with an explicit package list, for example
 ## Install script
 
 `install.sh` is served from
-`https://raw.githubusercontent.com/ruolab/ruo/main/install.sh` and only
-installs prerequisites (`uv`). It does not install Ruo itself: `uvx ruo`
-runs the CLI on demand.
+`https://raw.githubusercontent.com/ruolab/ruo/main/install.sh`. It installs
+`uv` if missing, then the latest `ruo` release as a uv tool. Pin a release
+with `RUO_VERSION`:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | RUO_VERSION=0.1.0 sh
+```
