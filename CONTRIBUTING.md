@@ -30,14 +30,18 @@ uv run pytest
 - `main` is the release branch: it only receives pull requests from `develop`.
 - `develop` is the integration branch: open pull requests against it.
 - Feature branches start from `develop`.
-- Pull requests are opened, reviewed and merged on GitHub, never merged locally.
-- Every pull request links an issue (`Closes #123`).
+- Nothing is pushed directly to `main` or `develop`: every change goes through
+  a pull request.
 
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`,
   `fix:`, `docs:`, `refactor:`, `test:`, `chore:`.
 - One logical change per commit, one topic per pull request.
+- Every pull request links an issue (`Refs #123`). `Closes #123` only closes the
+  issue automatically when merged into `main`, so issues linked from `develop`
+  pull requests are closed at release time.
+- Pull requests are opened, reviewed and merged on GitHub, never merged locally.
 - Add or update tests with the change.
 - Describe the motivation in the pull request, not only the diff.
 
