@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as expected
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please search existing issues first.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Code snippet or repository link that reproduces the issue.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback / logs
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Runo version / commit
+      placeholder: "0.0.0 or git SHA"
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options:
+        - toga
+        - headless (runo-test)
+        - other
+        - not applicable
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and anything relevant.
+      placeholder: "Linux, Python 3.13.15"
+    validations:
+      required: true

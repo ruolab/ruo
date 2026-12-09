@@ -1,0 +1,34 @@
+name: Feature request
+description: Propose an API, a component, or a behavior
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that Runo makes hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: API sketch, component name, or behavior.
+      render: python
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - core (elements, style, layout, hooks)
+        - jsx / language
+        - ui components
+        - router
+        - cli / tooling
+        - backend
+        - docs
