@@ -1,0 +1,392 @@
+"""Reconciler, instances, hooks and the root scheduler."""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from ruo.element import Component, Element, normalizeChildren
+from ruo.host import HostConfig
+
+__all__ = ["Root", "useEffect", "useState"]
+
+_MAX_PASSES = 50
+
+
+# -- hook storage -----------------------------------------------------------
+
+
+@dataclass
+class _StateHook:
+    value: Any
+
+
+@dataclass
+class _EffectHook:
+    deps: tuple[Any, ...] | None
+    effect: Callable[[], Callable[[], None] | None]
+    cleanup: Callable[[], None] | None = None
+
+
+_Hook = _StateHook | _EffectHook
+
+
+# -- instances --------------------------------------------------------------
+
+
+@dataclass
+class ComponentInstance:
+    """State of a mounted component function."""
+
+    component: Component
+    props: Mapping[str, Any]
+    children: tuple[Element | str, ...]
+    root: Root
+    hostParent: Any
+    hostParentKind: str | None
+    key: str | int | None
+    hooks: list[_Hook] = field(default_factory=list)
+    hookIndex: int = 0
+    mounted: list[Instance] = field(default_factory=list)
+
+
+@dataclass
+class HostInstance:
+    """State of a mounted host component."""
+
+    kind: str
+    node: Any
+    props: Mapping[str, Any]
+    parent: Any
+    key: str | int | None
+    mounted: list[Instance] = field(default_factory=list)
+
+
+@dataclass
+class TextInstance:
+    """State of a mounted text node."""
+
+    node: Any
+    text: str
+    parent: Any
+
+
+Instance = HostInstance | ComponentInstance | TextInstance
+
+
+# -- hooks ------------------------------------------------------------------
+
+_currentComponent: ComponentInstance | None = None
+
+
+def _requireComponent() -> ComponentInstance:
+    if _currentComponent is None:
+        raise RuntimeError("hooks can only be called inside a component")
+    return _currentComponent
+
+
+def useState(initial: Any) -> tuple[Any, Callable[[Any], None]]:
+    """Return the current state and a setter that re-renders the tree."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        instance.hooks.append(_StateHook(initial))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _StateHook):
+        raise RuntimeError("hook order changed between renders")
+    return hook.value, functools.partial(_setState, instance, index)
+
+
+def _setState(instance: ComponentInstance, index: int, value: Any) -> None:
+    hook = instance.hooks[index]
+    if not isinstance(hook, _StateHook):
+        raise RuntimeError("hook order changed between renders")
+    hook.value = value
+    instance.root.scheduleUpdate()
+
+
+def useEffect(
+    effect: Callable[[], Callable[[], None] | None],
+    deps: Sequence[Any] | None = None,
+) -> None:
+    """Run *effect* after commit; re-run it when *deps* change."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    newDeps = None if deps is None else tuple(deps)
+
+    if index == len(instance.hooks):
+        newHook = _EffectHook(newDeps, effect)
+        instance.hooks.append(newHook)
+        instance.root.pendingEffects.append((instance, newHook))
+        return
+
+    hook: _Hook = instance.hooks[index]
+    if not isinstance(hook, _EffectHook):
+        raise RuntimeError("hook order changed between renders")
+    hook.effect = effect
+    changed = newDeps is None or hook.deps != newDeps
+    hook.deps = newDeps
+    if changed:
+        instance.root.pendingEffects.append((instance, hook))
+
+
+# -- root scheduler ---------------------------------------------------------
+
+
+class Root:
+    """Owns the mounted tree and drives re-renders."""
+
+    def __init__(self, host: HostConfig, container: Any) -> None:
+        self.host = host
+        self.container = container
+        self.pendingEffects: list[tuple[ComponentInstance, _EffectHook]] = []
+        self._element: Element | str | None = None
+        self._instance: Instance | None = None
+        self._rendering = False
+        self._dirty = False
+
+    def render(self, element: Element | str) -> None:
+        """Mount or update the root element."""
+        self._element = element
+        self._flush()
+
+    def scheduleUpdate(self) -> None:
+        """Request a new render pass."""
+        self._dirty = True
+        if not self._rendering:
+            self._flush()
+
+    def _flush(self) -> None:
+        if self._rendering or self._element is None:
+            self._dirty = True
+            return
+        self._rendering = True
+        try:
+            for _ in range(_MAX_PASSES):
+                self._instance = _reconcile(
+                    self.container, None, self._instance, self._element, self
+                )
+                self._runEffects()
+                if not self._dirty:
+                    return
+                self._dirty = False
+            raise RuntimeError("too many re-renders: a component keeps updating state")
+        finally:
+            self._rendering = False
+
+    def _runEffects(self) -> None:
+        while self.pendingEffects:
+            _, hook = self.pendingEffects.pop(0)
+            if hook.cleanup is not None:
+                hook.cleanup()
+                hook.cleanup = None
+            result = hook.effect()
+            hook.cleanup = result if callable(result) else None
+
+
+# -- reconciliation ---------------------------------------------------------
+
+
+def _hostProps(element: Element) -> Mapping[str, Any]:
+    if "key" not in element.props:
+        return element.props
+    return {name: value for name, value in element.props.items() if name != "key"}
+
+
+def _instanceKey(instance: Instance) -> str | int | None:
+    if isinstance(instance, (HostInstance, ComponentInstance)):
+        return instance.key
+    return None
+
+
+def _nodes(instance: Instance) -> list[Any]:
+    if isinstance(instance, (HostInstance, TextInstance)):
+        return [instance.node]
+    return [node for child in instance.mounted for node in _nodes(child)]
+
+
+def _unmount(instance: Instance, root: Root) -> None:
+    if isinstance(instance, ComponentInstance):
+        for child in instance.mounted:
+            _unmount(child, root)
+        for hook in instance.hooks:
+            if isinstance(hook, _EffectHook) and hook.cleanup is not None:
+                hook.cleanup()
+                hook.cleanup = None
+        return
+    if isinstance(instance, HostInstance):
+        for child in instance.mounted:
+            _unmount(child, root)
+    root.host.removeChild(instance.parent, instance.node)
+
+
+def _reconcile(
+    parentNode: Any,
+    parentKind: str | None,
+    instance: Instance | None,
+    element: Element | str,
+    root: Root,
+) -> Instance:
+    if isinstance(element, str):
+        if parentKind != "Text":
+            raise TypeError("text children must be inside <Text>")
+        if isinstance(instance, TextInstance):
+            if instance.text != element:
+                root.host.updateText(instance.node, element)
+                instance.text = element
+            return instance
+        if instance is not None:
+            _unmount(instance, root)
+        node = root.host.createText(element)
+        root.host.appendChild(parentNode, node)
+        return TextInstance(node, element, parentNode)
+
+    key = element.key
+
+    if isinstance(element.type, Component):
+        if (
+            isinstance(instance, ComponentInstance)
+            and instance.component is element.type
+            and instance.key == key
+        ):
+            instance.props = element.props
+            instance.children = element.children
+            _renderComponent(instance)
+            return instance
+        if instance is not None:
+            _unmount(instance, root)
+        return _mountComponent(parentNode, parentKind, element, root)
+
+    if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
+        props = _hostProps(element)
+        root.host.updateInstance(instance.node, props, instance.props)
+        instance.props = props
+        instance.mounted = _reconcileChildren(
+            instance.node, instance.kind, instance.mounted, element.children, root
+        )
+        return instance
+
+    if instance is not None:
+        _unmount(instance, root)
+    return _mountHost(parentNode, element, root)
+
+
+def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
+    if not isinstance(element.type, str):
+        raise TypeError("expected a host component")
+    props = _hostProps(element)
+    node = root.host.createInstance(element.type, props)
+    root.host.appendChild(parentNode, node)
+    instance = HostInstance(element.type, node, props, parentNode, element.key)
+    instance.mounted = _reconcileChildren(node, element.type, [], element.children, root)
+    return instance
+
+
+def _mountComponent(
+    parentNode: Any, parentKind: str | None, element: Element, root: Root
+) -> ComponentInstance:
+    if not isinstance(element.type, Component):
+        raise TypeError("expected a component")
+    instance = ComponentInstance(
+        element.type,
+        element.props,
+        element.children,
+        root,
+        parentNode,
+        parentKind,
+        element.key,
+    )
+    _renderComponent(instance)
+    return instance
+
+
+def _renderComponent(instance: ComponentInstance) -> None:
+    global _currentComponent
+    instance.hookIndex = 0
+    previous = _currentComponent
+    _currentComponent = instance
+    try:
+        props = {name: value for name, value in instance.props.items() if name != "key"}
+        if instance.children:
+            props["children"] = instance.children
+        output = instance.component.fn(**props)
+    finally:
+        _currentComponent = previous
+    children = normalizeChildren(output)
+    instance.mounted = _reconcileChildren(
+        instance.hostParent,
+        instance.hostParentKind,
+        instance.mounted,
+        children,
+        instance.root,
+    )
+
+
+def _reconcileChildren(
+    parentNode: Any,
+    parentKind: str | None,
+    old: list[Instance],
+    elements: tuple[Element | str, ...],
+    root: Root,
+) -> list[Instance]:
+    keyed: dict[str | int, Instance] = {}
+    unkeyed: list[Instance] = []
+    oldIndex: dict[int, int] = {}
+    for index, instance in enumerate(old):
+        oldIndex[id(instance)] = index
+        key = _instanceKey(instance)
+        if key is None:
+            unkeyed.append(instance)
+        else:
+            keyed[key] = instance
+
+    nextUnkeyed = 0
+    result: list[Instance] = []
+    for element in elements:
+        key = element.key if isinstance(element, Element) else None
+        match: Instance | None
+        if key is not None:
+            match = keyed.pop(key, None)
+        elif nextUnkeyed < len(unkeyed):
+            match = unkeyed[nextUnkeyed]
+            nextUnkeyed += 1
+        else:
+            match = None
+        result.append(_reconcile(parentNode, parentKind, match, element, root))
+
+    for leftover in keyed.values():
+        _unmount(leftover, root)
+    for leftover in unkeyed[nextUnkeyed:]:
+        _unmount(leftover, root)
+
+    _placeChildren(parentNode, oldIndex, result, root)
+    return result
+
+
+def _placeChildren(
+    parentNode: Any,
+    oldIndex: Mapping[int, int],
+    instances: Sequence[Instance],
+    root: Root,
+) -> None:
+    """Reorder children only when the new order is not a prefix-preserving one."""
+    seenNew = False
+    last = -1
+    for instance in instances:
+        index = oldIndex.get(id(instance))
+        if index is None:
+            seenNew = True
+        elif seenNew or index < last:
+            break
+        else:
+            last = index
+    else:
+        return
+
+    for instance in instances:
+        for node in _nodes(instance):
+            root.host.appendChild(parentNode, node)
