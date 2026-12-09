@@ -23,6 +23,9 @@ dependencies = [
     "ruo-toga>=0.1.0",
     "ruo-ui>=0.1.0",
 ]
+
+[dependency-groups]
+dev = ["ruo-test>=0.1.0"]
 """,
     "README.md": """\
 # __APP_NAME__
