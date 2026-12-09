@@ -30,19 +30,23 @@ pluggable native backends, a file-based router and community UI libraries.
 
 ## Install
 
+Prerequisites with curl:
+
 ```bash
 curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | sh
-ruo --help
 ```
 
-The script installs `uv` if needed, then the latest `ruo` release. To pin a
-version:
+Platform toolchains are only detected when requested:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | RUO_VERSION=0.1.0 sh
+curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | sh -s -- --android
 ```
 
-Or run it without installing: `uvx ruo --help`.
+Then run the CLI without installing it:
+
+```bash
+uvx ruo --help
+```
 
 ## Development
 
