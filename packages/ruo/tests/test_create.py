@@ -1,0 +1,64 @@
+"""Tests for the application scaffolder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ruo.cli import main
+from ruo.create import createApp
+
+
+def test_create_app(tmp_path: Path) -> None:
+    directory = createApp(tmp_path / "demo")
+    assert (directory / "pyproject.toml").read_text().startswith('[project]\nname = "demo"')
+    assert (directory / "app" / "index.py").is_file()
+    assert (directory / "app" / "about.py").is_file()
+    assert (directory / "app" / "_layout.py").is_file()
+    assert "app/index.py" in (directory / "README.md").read_text()
+
+
+def test_create_app_in_existing_empty_directory(tmp_path: Path) -> None:
+    target = tmp_path / "demo"
+    target.mkdir()
+    assert createApp(target) == target
+
+
+def test_refuses_non_empty_directory(tmp_path: Path) -> None:
+    target = tmp_path / "demo"
+    target.mkdir()
+    (target / "keep.txt").write_text("user work")
+    with pytest.raises(FileExistsError):
+        createApp(target)
+    assert (target / "keep.txt").read_text() == "user work"
+
+
+def test_refuses_file_target(tmp_path: Path) -> None:
+    target = tmp_path / "demo"
+    target.write_text("x")
+    with pytest.raises(FileExistsError):
+        createApp(target)
+
+
+def test_invalid_name(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        createApp(tmp_path / "demo", name="bad name")
+
+
+def test_template_apps_are_valid_jsx(tmp_path: Path) -> None:
+    pytest.importorskip("ruo_lang")
+    from ruo_lang.transform import transform
+
+    directory = createApp(tmp_path / "demo")
+    for path in sorted((directory / "app").rglob("*.py")):
+        source = path.read_text()
+        compile(transform(source, str(path)), str(path), "exec")
+
+
+def test_cli_create(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(["create", str(tmp_path / "demo")])
+    output = capsys.readouterr().out
+    assert "Created" in output
+    assert "ruo start" in output
+    assert (tmp_path / "demo" / "app" / "index.py").is_file()
