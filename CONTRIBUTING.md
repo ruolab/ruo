@@ -30,6 +30,8 @@ uv run pytest
 - `main` is the release branch: it only receives pull requests from `develop`.
 - `develop` is the integration branch: open pull requests against it.
 - Feature branches start from `develop`.
+- Pull requests are opened, reviewed and merged on GitHub, never merged locally.
+- Every pull request links an issue (`Closes #123`).
 
 ## Commits and pull requests
 
