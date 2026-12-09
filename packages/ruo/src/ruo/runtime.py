@@ -231,6 +231,11 @@ def _hostProps(element: Element) -> Mapping[str, Any]:
     return {name: value for name, value in element.props.items() if name != "key"}
 
 
+def _sameComponent(old: Component, new: Component) -> bool:
+    """Match components across module reloads by their stable identity."""
+    return old is new or old.id == new.id
+
+
 def _instanceKey(instance: Instance) -> str | int | None:
     if isinstance(instance, (HostInstance, ComponentInstance)):
         return instance.key
@@ -284,9 +289,10 @@ def _reconcile(
     if isinstance(element.type, Component):
         if (
             isinstance(instance, ComponentInstance)
-            and instance.component is element.type
             and instance.key == key
+            and _sameComponent(instance.component, element.type)
         ):
+            instance.component = element.type
             instance.props = element.props
             instance.children = element.children
             _renderComponent(instance)
