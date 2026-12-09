@@ -1,6 +1,6 @@
 [project]
 name = "runo-toga"
-version = "0.0.0"
+version = "0.1.0"
 description = "Toga backend for Runo"
 requires-python = ">=3.12"
 license = "MIT"

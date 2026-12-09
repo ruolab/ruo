@@ -1,6 +1,6 @@
 [project]
 name = "runo-lang"
-version = "0.0.0"
+version = "0.1.0"
 description = "JSX language support for Runo: transform and import hook"
 requires-python = ">=3.12"
 license = "MIT"

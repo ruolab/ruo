@@ -1,6 +1,6 @@
 [project]
 name = "runo"
-version = "0.0.0"
+version = "0.1.0"
 description = "Core primitives, style engine, layout and reconciler for Runo"
 requires-python = ">=3.12"
 license = "MIT"

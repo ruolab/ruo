@@ -801,12 +801,12 @@ wheels = [
 
 [[package]]
 name = "runo"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo" }
 
 [[package]]
 name = "runo-lang"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo-lang" }
 dependencies = [
     { name = "runo" },
@@ -817,7 +817,7 @@ requires-dist = [{ name = "runo", editable = "packages/runo" }]
 
 [[package]]
 name = "runo-router"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo-router" }
 dependencies = [
     { name = "runo" },
@@ -828,7 +828,7 @@ requires-dist = [{ name = "runo", editable = "packages/runo" }]
 
 [[package]]
 name = "runo-test"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo-test" }
 dependencies = [
     { name = "runo" },
@@ -839,7 +839,7 @@ requires-dist = [{ name = "runo", editable = "packages/runo" }]
 
 [[package]]
 name = "runo-toga"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo-toga" }
 dependencies = [
     { name = "runo" },
@@ -859,7 +859,7 @@ provides-extras = ["toga"]
 
 [[package]]
 name = "runo-ui"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "packages/runo-ui" }
 dependencies = [
     { name = "runo" },
