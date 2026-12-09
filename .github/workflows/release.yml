@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Where to publish
+        description: What to do
         type: choice
-        options: [testpypi, pypi]
+        options: [testpypi, build]
         default: testpypi
       packages:
         description: Comma-separated packages to publish (empty = all)
@@ -72,7 +72,7 @@ jobs:
           skip-existing: true
 
   publish-pypi:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     strategy:

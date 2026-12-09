@@ -1,7 +1,9 @@
 # Releasing
 
 Ruo uses a single release train: every workspace package shares the same
-version and is published together when a `vX.Y.Z` tag is pushed.
+version and is published together when a `vX.Y.Z` tag is pushed. Publishing to
+PyPI only happens from a tag; manual dispatches are limited to TestPyPI dry
+runs and builds.
 
 ## One-time setup
 
@@ -34,6 +36,8 @@ Packages: `ruo`, `ruo-lang`, `ruo-ui`, `ruo-router`, `ruo-toga`, `ruo-test`.
 Repeat on TestPyPI with environments `testpypi-<package>` if you want dry runs.
 
 ## Release
+
+Releases are cut from `main`, after merging `develop` into it.
 
 1. Bump the version in every `packages/*/pyproject.toml`, then refresh the
    lockfile with `uv lock`.

@@ -25,6 +25,12 @@ uv run mypy packages tests scripts
 uv run pytest
 ```
 
+## Branches
+
+- `main` is the release branch: it only receives release merges and tags.
+- `develop` is the integration branch: open pull requests against it.
+- Feature branches start from `develop`.
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`,
