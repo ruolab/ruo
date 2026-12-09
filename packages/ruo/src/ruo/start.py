@@ -45,9 +45,7 @@ def snapshot(root: Path) -> dict[Path, int]:
 
 def changedFiles(before: Mapping[Path, int], after: Mapping[Path, int]) -> list[Path]:
     """Return the files added, removed or modified between two snapshots."""
-    return sorted(
-        path for path in set(before) | set(after) if before.get(path) != after.get(path)
-    )
+    return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
 
 def purgeModules(root: Path) -> None:
