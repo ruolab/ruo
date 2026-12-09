@@ -1,0 +1,123 @@
+"""Tests for the shared layout engine."""
+
+from __future__ import annotations
+
+import math
+
+from ruo.layout import Box, Frame, Size, layout
+from ruo.style import Style
+
+
+def measure(text: str, style: Style, maxWidth: float) -> Size:
+    width = len(text) * 10.0
+    if maxWidth > 0:
+        width = min(width, maxWidth)
+        lines = max(1, math.ceil(len(text) * 10.0 / maxWidth))
+    else:
+        lines = 1
+    return Size(width, lines * 20.0)
+
+
+def run(root: Box, width: float = 200, height: float = 100) -> None:
+    layout(root, Size(width, height), measure)
+
+
+def frameOf(box: Box) -> Frame:
+    assert box.frame is not None
+    return box.frame
+
+
+def test_column_stack_with_padding() -> None:
+    root = Box(
+        Style(width=200, height=100, padding=10),
+        children=[Box(Style(height=30)), Box(Style(height=20))],
+    )
+    run(root)
+    assert root.frame == Frame(0, 0, 200, 100)
+    first, second = root.children
+    assert first.frame == Frame(10, 10, 180, 30)
+    assert second.frame == Frame(10, 40, 180, 20)
+
+
+def test_row_with_gap() -> None:
+    root = Box(
+        Style(width=200, flexDirection="row", gap=10),
+        children=[Box(Style(width=50, height=10)), Box(Style(width=50, height=10))],
+    )
+    run(root)
+    first, second = root.children
+    assert first.frame == Frame(0, 0, 50, 10)
+    assert second.frame == Frame(60, 0, 50, 10)
+
+
+def test_row_grow() -> None:
+    root = Box(
+        Style(width=200, flexDirection="row"),
+        children=[Box(Style(width=50, flexGrow=1)), Box(Style(width=50, flexGrow=1))],
+    )
+    run(root)
+    assert [frameOf(child).width for child in root.children] == [100, 100]
+
+
+def test_space_between() -> None:
+    root = Box(
+        Style(width=200, flexDirection="row", justifyContent="space-between"),
+        children=[Box(Style(width=50)), Box(Style(width=50))],
+    )
+    run(root)
+    assert frameOf(root.children[0]).x == 0
+    assert frameOf(root.children[1]).x == 150
+
+
+def test_align_center_in_column() -> None:
+    root = Box(Style(width=200, alignItems="center"), children=[Box(Style(width=50, height=10))])
+    run(root)
+    assert root.children[0].frame == Frame(75, 0, 50, 10)
+
+
+def test_text_intrinsic_width() -> None:
+    root = Box(Style(width=200, alignItems="flex-start"), children=[Box(text="Hello")])
+    run(root)
+    assert root.children[0].frame == Frame(0, 0, 50, 20)
+
+
+def test_grid_columns() -> None:
+    root = Box(
+        Style(width=200, display="grid", gridTemplateColumns="1fr 1fr", gap=10),
+        children=[Box(Style(height=20)), Box(Style(height=30)), Box(Style(height=10))],
+    )
+    run(root)
+    first, second, third = root.children
+    assert first.frame == Frame(0, 0, 100, 20)
+    assert second.frame == Frame(110, 0, 100, 30)
+    assert third.frame == Frame(0, 40, 100, 10)
+
+
+def test_absolute_and_fixed() -> None:
+    root = Box(
+        Style(width=200, height=100),
+        children=[
+            Box(Style(position="absolute", right=10, bottom=10, width=30, height=20)),
+            Box(Style(position="fixed", left=5, top=5, width=30, height=20)),
+        ],
+    )
+    run(root)
+    absolute, fixed = root.children
+    assert absolute.frame == Frame(160, 70, 30, 20)
+    assert fixed.frame == Frame(5, 5, 30, 20)
+
+
+def test_percentage_and_margin() -> None:
+    root = Box(Style(width=200), children=[Box(Style(width="50%", height=10, margin=10))])
+    run(root)
+    assert root.children[0].frame == Frame(10, 10, 100, 10)
+
+
+def test_display_none_is_skipped() -> None:
+    root = Box(
+        Style(width=100),
+        children=[Box(Style(display="none", height=50)), Box(Style(height=10))],
+    )
+    run(root)
+    assert frameOf(root.children[0]) == Frame(0, 0, 0, 0)
+    assert frameOf(root.children[1]).y == 0
