@@ -8,7 +8,7 @@ most useful.
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/runo-lab/runo.git
+git clone https://github.com/runolab/runo.git
 cd runo
 uv sync
 uv run pre-commit install

@@ -10,7 +10,7 @@ latest commit on `main` is the only supported state.
 Please do **not** open a public issue for security problems.
 
 Use GitHub's private vulnerability reporting:
-[Security advisories](https://github.com/runo-lab/runo/security/advisories/new)
+[Security advisories](https://github.com/runolab/runo/security/advisories/new)
 (if unavailable, contact a maintainer privately on GitHub).
 
 Include:
