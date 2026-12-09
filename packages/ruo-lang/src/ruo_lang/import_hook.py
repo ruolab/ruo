@@ -55,9 +55,15 @@ class JsxFinder(importlib.abc.MetaPathFinder):
         spec.loader = JsxLoader(origin)
         return spec
 
+    def loaderFor(self, path: str | Path) -> JsxLoader | None:
+        """Return a JSX loader when *path* is under the hooked roots."""
+        resolved = Path(path).resolve()
+        if any(resolved.is_relative_to(root) for root in self.roots):
+            return JsxLoader(str(resolved))
+        return None
+
     def _is_under_roots(self, origin: str) -> bool:
-        path = Path(origin).resolve()
-        return any(path.is_relative_to(root) for root in self.roots)
+        return self.loaderFor(origin) is not None
 
 
 def install(roots: Sequence[str | Path] | None = None) -> JsxFinder:
