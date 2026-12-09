@@ -9,11 +9,12 @@ version and is published together when a `vX.Y.Z` tag is pushed.
 
 Each package publishes through its own environment, because PyPI rejects two
 pending trusted publishers with identical GitHub configuration (owner,
-repository, workflow, environment). Create them in `Settings > Environments`:
+repository, workflow, environment). Environments in `Settings > Environments`:
 
-- `pypi-ruo`, `pypi-ruo-lang`, `pypi-ruo-ui`, `pypi-ruo-router`,
-  `pypi-ruo-toga`, `pypi-ruo-test`
-- `testpypi-ruo`, ... for dry runs
+- `pypi` for `ruo` (the core package)
+- `pypi-ruo-lang`, `pypi-ruo-ui`, `pypi-ruo-router`, `pypi-ruo-toga`,
+  `pypi-ruo-test` for the other packages
+- `testpypi-<package>` for dry runs
 
 Add required reviewers or a wait timer there if you want a manual gate.
 
@@ -26,7 +27,7 @@ OIDC (`id-token: write`). For each package, add a trusted publisher on PyPI
 - owner: `ruolab`
 - repository: `ruo`
 - workflow: `release.yml`
-- environment: `pypi-<package>`
+- environment: `pypi` for `ruo`, `pypi-<package>` for the others
 
 Packages: `ruo`, `ruo-lang`, `ruo-ui`, `ruo-router`, `ruo-toga`, `ruo-test`.
 

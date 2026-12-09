@@ -71,8 +71,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [ruo, ruo-lang, ruo-ui, ruo-router, ruo-toga, ruo-test]
-    environment: pypi-${{ matrix.package }}
+        include:
+          - package: ruo
+            environment: pypi
+          - package: ruo-lang
+            environment: pypi-ruo-lang
+          - package: ruo-ui
+            environment: pypi-ruo-ui
+          - package: ruo-router
+            environment: pypi-ruo-router
+          - package: ruo-toga
+            environment: pypi-ruo-toga
+          - package: ruo-test
+            environment: pypi-ruo-test
+    environment: ${{ matrix.environment }}
     permissions:
       id-token: write
     steps:
