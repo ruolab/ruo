@@ -9,7 +9,7 @@ from typing import Any
 
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
-from ruo.layout import Box, Size, layout
+from ruo.layout import Box, Frame, Size, layout
 from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
 
 __all__ = ["Root", "useEffect", "useState"]
@@ -216,6 +216,15 @@ class Root:
             children=boxes,
         )
         layout(rootBox, self.size, self.host.measureText, self.theme)
+        if len(rootBox.children) == 1:
+            screen = rootBox.children[0]
+            if screen.frame is not None and screen.style.height is None:
+                screen.frame = Frame(
+                    screen.frame.x,
+                    screen.frame.y,
+                    max(screen.frame.width, self.size.width),
+                    self.size.height,
+                )
         for box in _iterBoxes(rootBox):
             node = nodes.get(id(box))
             if node is not None and box.frame is not None:

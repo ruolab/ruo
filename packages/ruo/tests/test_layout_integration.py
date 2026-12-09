@@ -74,3 +74,19 @@ def test_absolute_child_is_positioned() -> None:
     child = view.children[0]
     assert isinstance(child, Node)
     assert child.frame == Frame(160, 70, 30, 20)
+
+
+def test_screen_fills_the_viewport() -> None:
+    root, container = makeRoot()
+    root.render(View())
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 100)
+
+
+def test_screen_keeps_an_explicit_height() -> None:
+    root, container = makeRoot()
+    root.render(View(style=Style(height=30)))
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 30)
