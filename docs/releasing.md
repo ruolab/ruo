@@ -50,6 +50,10 @@ Repeat on TestPyPI with environments `testpypi-<package>` if you want dry runs.
 
 For a dry run, dispatch the workflow manually with target `testpypi`.
 
+For a partial release (PyPI limits pending publishers to 3 at a time),
+dispatch with an explicit package list, for example
+`packages=ruo,ruo-lang,ruo-ui`.
+
 ## Install script
 
 `install.sh` is served from

@@ -10,6 +10,11 @@ on:
         type: choice
         options: [testpypi, pypi]
         default: testpypi
+      packages:
+        description: Comma-separated packages to publish (empty = all)
+        type: string
+        default: ""
+        required: false
 
 permissions:
   contents: read
@@ -58,7 +63,9 @@ jobs:
         with:
           name: dist
           path: dist
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
+      - name: Publish ${{ matrix.package }}
+        if: github.event_name != 'workflow_dispatch' || inputs.packages == '' || contains(format(',{0},', inputs.packages), format(',{0},', matrix.package))
+        uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           packages-dir: dist/${{ matrix.package }}
@@ -92,7 +99,9 @@ jobs:
         with:
           name: dist
           path: dist
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
+      - name: Publish ${{ matrix.package }}
+        if: github.event_name != 'workflow_dispatch' || inputs.packages == '' || contains(format(',{0},', inputs.packages), format(',{0},', matrix.package))
+        uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           packages-dir: dist/${{ matrix.package }}
           skip-existing: true
