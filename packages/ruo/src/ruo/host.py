@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from ruo.layout import Frame, Size
+from ruo.style import Style
+
 __all__ = ["HostConfig"]
 
 
@@ -34,3 +37,9 @@ class HostConfig(Protocol):
 
     def updateText(self, node: Any, text: str) -> None:
         """Update the content of a native text node."""
+
+    def setFrame(self, node: Any, frame: Frame) -> None:
+        """Position and size a native node."""
+
+    def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        """Measure text for layout."""

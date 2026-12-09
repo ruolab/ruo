@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
+from ruo.layout import Box, Size, layout
+from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
 
 __all__ = ["Root", "useEffect", "useState"]
 
@@ -140,14 +142,31 @@ def useEffect(
 class Root:
     """Owns the mounted tree and drives re-renders."""
 
-    def __init__(self, host: HostConfig, container: Any) -> None:
+    def __init__(
+        self,
+        host: HostConfig,
+        container: Any,
+        *,
+        theme: Theme = DEFAULT_THEME,
+        styles: StyleSheet | None = None,
+        size: Size | None = None,
+    ) -> None:
         self.host = host
         self.container = container
+        self.theme = theme
+        self.styles = styles or StyleSheet({})
+        self.size = size or Size(0, 0)
         self.pendingEffects: list[tuple[ComponentInstance, _EffectHook]] = []
         self._element: Element | str | None = None
         self._instance: Instance | None = None
         self._rendering = False
         self._dirty = False
+
+    def setSize(self, size: Size) -> None:
+        """Update the viewport size and re-layout."""
+        self.size = size
+        if self._element is not None:
+            self.scheduleUpdate()
 
     def render(self, element: Element | str) -> None:
         """Mount or update the root element."""
@@ -170,6 +189,7 @@ class Root:
                 self._instance = _reconcile(
                     self.container, None, self._instance, self._element, self
                 )
+                self._applyLayout()
                 self._runEffects()
                 if not self._dirty:
                     return
@@ -186,6 +206,20 @@ class Root:
                 hook.cleanup = None
             result = hook.effect()
             hook.cleanup = result if callable(result) else None
+
+    def _applyLayout(self) -> None:
+        if self._instance is None:
+            return
+        boxes, nodes = _collect(self._instance, self.styles)
+        rootBox = Box(
+            style=Style(width=self.size.width, height=self.size.height),
+            children=boxes,
+        )
+        layout(rootBox, self.size, self.host.measureText, self.theme)
+        for box in _iterBoxes(rootBox):
+            node = nodes.get(id(box))
+            if node is not None and box.frame is not None:
+                self.host.setFrame(node, box.frame)
 
 
 # -- reconciliation ---------------------------------------------------------
@@ -390,3 +424,46 @@ def _placeChildren(
     for instance in instances:
         for node in _nodes(instance):
             root.host.appendChild(parentNode, node)
+
+
+def _elementStyle(props: Mapping[str, Any], styles: StyleSheet) -> Style:
+    className = props.get("className")
+    resolved = styles.resolve(className if isinstance(className, str) else None)
+    style = props.get("style")
+    if isinstance(style, Style):
+        return mergeStyles(resolved, style)
+    return resolved
+
+
+def _iterBoxes(box: Box) -> Iterable[Box]:
+    yield box
+    for child in box.children:
+        yield from _iterBoxes(child)
+
+
+def _collect(instance: Instance, styles: StyleSheet) -> tuple[list[Box], dict[int, Any]]:
+    nodes: dict[int, Any] = {}
+
+    def walk(item: Instance) -> list[Box]:
+        if isinstance(item, ComponentInstance):
+            boxes: list[Box] = []
+            for child in item.mounted:
+                boxes.extend(walk(child))
+            return boxes
+        if isinstance(item, TextInstance):
+            textBox = Box(text=item.text)
+            nodes[id(textBox)] = item.node
+            return [textBox]
+        children: list[Box] = []
+        for child in item.mounted:
+            children.extend(walk(child))
+        hostBox = Box(style=_elementStyle(item.props, styles), children=children)
+        if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
+            hostBox.text = "".join(
+                child.text for child in item.mounted if isinstance(child, TextInstance)
+            )
+            hostBox.children = []
+        nodes[id(hostBox)] = item.node
+        return [hostBox]
+
+    return walk(instance), nodes

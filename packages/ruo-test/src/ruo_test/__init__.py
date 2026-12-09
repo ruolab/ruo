@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from ruo.layout import Frame, Size
+from ruo.style import Style
 
 __all__ = ["HeadlessBackend", "Node", "TextNode", "toDict"]
 
@@ -14,6 +18,7 @@ class TextNode:
     """A text node recorded by the headless backend."""
 
     text: str
+    frame: Frame | None = None
 
 
 @dataclass
@@ -23,6 +28,7 @@ class Node:
     kind: str
     props: Mapping[str, Any] = field(default_factory=dict)
     children: list[Node | TextNode] = field(default_factory=list)
+    frame: Frame | None = None
 
 
 class HeadlessBackend:
@@ -56,6 +62,19 @@ class HeadlessBackend:
 
     def updateText(self, node: TextNode, text: str) -> None:
         node.text = text
+
+    def setFrame(self, node: Node | TextNode, frame: Frame) -> None:
+        node.frame = frame
+
+    def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        charWidth = style.fontSize or 8.0
+        lineHeight = style.lineHeight or 16.0
+        width = len(text) * charWidth
+        lines = 1
+        if maxWidth > 0:
+            width = min(width, maxWidth)
+            lines = max(1, math.ceil(len(text) * charWidth / maxWidth))
+        return Size(width, lines * lineHeight)
 
 
 def toDict(node: Node | TextNode) -> Any:
