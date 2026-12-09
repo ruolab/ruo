@@ -21,6 +21,7 @@ untouched.
 
 from __future__ import annotations
 
+import html
 import re
 
 __all__ = ["JSXSyntaxError", "transform"]
@@ -64,16 +65,38 @@ def transform(source: str, filename: str = "<unknown>") -> str:
     return _Transformer(source, filename).run()
 
 
-def _normalize_text(text: str) -> str:
-    """Apply the JSX whitespace rules for text children.
+def _cleanText(text: str) -> str:
+    """Apply the JSX whitespace rules.
 
-    Text on a single line is preserved as-is. Multi-line text is trimmed per
-    line and non-empty lines are joined with a single space.
+    Ported from Babel's ``cleanJSXElementLiteralChild``: tabs become spaces,
+    whitespace touching a newline is trimmed, non-empty lines are joined with
+    a single space.
     """
-    if "\n" not in text:
-        return text
-    lines = (line.strip() for line in text.splitlines())
-    return " ".join(line for line in lines if line)
+    lines = re.split(r"\r\n|\n|\r", text)
+
+    lastNonEmptyLine = 0
+    for index, line in enumerate(lines):
+        if line.strip(" \t"):
+            lastNonEmptyLine = index
+
+    parts: list[str] = []
+    for index, line in enumerate(lines):
+        isFirstLine = index == 0
+        isLastLine = index == len(lines) - 1
+        isLastNonEmptyLine = index == lastNonEmptyLine
+
+        trimmed = line.replace("\t", " ")
+        if not isFirstLine:
+            trimmed = trimmed.lstrip(" ")
+        if not isLastLine:
+            trimmed = trimmed.rstrip(" ")
+
+        if trimmed:
+            if not isLastNonEmptyLine:
+                trimmed += " "
+            parts.append(trimmed)
+
+    return "".join(parts)
 
 
 class _Transformer:
@@ -289,7 +312,7 @@ class _Transformer:
 
             if value_start in "'\"":
                 value = self._jsx_string()
-                self._emit_property(name, repr(value))
+                self._emit_property(name, repr(html.unescape(value)))
             elif value_start == "{":
                 self._advance()
                 self._emit(f"{name}=(")
@@ -352,12 +375,14 @@ class _Transformer:
             start = self.i
             while self.i < len(self.source) and self.source[self.i] not in "<{":
                 self._advance()
-            text = self.source[start : self.i]
-            if text.strip():
-                self._emit(f"{_normalize_text(text)!r},")
-                self._emit("\n" * text.count("\n"))
+            raw = self.source[start : self.i]
+            if raw.strip():
+                cleaned = _cleanText(html.unescape(raw))
+                if cleaned:
+                    self._emit(f"{cleaned!r},")
+                self._emit("\n" * raw.count("\n"))
             else:
-                self._emit(text)
+                self._emit(raw)
 
     def _closing_tag(self, expected: str | None) -> None:
         self._expect("<")

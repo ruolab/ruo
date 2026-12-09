@@ -31,6 +31,11 @@ SINGLE_LINE_CASES = [
     ),
     ('d = {"a": <View />}', 'd = {"a": View()}'),
     ("x = <Text>it's fine</Text>", 'x = Text(children=["it\'s fine",])'),
+    ("x = <Text>a &amp; b</Text>", "x = Text(children=['a & b',])"),
+    ('x = <View title="a &amp; b" />', "x = View(title='a & b',)"),
+    ("x = <Text>  spaced  </Text>", "x = Text(children=['  spaced  ',])"),
+    ("x = <Text>\ta\t</Text>", "x = Text(children=[' a ',])"),
+    ("x = <Text>{a}{b}</Text>", "x = Text(children=[(a),(b),])"),
     ("def f():\n    return <View />", "def f():\n    return View()"),
 ]
 
@@ -61,6 +66,14 @@ def test_multiline_keeps_line_numbers() -> None:
     result = transform(MULTILINE_SOURCE)
     assert result == MULTILINE_EXPECTED
     assert result.count("\n") == MULTILINE_SOURCE.count("\n")
+    compile(result, "<test>", "exec")
+
+
+def test_multiline_text_is_cleaned() -> None:
+    source = "x = <Text>\n  Hello\n  World\n</Text>"
+    result = transform(source)
+    assert "Hello World" in result
+    assert result.count("\n") == source.count("\n")
     compile(result, "<test>", "exec")
 
 
