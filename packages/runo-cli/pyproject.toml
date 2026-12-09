@@ -1,0 +1,15 @@
+[project]
+name = "runo-cli"
+version = "0.0.0"
+description = "Command line interface for the Runo framework"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Runo Lab" }]
+dependencies = ["runo"]
+
+[project.scripts]
+runo = "runo_cli.main:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
