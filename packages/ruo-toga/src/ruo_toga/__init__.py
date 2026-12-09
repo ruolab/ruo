@@ -11,6 +11,7 @@ import importlib
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import toga
@@ -66,6 +67,7 @@ class TogaBackend:
         self._textBoxes: dict[int, _TextBox] = {}
         self._press: dict[int, Callable[[], None]] = {}
         self._gestures: dict[int, Any] = {}
+        self._css: dict[int, tuple[str, Any]] = {}
 
     # -- tree ---------------------------------------------------------------
 
@@ -109,7 +111,7 @@ class TogaBackend:
                 node.placeholder = str(props.get("placeholder", ""))
         if isinstance(node, toga.ImageView) and props.get("src") != previous.get("src"):
             source = props.get("src")
-            node.image = toga.Image(str(source)) if source else None
+            node.image = self._image(str(source), style) if source else None
 
     def appendChild(self, parent: Any, child: Any) -> None:
         textBox = self._textBoxes.get(id(parent))
@@ -130,6 +132,7 @@ class TogaBackend:
         self._textBoxes.pop(id(child), None)
         self._press.pop(id(child), None)
         self._gestures.pop(id(child), None)
+        self._css.pop(id(child), None)
         parent.remove(child)
 
     def createText(self, text: str) -> _TextNode:
@@ -197,6 +200,7 @@ class TogaBackend:
                 setattr(pack, f"margin_{edge.lower()}", int(margin))
         if style.display == "none":
             pack.display = "none"
+        self._applyCss(widget, style)
 
     def _applyTextStyle(self, label: toga.Label, style: Style) -> None:
         pack = label.style
@@ -212,6 +216,70 @@ class TogaBackend:
             pack.font_family = style.fontFamily
         if style.textAlign is not None:
             pack.text_align = style.textAlign
+
+    def _applyCss(self, widget: Any, style: Style) -> None:
+        gtk = _gtk()
+        native = getattr(getattr(widget, "_impl", None), "native", None)
+        if gtk is None or native is None:
+            return
+        css = " ".join(self._cssRules(style))
+        previous = self._css.get(id(widget))
+        if previous is not None and previous[0] == css:
+            return
+        context = native.get_style_context()
+        if previous is not None:
+            context.remove_provider(previous[1])
+        if not css:
+            self._css.pop(id(widget), None)
+            return
+        name = f"ruo-{id(widget)}"
+        context.add_class(name)
+        provider = gtk.CssProvider()
+        provider.load_from_data(f".{name} {{ {css} }}".encode())
+        context.add_provider(provider, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._css[id(widget)] = (css, provider)
+
+    def _cssRules(self, style: Style) -> list[str]:
+        rules: list[str] = []
+        radius = self._px(style.borderRadius)
+        if radius is not None:
+            rules.append(f"border-radius: {int(radius)}px;")
+        width = self._px(style.borderWidth)
+        if width is not None:
+            color = self._cssColor(style.borderColor) or "rgba(255, 255, 255, 0.1)"
+            rules.append(f"border: {int(width)}px solid {color};")
+        for edge in _EDGES:
+            padding = self._px(getattr(style, f"padding{edge}"))
+            if padding is None:
+                padding = self._px(style.padding)
+            if padding is not None:
+                rules.append(f"padding-{edge.lower()}: {int(padding)}px;")
+        if style.opacity is not None:
+            rules.append(f"opacity: {style.opacity};")
+        return rules
+
+    def _cssColor(self, value: str | None) -> str | None:
+        color = self._color(value)
+        if color is None:
+            return None
+        if len(color) == 9 and color.startswith("#"):
+            red, green, blue = (int(color[index : index + 2], 16) for index in (1, 3, 5))
+            alpha = int(color[7:9], 16) / 255
+            return f"rgba({red}, {green}, {blue}, {alpha:.2f})"
+        return color
+
+    def _image(self, source: str, style: Style | None) -> Any:
+        if source.lower().endswith(".svg"):
+            size = 18
+            if style is not None:
+                width = self._px(style.width)
+                height = self._px(style.height)
+                if width is not None and height is not None:
+                    size = int(min(width, height))
+            pixbuf = _svgPixbuf(Path(source), size)
+            if pixbuf is not None:
+                return toga.Image(pixbuf)
+        return toga.Image(source)
 
     def _px(self, value: Any) -> float | None:
         if value is None:
@@ -275,6 +343,29 @@ def _gdk() -> Any:
         return importlib.import_module("gi.repository.Gdk")
     except ImportError:
         return None
+
+
+def _svgPixbuf(path: Path, size: int) -> Any:
+    """Rasterize an SVG icon with Rsvg when the platform provides it."""
+    try:
+        gi = importlib.import_module("gi")
+        gi.require_version("Rsvg", "2.0")
+        rsvg = importlib.import_module("gi.repository.Rsvg")
+        gdk = importlib.import_module("gi.repository.Gdk")
+        cairo = importlib.import_module("cairo")
+    except (ImportError, ValueError):
+        return None
+    handle = rsvg.Handle.new_from_file(str(path))
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    context = cairo.Context(surface)
+    viewport = rsvg.Rectangle()
+    viewport.x = 0
+    viewport.y = 0
+    viewport.width = size
+    viewport.height = size
+    handle.render_document(context, viewport)
+    surface.flush()
+    return gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
 
 
 def run(
