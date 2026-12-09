@@ -61,10 +61,17 @@ class JsxFinder(importlib.abc.MetaPathFinder):
 
 
 def install(roots: Sequence[str | Path] | None = None) -> JsxFinder:
-    """Install the JSX import hook for modules under *roots* (default: cwd)."""
+    """Install the JSX import hook for modules under *roots* (default: cwd).
+
+    Idempotent for a given set of roots, so the CLI can call it freely.
+    """
     if roots is None:
         roots = (Path.cwd(),)
-    finder = JsxFinder([Path(root) for root in roots])
+    resolved = tuple(Path(root).resolve() for root in roots)
+    for finder in sys.meta_path:
+        if isinstance(finder, JsxFinder) and finder.roots == resolved:
+            return finder
+    finder = JsxFinder(resolved)
     sys.meta_path.insert(0, finder)
     return finder
 

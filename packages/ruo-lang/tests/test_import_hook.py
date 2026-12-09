@@ -6,7 +6,7 @@ import importlib
 import sys
 from pathlib import Path
 
-from ruo_lang import install, uninstall
+from ruo_lang import JsxFinder, install, uninstall
 
 MODULE_SOURCE = """\
 name = "World"
@@ -34,6 +34,15 @@ def test_import_hook(tmp_path: Path) -> None:
         sys.path.remove(str(tmp_path))
         uninstall(finder)
         sys.modules.pop("jsx_app", None)
+
+
+def test_install_is_idempotent(tmp_path: Path) -> None:
+    finder = install([tmp_path])
+    try:
+        assert install([tmp_path]) is finder
+        assert [item for item in sys.meta_path if isinstance(item, JsxFinder)] == [finder]
+    finally:
+        uninstall(finder)
 
 
 def test_import_hook_is_scoped_to_roots(tmp_path: Path) -> None:
