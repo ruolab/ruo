@@ -26,6 +26,12 @@ def buildParser() -> argparse.ArgumentParser:
     startCommand.add_argument(
         "--interval", type=float, default=0.5, help="watch interval in seconds"
     )
+    startCommand.add_argument(
+        "--backend",
+        choices=["headless", "toga"],
+        default="headless",
+        help="rendering backend (toga opens a window)",
+    )
     return parser
 
 
@@ -46,5 +52,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             once=bool(args.once),
             reload=not bool(args.no_reload),
             interval=float(args.interval),
+            backend=str(args.backend),
         )
     return 1

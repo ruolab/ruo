@@ -83,34 +83,31 @@ def _headless(element: Any) -> Any:
     return testModule.toDict(container)
 
 
-def renderOnce(root: Path) -> Any:
-    """Mount the app on the best available backend and return its tree if headless."""
+def renderOnce(root: Path, *, backend: str = "headless") -> Any:
+    """Mount the app on *backend* and return its tree when the backend is headless."""
     _installHook(root)
     routerModule = _routerModule()
     routes = routerModule.scanRoutes(root / "app")
     router = routerModule.Router(routes)
     element = routerModule.RouterView(router=router)
 
-    try:
+    if backend == "toga":
         toga = importlib.import_module("ruo_toga")
-    except ImportError:
-        toga = None
-    run = getattr(toga, "run", None) if toga is not None else None
-    if run is not None:
-        return run(element)
+        return toga.run(element)
 
     try:
         return _headless(element)
     except ImportError as error:
         raise RuntimeError(
-            "no rendering backend: install ruo-toga, or ruo-test for a headless preview"
+            "no rendering backend: install ruo-test for a headless preview, "
+            "or ruo-toga for a window"
         ) from error
 
 
-def _runOnce(root: Path, out: Callable[[str], None]) -> int:
+def _runOnce(root: Path, out: Callable[[str], None], backend: str) -> int:
     purgeModules(root)
     try:
-        tree = renderOnce(root)
+        tree = renderOnce(root, backend=backend)
     except Exception:
         out(traceback.format_exc())
         return 1
@@ -125,6 +122,7 @@ def start(
     once: bool = False,
     reload: bool = True,
     interval: float = 0.5,
+    backend: str = "headless",
     out: Callable[[str], None] = print,
 ) -> int:
     """Render the app once, then again after every file change."""
@@ -132,7 +130,7 @@ def start(
         print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
         return 1
     state = snapshot(root)
-    code = _runOnce(root, out)
+    code = _runOnce(root, out, backend)
     if once or not reload:
         return code
     print(f"watching {root} for changes (Ctrl+C to stop)", file=sys.stderr)
@@ -142,6 +140,6 @@ def start(
             current = snapshot(root)
             if changedFiles(state, current):
                 state = current
-                code = _runOnce(root, out)
+                code = _runOnce(root, out, backend)
     except KeyboardInterrupt:
         return code
