@@ -5,13 +5,13 @@ import importlib
 import pytest
 
 MODULES = (
-    "runo",
-    "runo.cli",
-    "runo_lang",
-    "runo_ui",
-    "runo_router",
-    "runo_toga",
-    "runo_test",
+    "ruo",
+    "ruo.cli",
+    "ruo_lang",
+    "ruo_ui",
+    "ruo_router",
+    "ruo_toga",
+    "ruo_test",
 )
 
 

@@ -1,6 +1,6 @@
 # Releasing
 
-Runo uses a single release train: every workspace package shares the same
+Ruo uses a single release train: every workspace package shares the same
 version and is published together when a `vX.Y.Z` tag is pushed.
 
 ## One-time setup
@@ -20,13 +20,13 @@ No API token is stored in GitHub: the `Release` workflow authenticates with
 OIDC (`id-token: write`). For each package, add a trusted publisher on PyPI
 (or a *pending* publisher before the first release):
 
-- owner: `runolab`
-- repository: `runo`
+- owner: `ruolab`
+- repository: `ruo`
 - workflow: `release.yml`
 - environment: `pypi`
 
-Packages: `runo`, `runo-lang`, `runo-ui`, `runo-router`, `runo-toga`,
-`runo-test`.
+Packages: `ruo`, `ruo-lang`, `ruo-ui`, `ruo-router`, `ruo-toga`,
+`ruo-test`.
 
 Repeat on TestPyPI with environment `testpypi` if you want dry runs.
 
@@ -50,6 +50,6 @@ For a dry run, dispatch the workflow manually with target `testpypi`.
 ## Install script
 
 `install.sh` is served from
-`https://raw.githubusercontent.com/runolab/runo/main/install.sh` and only
-installs prerequisites (`uv`). It does not install Runo itself: `uvx runo`
+`https://raw.githubusercontent.com/ruolab/ruo/main/install.sh` and only
+installs prerequisites (`uv`). It does not install Ruo itself: `uvx ruo`
 runs the CLI on demand.

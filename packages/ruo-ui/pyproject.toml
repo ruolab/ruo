@@ -1,11 +1,11 @@
 [project]
-name = "runo-lang"
+name = "ruo-ui"
 version = "0.1.0"
-description = "JSX language support for Runo: transform and import hook"
+description = "Official UI components and default theme for Ruo"
 requires-python = ">=3.12"
 license = "MIT"
-authors = [{ name = "Runo Lab" }]
-dependencies = ["runo"]
+authors = [{ name = "Ruo Lab" }]
+dependencies = ["ruo"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

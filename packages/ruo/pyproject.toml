@@ -1,17 +1,17 @@
 [project]
-name = "runo"
+name = "ruo"
 version = "0.1.0"
-description = "Core primitives, style engine, layout and reconciler for Runo"
+description = "Core primitives, style engine, layout and reconciler for Ruo"
 requires-python = ">=3.12"
 license = "MIT"
-authors = [{ name = "Runo Lab" }]
+authors = [{ name = "Ruo Lab" }]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Programming Language :: Python :: 3",
 ]
 
 [project.scripts]
-runo = "runo.cli:main"
+ruo = "ruo.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Install the prerequisites for Runo: uv, which manages Python on demand.
+# Install the prerequisites for Ruo: uv, which manages Python on demand.
 #
 # Usage:
-#   curl -LsSf https://raw.githubusercontent.com/runolab/runo/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/ruolab/ruo/main/install.sh | sh
 set -eu
 
 PATH="$HOME/.local/bin:$PATH"
@@ -20,5 +20,5 @@ fi
 
 uv --version
 echo
-echo "Runo prerequisites are ready."
-echo "Next: uvx runo --help"
+echo "Ruo prerequisites are ready."
+echo "Next: uvx ruo --help"

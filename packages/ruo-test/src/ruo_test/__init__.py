@@ -1,4 +1,4 @@
-"""Headless backend and backend conformance kit for Runo."""
+"""Headless backend and backend conformance kit for Ruo."""
 
 __all__ = ["HeadlessBackend"]
 

@@ -1,6 +1,6 @@
-# Contributing to Runo
+# Contributing to Ruo
 
-Thanks for your interest. Runo is early-stage: small, focused changes are the
+Thanks for your interest. Ruo is early-stage: small, focused changes are the
 most useful.
 
 ## Setup
@@ -8,8 +8,8 @@ most useful.
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/runolab/runo.git
-cd runo
+git clone https://github.com/ruolab/ruo.git
+cd ruo
 uv sync
 uv run pre-commit install
 ```
@@ -38,7 +38,7 @@ uv run pytest
 - Python 3.12+, full type hints, `ruff` and `mypy --strict` clean.
 - Public APIs are documented with docstrings.
 - Keep generated scratch files in the gitignored `tmp/` directory.
-- The `runo` core must never import a backend (`toga`, `runo_toga`, ...).
+- The `ruo` core must never import a backend (`toga`, `ruo_toga`, ...).
 
 ## Repository layout
 

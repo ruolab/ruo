@@ -1,7 +1,7 @@
 [project]
-name = "runo-workspace"
+name = "ruo-workspace"
 version = "0.0.0"
-description = "Workspace for the Runo cross-platform UI framework"
+description = "Workspace for the Ruo cross-platform UI framework"
 requires-python = ">=3.12"
 
 [tool.uv]
@@ -11,12 +11,12 @@ package = false
 members = ["packages/*"]
 
 [tool.uv.sources]
-runo = { workspace = true }
-runo-lang = { workspace = true }
-runo-ui = { workspace = true }
-runo-router = { workspace = true }
-runo-toga = { workspace = true }
-runo-test = { workspace = true }
+ruo = { workspace = true }
+ruo-lang = { workspace = true }
+ruo-ui = { workspace = true }
+ruo-router = { workspace = true }
+ruo-toga = { workspace = true }
+ruo-test = { workspace = true }
 
 [dependency-groups]
 dev = [

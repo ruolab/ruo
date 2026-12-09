@@ -1,17 +1,17 @@
 [project]
-name = "runo-toga"
+name = "ruo-toga"
 version = "0.1.0"
-description = "Toga backend for Runo"
+description = "Toga backend for Ruo"
 requires-python = ">=3.12"
 license = "MIT"
-authors = [{ name = "Runo Lab" }]
-dependencies = ["runo"]
+authors = [{ name = "Ruo Lab" }]
+dependencies = ["ruo"]
 
 [project.optional-dependencies]
 toga = ["toga>=0.5"]
 
-[project.entry-points."runo.backends"]
-toga = "runo_toga:TogaBackend"
+[project.entry-points."ruo.backends"]
+toga = "ruo_toga:TogaBackend"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

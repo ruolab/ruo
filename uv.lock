@@ -14,13 +14,13 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "runo",
-    "runo-lang",
-    "runo-router",
-    "runo-test",
-    "runo-toga",
-    "runo-ui",
-    "runo-workspace",
+    "ruo",
+    "ruo-lang",
+    "ruo-router",
+    "ruo-test",
+    "ruo-toga",
+    "ruo-ui",
+    "ruo-workspace",
 ]
 
 [[package]]
@@ -800,49 +800,49 @@ wheels = [
 ]
 
 [[package]]
-name = "runo"
+name = "ruo"
 version = "0.1.0"
-source = { editable = "packages/runo" }
+source = { editable = "packages/ruo" }
 
 [[package]]
-name = "runo-lang"
+name = "ruo-lang"
 version = "0.1.0"
-source = { editable = "packages/runo-lang" }
+source = { editable = "packages/ruo-lang" }
 dependencies = [
-    { name = "runo" },
+    { name = "ruo" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "runo", editable = "packages/runo" }]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
-name = "runo-router"
+name = "ruo-router"
 version = "0.1.0"
-source = { editable = "packages/runo-router" }
+source = { editable = "packages/ruo-router" }
 dependencies = [
-    { name = "runo" },
+    { name = "ruo" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "runo", editable = "packages/runo" }]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
-name = "runo-test"
+name = "ruo-test"
 version = "0.1.0"
-source = { editable = "packages/runo-test" }
+source = { editable = "packages/ruo-test" }
 dependencies = [
-    { name = "runo" },
+    { name = "ruo" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "runo", editable = "packages/runo" }]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
-name = "runo-toga"
+name = "ruo-toga"
 version = "0.1.0"
-source = { editable = "packages/runo-toga" }
+source = { editable = "packages/ruo-toga" }
 dependencies = [
-    { name = "runo" },
+    { name = "ruo" },
 ]
 
 [package.optional-dependencies]
@@ -852,24 +852,24 @@ toga = [
 
 [package.metadata]
 requires-dist = [
-    { name = "runo", editable = "packages/runo" },
+    { name = "ruo", editable = "packages/ruo" },
     { name = "toga", marker = "extra == 'toga'", specifier = ">=0.5" },
 ]
 provides-extras = ["toga"]
 
 [[package]]
-name = "runo-ui"
+name = "ruo-ui"
 version = "0.1.0"
-source = { editable = "packages/runo-ui" }
+source = { editable = "packages/ruo-ui" }
 dependencies = [
-    { name = "runo" },
+    { name = "ruo" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "runo", editable = "packages/runo" }]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
-name = "runo-workspace"
+name = "ruo-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 

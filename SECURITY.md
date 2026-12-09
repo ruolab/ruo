@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Runo is pre-release. No version is supported with security fixes yet; the
+Ruo is pre-release. No version is supported with security fixes yet; the
 latest commit on `main` is the only supported state.
 
 ## Reporting a vulnerability
@@ -10,7 +10,7 @@ latest commit on `main` is the only supported state.
 Please do **not** open a public issue for security problems.
 
 Use GitHub's private vulnerability reporting:
-[Security advisories](https://github.com/runolab/runo/security/advisories/new)
+[Security advisories](https://github.com/ruolab/ruo/security/advisories/new)
 (if unavailable, contact a maintainer privately on GitHub).
 
 Include:

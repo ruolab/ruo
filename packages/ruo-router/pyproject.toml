@@ -1,11 +1,11 @@
 [project]
-name = "runo-router"
+name = "ruo-router"
 version = "0.1.0"
-description = "File-based router for Runo applications"
+description = "File-based router for Ruo applications"
 requires-python = ">=3.12"
 license = "MIT"
-authors = [{ name = "Runo Lab" }]
-dependencies = ["runo"]
+authors = [{ name = "Ruo Lab" }]
+dependencies = ["ruo"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
