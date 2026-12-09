@@ -7,10 +7,13 @@ version and is published together when a `vX.Y.Z` tag is pushed.
 
 ### GitHub environments
 
-Create two environments in the repository settings (`Settings > Environments`):
+Each package publishes through its own environment, because PyPI rejects two
+pending trusted publishers with identical GitHub configuration (owner,
+repository, workflow, environment). Create them in `Settings > Environments`:
 
-- `pypi`
-- `testpypi`
+- `pypi-ruo`, `pypi-ruo-lang`, `pypi-ruo-ui`, `pypi-ruo-router`,
+  `pypi-ruo-toga`, `pypi-ruo-test`
+- `testpypi-ruo`, ... for dry runs
 
 Add required reviewers or a wait timer there if you want a manual gate.
 
@@ -23,12 +26,11 @@ OIDC (`id-token: write`). For each package, add a trusted publisher on PyPI
 - owner: `ruolab`
 - repository: `ruo`
 - workflow: `release.yml`
-- environment: `pypi`
+- environment: `pypi-<package>`
 
-Packages: `ruo`, `ruo-lang`, `ruo-ui`, `ruo-router`, `ruo-toga`,
-`ruo-test`.
+Packages: `ruo`, `ruo-lang`, `ruo-ui`, `ruo-router`, `ruo-toga`, `ruo-test`.
 
-Repeat on TestPyPI with environment `testpypi` if you want dry runs.
+Repeat on TestPyPI with environments `testpypi-<package>` if you want dry runs.
 
 ## Release
 
@@ -43,7 +45,7 @@ Repeat on TestPyPI with environment `testpypi` if you want dry runs.
    ```
 
 4. The `Release` workflow builds every package, checks that the tag matches
-   the package versions, and publishes to PyPI.
+   the package versions, and publishes each package in its own environment.
 
 For a dry run, dispatch the workflow manually with target `testpypi`.
 

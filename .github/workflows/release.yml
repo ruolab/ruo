@@ -26,10 +26,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: python3 scripts/check_versions.py "${GITHUB_REF_NAME#v}"
       - run: uv build --all-packages
+      - name: Split distributions per package
+        run: |
+          mkdir -p dist-by-package
+          for pkg in ruo ruo-lang ruo-ui ruo-router ruo-toga ruo-test; do
+            normalized="${pkg//-/_}"
+            mkdir -p "dist-by-package/$pkg"
+            find dist -maxdepth 1 -type f -name "$normalized-[0-9]*" -exec mv {} "dist-by-package/$pkg/" \;
+          done
+          find dist-by-package -type f | sort
       - uses: actions/upload-artifact@v7
         with:
           name: dist
-          path: dist/
+          path: dist-by-package/
           if-no-files-found: error
           retention-days: 7
 
@@ -37,31 +46,41 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
     needs: build
     runs-on: ubuntu-latest
-    environment: testpypi
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ruo, ruo-lang, ruo-ui, ruo-router, ruo-toga, ruo-test]
+    environment: testpypi-${{ matrix.package }}
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: dist/
+          path: dist
       - uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/${{ matrix.package }}
           skip-existing: true
 
   publish-pypi:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ruo, ruo-lang, ruo-ui, ruo-router, ruo-toga, ruo-test]
+    environment: pypi-${{ matrix.package }}
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: dist/
+          path: dist
       - uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
+          packages-dir: dist/${{ matrix.package }}
           skip-existing: true
