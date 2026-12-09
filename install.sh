@@ -66,15 +66,16 @@ check_android() {
 }
 
 check_ios() {
-    if [ "$(uname -s)" != "Darwin" ]; then
-        warn "ios: builds require macOS with Xcode."
+    if command -v xtool >/dev/null 2>&1; then
+        info "ios: xtool found."
+        command -v swift >/dev/null 2>&1 || warn "ios: Swift toolchain not found (required by xtool)."
         return
     fi
-    if command -v xcodebuild >/dev/null 2>&1; then
+    if [ "$(uname -s)" = "Darwin" ] && command -v xcodebuild >/dev/null 2>&1; then
         info "ios: Xcode found."
-    else
-        warn "ios: Xcode not found. Install it from the App Store."
+        return
     fi
+    warn "ios: neither Xcode nor xtool found. macOS: install Xcode. Linux/Windows: install xtool + Swift: https://github.com/xtool-org/xtool"
 }
 
 main() {
