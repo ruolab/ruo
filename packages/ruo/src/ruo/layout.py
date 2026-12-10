@@ -156,6 +156,22 @@ class _Engine:
             return self._contentWidth(box, resolved, available)
         return None
 
+    def _autoMarginSides(self, style: Style, axis: str) -> tuple[bool, bool]:
+        """Whether the start/end margins on *axis* are ``auto``."""
+        if axis == "x":
+            sides, axis_value = ("Left", "Right"), style.marginHorizontal
+        else:
+            sides, axis_value = ("Top", "Bottom"), style.marginVertical
+        flags: list[bool] = []
+        for side in sides:
+            value = getattr(style, f"margin{side}")
+            if value is None:
+                value = axis_value
+            if value is None:
+                value = style.margin
+            flags.append(isinstance(value, str) and value.strip().lower() == "auto")
+        return flags[0], flags[1]
+
     def _edges(self, style: Style, prefix: str, base: float) -> tuple[float, float, float, float]:
         shorthand = getattr(style, prefix)
         horizontal = getattr(style, f"{prefix}Horizontal", None)
@@ -458,14 +474,33 @@ class _Engine:
                 + sum(margin[0] + margin[2] for margin in margins)
                 + mainGap * max(len(items) - 1, 0)
             )
-        offset, extra = self._justify(
-            box.style.justifyContent or "flex-start", (contentH or total) - total, len(items)
-        )
+        autosY = [self._autoMarginSides(child.style, "y") for child in items]
+        autoCountY = sum(int(start) + int(end) for start, end in autosY)
+        freeAfter = (contentH if contentH is not None else total) - total
+        autoSizeY = freeAfter / autoCountY if autoCountY and freeAfter > 0 else 0.0
+        if autoSizeY:
+            offset, extra = 0.0, 0.0
+        else:
+            offset, extra = self._justify(
+                box.style.justifyContent or "flex-start", freeAfter, len(items)
+            )
         cursor = y + offset
         maxRight = 0.0
         for index, child in enumerate(items):
             marginT, marginR, marginB, marginL = margins[index]
-            if aligns[index] == "center":
+            topAuto, bottomAuto = autosY[index]
+            if topAuto:
+                marginT += autoSizeY
+            if bottomAuto:
+                marginB += autoSizeY
+            leftAuto, rightAuto = self._autoMarginSides(child.style, "x")
+            if leftAuto and rightAuto:
+                childX = x + (contentW - widths[index]) / 2
+            elif leftAuto:
+                childX = x + contentW - widths[index] - marginR
+            elif rightAuto:
+                childX = x + marginL
+            elif aligns[index] == "center":
                 childX = x + marginL + (contentW - widths[index] - marginL - marginR) / 2
             elif aligns[index] == "flex-end":
                 childX = x + contentW - widths[index] - marginR
@@ -546,14 +581,27 @@ class _Engine:
             + sum(margin[1] + margin[3] for margin in margins)
             + mainGap * max(len(items) - 1, 0)
         )
-        offset, extra = self._justify(
-            box.style.justifyContent or "flex-start", contentW - total, len(items)
-        )
+        autos = [self._autoMarginSides(child.style, "x") for child in items]
+        autoCount = sum(int(start) + int(end) for start, end in autos)
+        freeAfter = contentW - total
+        autoSize = freeAfter / autoCount if autoCount and freeAfter > 0 else 0.0
+        if autoSize:
+            # auto margins absorb the free space; alignment is ignored (CSS flexbox)
+            offset, extra = 0.0, 0.0
+        else:
+            offset, extra = self._justify(
+                box.style.justifyContent or "flex-start", freeAfter, len(items)
+            )
         cursor = x + offset
         placed: list[tuple[Box, float, float, float, float]] = []
         heights: list[float] = []
         for index, child in enumerate(items):
             marginT, marginR, _, marginL = margins[index]
+            leftAuto, rightAuto = autos[index]
+            if leftAuto:
+                marginL += autoSize
+            if rightAuto:
+                marginR += autoSize
             size = self._box(
                 child, cursor + marginL, y + marginT, widths[index], None, contentW, contentH or 0.0
             )
