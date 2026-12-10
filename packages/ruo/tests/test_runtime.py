@@ -18,6 +18,7 @@ from ruo import (
     useSignal,
     useState,
 )
+from ruo.style import Style
 from ruo_test import HeadlessBackend, Node, toDict
 
 
@@ -256,3 +257,80 @@ def test_text_must_be_inside_text() -> None:
 def test_hooks_require_a_component() -> None:
     with pytest.raises(RuntimeError, match="inside a component"):
         useState(0)
+
+
+def test_style_inherits_from_the_parent() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            style=Style(color="#FF0000", fontSize=20),
+            children=[Text(children=["hi"])],
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    style = text.props["style"]
+    assert style.color == "#FF0000"
+    assert style.fontSize == 20
+
+
+def test_explicit_child_style_wins_over_inheritance() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            style=Style(color="#FF0000"),
+            children=[Text(style=Style(color="#00FF00"), children=["hi"])],
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#00FF00"
+
+
+def test_inheritance_crosses_component_boundaries() -> None:
+    @component
+    def Label() -> Element:
+        return Text(children=["hi"])
+
+    root, container = makeRoot()
+    root.render(View(style=Style(color="#ABCDEF"), children=[Label()]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#ABCDEF"
+
+
+def test_host_scheduler_defers_updates_until_flush() -> None:
+    renders = 0
+    setters: list[Callable[[int], None]] = []
+
+    @component
+    def Counter() -> Element:
+        nonlocal renders
+        renders += 1
+        value, setValue = useState(0)
+        setters.append(setValue)
+        return Text(children=[str(value)])
+
+    root, container = makeRoot()
+    root.render(Counter())
+    scheduled: list[int] = []
+    root.onUpdate = lambda: scheduled.append(1)
+
+    setters[0](1)
+    setters[0](2)
+
+    assert scheduled == [1]
+    assert toDict(container)["children"][0]["children"] == ["0"]
+
+    root.flush()
+    assert toDict(container)["children"][0]["children"] == ["2"]
+    assert renders == 2

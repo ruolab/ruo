@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Element, Root, Text, View, component, useState
+from ruo import Button, Element, Root, Text, View, component, useState
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -375,3 +375,15 @@ def test_long_text_still_wraps_at_the_container_width() -> None:
     assert text.frame is not None
     assert text.frame.width == 200
     assert text.frame.height > 16
+
+
+def test_button_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Button(children=[Text(children=["ok"])])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    assert button.frame is not None
+    assert button.frame.width == 16

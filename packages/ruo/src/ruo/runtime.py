@@ -227,6 +227,8 @@ class Root:
         self._measureCache: dict[tuple[Any, ...], Size] = {}
         self._boxByInstance: dict[int, Box] = {}
         self._rootBox: Box | None = None
+        self.onUpdate: Callable[[], None] | None = None
+        self._updateScheduled = False
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
@@ -251,9 +253,23 @@ class Root:
             finally:
                 self._batchDepth -= 1
                 if self._batchDepth == 0:
-                    self._flush()
+                    self._requestFlush()
 
         return scope()
+
+    def _requestFlush(self) -> None:
+        """Flush now, or ask the host scheduler for a frame when one is set."""
+        if self.onUpdate is None:
+            self._flush()
+            return
+        if not self._updateScheduled:
+            self._updateScheduled = True
+            self.onUpdate()
+
+    def flush(self) -> None:
+        """Apply pending updates now (called by a frame-based scheduler)."""
+        self._updateScheduled = False
+        self._flush()
 
     def scheduleUpdate(self, instance: ComponentInstance | None = None) -> None:
         """Request a render pass for *instance*, or for the whole tree."""
@@ -266,7 +282,7 @@ class Root:
         if self._rendering or self._batchDepth:
             self._dirty = True
             return
-        self._flush()
+        self._requestFlush()
 
     def _flush(self) -> None:
         if self._rendering or self._element is None:
@@ -587,11 +603,53 @@ def _styleProp(props: Mapping[str, Any]) -> Style | None:
         return Style(**filtered)
 
 
-def _hostProps(element: Element) -> Mapping[str, Any]:
+_INHERITED_STYLE_FIELDS = frozenset(
+    {
+        "color",
+        "cursor",
+        "fontFamily",
+        "fontSize",
+        "fontWeight",
+        "letterSpacing",
+        "lineHeight",
+        "pointerEvents",
+        "textAlign",
+        "textTransform",
+        "visibility",
+        "whiteSpace",
+        "wordBreak",
+        "overflowWrap",
+    }
+)
+
+
+def _inheritStyle(style: Style, parent: Style | None) -> Style:
+    """Apply CSS inheritance for inherited properties the child does not set."""
+    if parent is None:
+        return style
+    values = {
+        name: getattr(parent, name)
+        for name in _INHERITED_STYLE_FIELDS
+        if getattr(style, name) is None and getattr(parent, name) is not None
+    }
+    if not values:
+        return style
+    return dataclasses.replace(style, **values)
+
+
+def _hostProps(element: Element, parentNode: Any = None) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
     style = _styleProp(props)
+    parentStyle = None
+    parentProps = getattr(parentNode, "props", None)
+    if isinstance(parentProps, Mapping):
+        candidate = parentProps.get("style")
+        if isinstance(candidate, Style):
+            parentStyle = candidate
     if style is not None:
-        props["style"] = style
+        props["style"] = _inheritStyle(style, parentStyle)
+    elif parentStyle is not None:
+        props["style"] = _inheritStyle(Style(), parentStyle)
     return props
 
 
@@ -662,7 +720,7 @@ def _reconcile(
         return _mountComponent(parentNode, parentKind, element, root)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
-        props = _hostProps(element)
+        props = _hostProps(element, parentNode)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
         instance.mounted = _reconcileChildren(
@@ -678,7 +736,7 @@ def _reconcile(
 def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
-    props = _hostProps(element)
+    props = _hostProps(element, parentNode)
     node = root.host.createInstance(element.type, props)
     root.host.appendChild(parentNode, node)
     instance = HostInstance(element.type, node, props, parentNode, element.key)
@@ -871,9 +929,9 @@ def _collect(
             text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
             children = []
         style = _elementStyle(item.props, styles)
-        if item.kind == "Text" and style.width is None:
-            # Text behaves like an inline box in HTML: shrink to fit, but
-            # never wider than the available space (long text still wraps).
+        if item.kind in ("Text", "Button") and style.width is None:
+            # Inline-like elements in HTML: shrink to fit, but never wider
+            # than the available space (long text still wraps).
             style = dataclasses.replace(style, width=FIT_CONTENT)
         hostBox = reuse(item, style, text, children)
         nodes[id(hostBox)] = item.node

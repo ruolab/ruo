@@ -1475,6 +1475,16 @@ def run(
         def requestRedraw() -> None:
             nextFrame("redraw", redraw)
 
+        def commitFrame() -> None:
+            root = state["root"]
+            if root is not None:
+                root.flush()
+            pumpAnimations()
+            requestRedraw()
+
+        def requestCommit() -> None:
+            nextFrame("commit", commitFrame)
+
         def pumpAnimations() -> None:
             if not backend.hasAnimations():
                 return
@@ -1749,6 +1759,8 @@ def run(
         for prop in ("default-width", "default-height"):
             with contextlib.suppress(Exception):
                 window.connect(f"notify::{prop}", queueSyncSize)
+        if state["root"] is not None:
+            state["root"].onUpdate = requestCommit
         redraw()
 
         if watch is not None:
@@ -1783,6 +1795,8 @@ def run(
                         sys.modules.pop(name, None)
                 try:
                     mount()
+                    if state["root"] is not None:
+                        state["root"].onUpdate = requestCommit
                     syncSize()
                     requestRedraw()
                 except Exception as exc:
