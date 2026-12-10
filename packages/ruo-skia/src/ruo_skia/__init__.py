@@ -7,7 +7,9 @@ clipping and painting are controlled by Ruo.
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +43,7 @@ class SkiaBackend:
 
     def __init__(self, theme: Theme = DEFAULT_THEME) -> None:
         self.theme = theme
+        self._scale = 1.0
 
     # -- tree ---------------------------------------------------------------
 
@@ -95,11 +98,14 @@ class SkiaBackend:
 
     # -- rendering ----------------------------------------------------------
 
-    def renderPng(self, node: _Node, width: int, height: int) -> bytes:
-        """Render the tree to PNG bytes."""
+    def renderPng(self, node: _Node, width: int, height: int, scale: float = 1.0) -> bytes:
+        """Render the tree to PNG bytes at *scale* device pixels per CSS pixel."""
+        scale = max(float(scale), 0.5)
+        self._scale = scale
         if skia is not None:
-            surface = skia.Surface(int(width), int(height))
+            surface = skia.Surface(int(width * scale), int(height * scale))
             canvas = surface.getCanvas()
+            canvas.scale(scale, scale)
             canvas.clear(self._skColor("#09090B"))
             self._drawNode(canvas, node)
             image = surface.makeImageSnapshot()
@@ -107,9 +113,9 @@ class SkiaBackend:
             if data is None:
                 raise RuntimeError("failed to encode Skia image")
             return bytes(data)
-        return self._renderPngCairo(node, width, height)
+        return self._renderPngCairo(node, width, height, scale)
 
-    def _renderPngCairo(self, node: _Node, width: int, height: int) -> bytes:
+    def _renderPngCairo(self, node: _Node, width: int, height: int, scale: float) -> bytes:
         try:
             import cairo
         except Exception as exc:  # pragma: no cover - depends on system libs
@@ -119,8 +125,9 @@ class SkiaBackend:
 
         from io import BytesIO
 
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width), int(height))
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
         ctx = cairo.Context(surface)
+        ctx.scale(scale, scale)
         self._drawNodeCairo(ctx, node)
         buf = BytesIO()
         surface.write_to_png(buf)
@@ -188,16 +195,7 @@ class SkiaBackend:
             paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
             canvas.drawRRect(rrect, paint)
 
-        rawBorder = style.borderWidth
-        borderWidth = float(rawBorder) if isinstance(rawBorder, (int, float)) else 0.0
-        if style.borderColor and borderWidth > 0:
-            paint = skia.Paint(
-                AntiAlias=True,
-                Color=self._skColor(style.borderColor, 1.0),
-                Style=skia.Paint.kStroke_Style,
-                StrokeWidth=borderWidth,
-            )
-            canvas.drawRRect(rrect, paint)
+        self._drawBorders(canvas, rect, style, radius)
 
         if style.overflow in {"hidden", "scroll", "auto"}:
             canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
@@ -215,6 +213,68 @@ class SkiaBackend:
 
         canvas.restore()
 
+    def _borderEdges(self, style: Style) -> tuple[float, float, float, float]:
+        """(top, right, bottom, left) border widths, falling back to borderWidth."""
+        uniform = float(style.borderWidth) if isinstance(style.borderWidth, (int, float)) else 0.0
+
+        def edge(value: Any) -> float:
+            return float(value) if isinstance(value, (int, float)) else uniform
+
+        return (
+            edge(style.borderTopWidth),
+            edge(style.borderRightWidth),
+            edge(style.borderBottomWidth),
+            edge(style.borderLeftWidth),
+        )
+
+    def _drawBorders(self, canvas: Any, rect: Any, style: Style, radius: float) -> None:
+        assert skia is not None
+        top, right, bottom, left = self._borderEdges(style)
+        if not style.borderColor or max(top, right, bottom, left) <= 0:
+            return
+        color = self._skColor(style.borderColor, 1.0)
+        if top == right == bottom == left:
+            width = top
+            inner = skia.Rect.MakeXYWH(
+                rect.x() + width / 2,
+                rect.y() + width / 2,
+                max(rect.width() - width, 0.0),
+                max(rect.height() - width, 0.0),
+            )
+            paint = skia.Paint(
+                AntiAlias=True,
+                Color=color,
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=width,
+            )
+            innerRadius = max(radius - width / 2, 0.0)
+            canvas.drawRRect(skia.RRect.MakeRectXY(inner, innerRadius, innerRadius), paint)
+            return
+        paint = skia.Paint(AntiAlias=True, Color=color, Style=skia.Paint.kStroke_Style)
+        edges = (
+            (top, rect.left(), rect.top() + top / 2, rect.right(), rect.top() + top / 2),
+            (
+                right,
+                rect.right() - right / 2,
+                rect.top(),
+                rect.right() - right / 2,
+                rect.bottom(),
+            ),
+            (
+                bottom,
+                rect.left(),
+                rect.bottom() - bottom / 2,
+                rect.right(),
+                rect.bottom() - bottom / 2,
+            ),
+            (left, rect.left() + left / 2, rect.top(), rect.left() + left / 2, rect.bottom()),
+        )
+        for width, x1, y1, x2, y2 in edges:
+            if width <= 0:
+                continue
+            paint.setStrokeWidth(width)
+            canvas.drawLine(x1, y1, x2, y2, paint)
+
     def _font(self, style: Style) -> Any:
         assert skia is not None
         size = float(style.fontSize or 14.0)
@@ -226,6 +286,47 @@ class SkiaBackend:
             skWeight = 700
         typeface = skia.Typeface(None, skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant))
         return skia.Font(typeface, size)
+
+    def _contentBox(self, style: Style, frame: Frame) -> tuple[float, float, float, float]:
+        def px(v: Any) -> float:
+            if isinstance(v, (int, float)):
+                return float(v)
+            return 0.0
+
+        border_top, border_right, border_bottom, border_left = self._borderEdges(style)
+        pad_t = px(
+            style.paddingTop
+            if style.paddingTop is not None
+            else style.paddingVertical
+            if style.paddingVertical is not None
+            else style.padding
+        )
+        pad_r = px(
+            style.paddingRight
+            if style.paddingRight is not None
+            else style.paddingHorizontal
+            if style.paddingHorizontal is not None
+            else style.padding
+        )
+        pad_b = px(
+            style.paddingBottom
+            if style.paddingBottom is not None
+            else style.paddingVertical
+            if style.paddingVertical is not None
+            else style.padding
+        )
+        pad_l = px(
+            style.paddingLeft
+            if style.paddingLeft is not None
+            else style.paddingHorizontal
+            if style.paddingHorizontal is not None
+            else style.padding
+        )
+        x = frame.x + border_left + pad_l
+        y = frame.y + border_top + pad_t
+        w = max(frame.width - border_left - border_right - pad_l - pad_r, 0.0)
+        h = max(frame.height - border_top - border_bottom - pad_t - pad_b, 0.0)
+        return x, y, w, h
 
     def _drawText(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
         assert skia is not None
@@ -244,9 +345,9 @@ class SkiaBackend:
             if isinstance(rawLineHeight, (int, float))
             else float(style.fontSize or 14.0) * 1.4
         )
-        x = frame.x
-        y = frame.y + float(style.fontSize or 14.0)
-        maxWidth = frame.width if frame.width > 0 else 0.0
+        x, y0, maxWidth, _h = self._contentBox(style, frame)
+        metrics = font.getMetrics()
+        y = y0 - metrics.fAscent
         words = text.split(" ")
         line = ""
         for word in words:
@@ -273,23 +374,37 @@ class SkiaBackend:
 
     def _drawTextInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
         assert skia is not None
-        value = str(node.props.get("value") or node.props.get("placeholder") or "")
-        if not value:
+        value = str(node.props.get("value") or "")
+        placeholder = str(node.props.get("placeholder") or "")
+        text = value or placeholder
+        if not text and not node.props.get("_focused"):
             return
         font = self._font(style)
-        color = style.color or ("#71717A" if not node.props.get("value") else "#FAFAFA")
+        color = style.color or ("#71717A" if not value else "#FAFAFA")
         paint = skia.Paint(AntiAlias=True, Color=self._skColor(color, 1.0))
-        y = frame.y + frame.height / 2 + float(style.fontSize or 14.0) * 0.35
-        canvas.drawString(value, frame.x + 8, y, font, paint)
+        metrics = font.getMetrics()
+        ascent, descent = -metrics.fAscent, metrics.fDescent
+        y = frame.y + frame.height / 2 + (ascent - descent) / 2
+        x = frame.x + 2
+        if text:
+            canvas.drawString(text, x, y, font, paint)
+        if node.props.get("_focused"):
+            caret_x = x + (font.measureText(value) if value else 0) + 1
+            caret = skia.Paint(
+                AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0), StrokeWidth=1
+            )
+            canvas.drawLine(caret_x, frame.y + 4, caret_x, frame.y + frame.height - 4, caret)
 
     def _loadImage(self, src: str, frame: Frame) -> Any:
         if skia is None:
             return None
+        # rasterize vectors at device resolution so icons stay crisp on HiDPI
+        scaled = Frame(frame.x, frame.y, frame.width * self._scale, frame.height * self._scale)
         if src.lstrip().startswith("<svg"):
-            return _rasterSvgMarkup(src, frame)
+            return _rasterSvgMarkup(src, scaled)
         path = Path(src)
         if path.is_file() and path.suffix.lower() == ".svg":
-            return _rasterSvgMarkup(path.read_text(), frame)
+            return _rasterSvgMarkup(path.read_text(), scaled)
         if path.is_file():
             data = path.read_bytes()
             return skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
@@ -353,13 +468,59 @@ class SkiaBackend:
             r, g, b, a = self._cairoColor(style.backgroundColor, opacity)
             ctx.set_source_rgba(r, g, b, a)
             ctx.fill_preserve()
-        rawBorder = style.borderWidth
-        borderWidth = float(rawBorder) if isinstance(rawBorder, (int, float)) else 0.0
-        if style.borderColor and borderWidth > 0:
+        top, right, bottom, left = self._borderEdges(style)
+        if style.borderColor and max(top, right, bottom, left) > 0:
             r, g, b, a = self._cairoColor(style.borderColor, opacity)
             ctx.set_source_rgba(r, g, b, a)
-            ctx.set_line_width(borderWidth)
-            ctx.stroke_preserve()
+            if top == right == bottom == left:
+                width = top
+                ctx.set_line_width(width)
+                # inset the stroke so it stays inside the frame
+                ctx.save()
+                ctx.new_path()
+                self._roundedRect(
+                    ctx,
+                    frame.x + width / 2,
+                    frame.y + width / 2,
+                    max(frame.width - width, 0.0),
+                    max(frame.height - width, 0.0),
+                    max(radius - width / 2, 0.0),
+                )
+                ctx.stroke()
+                ctx.restore()
+            else:
+                ctx.new_path()
+                edges = (
+                    (top, frame.x, frame.y + top / 2, frame.x + frame.width, frame.y + top / 2),
+                    (
+                        right,
+                        frame.x + frame.width - right / 2,
+                        frame.y,
+                        frame.x + frame.width - right / 2,
+                        frame.y + frame.height,
+                    ),
+                    (
+                        bottom,
+                        frame.x,
+                        frame.y + frame.height - bottom / 2,
+                        frame.x + frame.width,
+                        frame.y + frame.height - bottom / 2,
+                    ),
+                    (
+                        left,
+                        frame.x + left / 2,
+                        frame.y,
+                        frame.x + left / 2,
+                        frame.y + frame.height,
+                    ),
+                )
+                for width, x1, y1, x2, y2 in edges:
+                    if width <= 0:
+                        continue
+                    ctx.set_line_width(width)
+                    ctx.move_to(x1, y1)
+                    ctx.line_to(x2, y2)
+                    ctx.stroke()
         ctx.new_path()
 
         if node.kind == "Text":
@@ -398,9 +559,9 @@ class SkiaBackend:
         lineHeight = float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else size * 1.4
         r, g, b, a = self._cairoColor(style.color or "#FAFAFA", opacity)
         ctx.set_source_rgba(r, g, b, a)
-        x = frame.x
-        y = frame.y + size
-        maxWidth = frame.width if frame.width > 0 else 0.0
+        x, y0, maxWidth, _h = self._contentBox(style, frame)
+        ascent = ctx.font_extents()[0]
+        y = y0 + ascent
         line = ""
         for word in text.split(" "):
             trial = word if not line else f"{line} {word}"
@@ -459,19 +620,32 @@ class SkiaBackend:
     def _drawTextInputCairo(
         self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
     ) -> None:
-        value = str(node.props.get("value") or node.props.get("placeholder") or "")
-        if not value:
+        value = str(node.props.get("value") or "")
+        placeholder = str(node.props.get("placeholder") or "")
+        text = value or placeholder
+        if not text and not node.props.get("_focused"):
             return
         import cairo
 
         size = float(style.fontSize or 14.0)
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         ctx.set_font_size(size)
-        color = style.color or ("#71717A" if not node.props.get("value") else "#FAFAFA")
+        color = style.color or ("#71717A" if not value else "#FAFAFA")
         r, g, b, a = self._cairoColor(color, opacity)
         ctx.set_source_rgba(r, g, b, a)
-        ctx.move_to(frame.x + 8, frame.y + frame.height / 2 + size * 0.35)
-        ctx.show_text(value)
+        ascent, descent = ctx.font_extents()[:2]
+        x = frame.x + 2
+        y = frame.y + frame.height / 2 + (ascent - descent) / 2
+        if text:
+            ctx.move_to(x, y)
+            ctx.show_text(text)
+        if node.props.get("_focused"):
+            ext = ctx.text_extents(value) if value else (0, 0, 0, 0, 0, 0)
+            caret_x = x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1
+            ctx.set_line_width(1)
+            ctx.move_to(caret_x, frame.y + 4)
+            ctx.line_to(caret_x, frame.y + frame.height - 4)
+            ctx.stroke()
 
 
 def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
@@ -503,6 +677,25 @@ def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
         return None
 
 
+def _walk(node: _Node) -> list[_Node]:
+    out = [node]
+    for child in node.children:
+        if isinstance(child, _Node):
+            out.extend(_walk(child))
+    return out
+
+
+def _hit(node: _Node, x: float, y: float) -> list[_Node]:
+    hits: list[_Node] = []
+    for item in _walk(node):
+        f = item.frame
+        if f.width <= 0 or f.height <= 0:
+            continue
+        if f.x <= x <= f.x + f.width and f.y <= y <= f.y + f.height:
+            hits.append(item)
+    return hits
+
+
 def run(
     app: Element | Callable[[], Element],
     *,
@@ -510,7 +703,7 @@ def run(
     size: tuple[int, int] = (800, 600),
     watch: Path | None = None,
 ) -> None:
-    """Render a Ruo tree with Skia and display it in a GTK window."""
+    """Render a Ruo tree with Skia and display it in an interactive GTK window."""
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -518,32 +711,142 @@ def run(
 
     width, height = size
     backend = SkiaBackend()
+    state: dict[str, Any] = {"node": None, "root": None, "focused": None, "w": width, "h": height}
 
-    def mount() -> tuple[Any, Root]:
-        node = backend.createInstance("View", {"style": Style(width=width, height=height)})
-        root = Root(backend, node, size=Size(width, height))
+    def mount() -> None:
+        node = backend.createInstance("View", {"style": Style(width=state["w"], height=state["h"])})
+        root = Root(backend, node, size=Size(state["w"], state["h"]))
         element = app() if callable(app) else app
         root.render(element)
-        return node, root
+        state["node"] = node
+        state["root"] = root
 
-    rootNode, _root = mount()
-    state: dict[str, Any] = {"node": rootNode}
-
+    mount()
     appGtk = Gtk.Application(application_id="dev.ruo.skia")
 
     def onActivate(application: Gtk.Application) -> None:
         window = Gtk.ApplicationWindow(application=application, title=title)
         window.set_default_size(width, height)
         picture = Gtk.Picture()
-        picture.set_can_shrink(False)
+        picture.set_can_shrink(True)
+        picture.set_hexpand(True)
+        picture.set_vexpand(True)
 
         def redraw() -> bool:
-            png = backend.renderPng(state["node"], width, height)
+            node = state["node"]
+            root = state["root"]
+            if node is None or root is None:
+                return True
+            scale = 1.0
+            with contextlib.suppress(Exception):
+                scale = float(picture.get_scale_factor())
+            png = backend.renderPng(node, max(state["w"], 1), max(state["h"], 1), scale)
             texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
             picture.set_paintable(texture)
+            capture = os.environ.get("RUO_SCREENSHOT")
+            if capture:
+                with contextlib.suppress(OSError):
+                    Path(capture).write_bytes(png)
             return True
 
+        def syncSize(*_: Any) -> None:
+            # Use the picture allocation; the window size includes decorations.
+            w = int(picture.get_width() or 0)
+            h = int(picture.get_height() or 0)
+            if w <= 1 or h <= 1:
+                w, h = int(window.get_width() or width), int(window.get_height() or height)
+            if w <= 1 or h <= 1:
+                return
+            if w == state["w"] and h == state["h"]:
+                return
+            state["w"], state["h"] = max(w, 1), max(h, 1)
+            root = state["root"]
+            node = state["node"]
+            if root is not None and node is not None:
+                node.props["style"] = Style(width=state["w"], height=state["h"])
+                root.setSize(Size(state["w"], state["h"]))
+                redraw()
+
+        def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            hits = _hit(node, x, y)
+            # focus text input if clicked
+            focused = None
+            for item in reversed(hits):
+                if item.kind == "TextInput":
+                    focused = item
+                    break
+            prev = state.get("focused")
+            if isinstance(prev, _Node):
+                prev.props["_focused"] = False
+            if isinstance(focused, _Node):
+                focused.props["_focused"] = True
+            state["focused"] = focused
+            for item in reversed(hits):
+                handler = item.props.get("onPress")
+                if callable(handler):
+                    handler()
+                    redraw()
+                    return
+            redraw()
+
+        def onKey(_controller: Any, keyval: int, _keycode: int, _state: int) -> bool:
+            focused = state["focused"]
+            if not isinstance(focused, _Node) or focused.kind != "TextInput":
+                return False
+            handler = focused.props.get("onChange")
+            if not callable(handler):
+                return False
+            value = str(focused.props.get("value", ""))
+            # Backspace
+            if keyval == Gdk.KEY_BackSpace:
+                handler(value[:-1])
+                redraw()
+                return True
+            # Return/Escape ignore for now
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
+                return False
+            uni = Gdk.keyval_to_unicode(keyval)
+            if uni and uni >= 32:
+                handler(value + chr(uni))
+                redraw()
+                return True
+            return False
+
+        def onMotion(_controller: Any, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            pointer = "default"
+            for item in reversed(_hit(node, x, y)):
+                if callable(item.props.get("onPress")) or item.kind in {"TextInput", "Button"}:
+                    pointer = "text" if item.kind == "TextInput" else "pointer"
+                    break
+            with contextlib.suppress(Exception):
+                picture.set_cursor_from_name(pointer)
+
+        click = Gtk.GestureClick()
+        click.connect("pressed", onClick)
+        picture.add_controller(click)
+
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", onKey)
+        window.add_controller(key)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", onMotion)
+        picture.add_controller(motion)
+
+        window.set_child(picture)
+        window.present()
+        GLib.idle_add(syncSize)
         redraw()
+        # Poll for size changes: works across GTK4 versions for resize,
+        # maximize and monitor scale changes alike.
+        GLib.timeout_add(250, syncSize)
+
         if watch is not None:
             mtimes: dict[Path, float] = {}
 
@@ -562,7 +865,6 @@ def run(
                     return True
                 mtimes.clear()
                 mtimes.update(current)
-                # reload modules under watch dir
                 import sys
 
                 for name, mod in list(sys.modules.items()):
@@ -576,16 +878,14 @@ def run(
                     if watch.resolve() in p.parents or p == watch.resolve():
                         sys.modules.pop(name, None)
                 try:
-                    state["node"], _ = mount()
+                    mount()
+                    syncSize()
                     redraw()
                 except Exception as exc:
                     print(f"[ruo] reload error: {exc}")
                 return True
 
             GLib.timeout_add(400, poll)
-
-        window.set_child(picture)
-        window.present()
 
     appGtk.connect("activate", onActivate)
     appGtk.run(None)
