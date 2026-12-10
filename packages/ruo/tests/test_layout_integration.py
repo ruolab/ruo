@@ -2,16 +2,35 @@
 
 from __future__ import annotations
 
-from ruo import Root, Text, View
+from collections.abc import Callable
+
+from ruo import Element, Root, Text, View, component, useState
 from ruo.layout import Frame, Size
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
+
+
+class CountingBackend(HeadlessBackend):
+    """Headless backend that records every text measurement."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, float, Style]] = []
+
+    def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        self.calls.append((text, maxWidth, style))
+        return super().measureText(text, style, maxWidth)
 
 
 def makeRoot(width: float = 200, height: float = 100) -> tuple[Root, Node]:
     backend = HeadlessBackend()
     container = backend.createRoot()
     return Root(backend, container, size=Size(width, height)), container
+
+
+def makeCountingRoot(width: float = 200, height: float = 100) -> tuple[Root, Node, CountingBackend]:
+    backend = CountingBackend()
+    container = backend.createRoot()
+    return Root(backend, container, size=Size(width, height)), container, backend
 
 
 def test_frames_are_applied() -> None:
@@ -107,3 +126,84 @@ def test_content_size_reports_overflow() -> None:
 
     assert root.contentSize.width <= 200
     assert root.contentSize.height == 300
+
+
+def test_paint_only_update_skips_layout() -> None:
+    root, container, backend = makeCountingRoot()
+    setter: list[Callable[[bool], None]] = []
+
+    @component
+    def Card() -> Element:
+        hovered, setHovered = useState(False)
+        setter.append(setHovered)
+        return View(
+            style=Style(
+                width=50,
+                height=20,
+                backgroundColor="#FF0000" if hovered else "#000000",
+            )
+        )
+
+    root.render(Card())
+    backend.calls.clear()
+
+    setter[0](True)
+
+    assert backend.calls == []
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 50, 20)
+
+
+def test_layout_change_still_reflows() -> None:
+    root, container, _backend = makeCountingRoot()
+    setter: list[Callable[[int], None]] = []
+
+    @component
+    def Card() -> Element:
+        width, setWidth = useState(50)
+        setter.append(setWidth)
+        return View(style=Style(width=width, height=20))
+
+    root.render(Card())
+    setter[0](80)
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 80, 20)
+
+
+def test_text_is_measured_once_per_layout_pass() -> None:
+    root, _container, backend = makeCountingRoot()
+    root.render(
+        View(
+            children=[
+                Text(children=["hello"]),
+                Text(children=["hello"]),
+                View(style=Style(width=120), children=[Text(children=["hello"])]),
+            ]
+        )
+    )
+
+    keys = [(text, maxWidth, style) for text, maxWidth, style in backend.calls]
+    assert len(keys) == len(set(keys))
+
+
+def test_unchanged_text_is_not_remeasured_after_a_change() -> None:
+    root, _container, backend = makeCountingRoot()
+    setter: list[Callable[[str], None]] = []
+
+    @component
+    def Labels() -> Element:
+        value, setValue = useState("b")
+        setter.append(setValue)
+        return View(children=[Text(children=["a"]), Text(children=[value])])
+
+    root.render(Labels())
+    backend.calls.clear()
+
+    setter[0]("c")
+
+    measured = [text for text, _maxWidth, _style in backend.calls]
+    assert "a" not in measured
+    assert "c" in measured

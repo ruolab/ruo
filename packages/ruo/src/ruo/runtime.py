@@ -11,7 +11,7 @@ from typing import Any
 
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
-from ruo.layout import Box, Size, layout
+from ruo.layout import Box, MeasureText, Size, layout
 from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
 
 __all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
@@ -216,6 +216,8 @@ class Root:
         self._rootDirty = True
         self._dirtyComponents: dict[int, ComponentInstance] = {}
         self._batchDepth = 0
+        self._layoutSignature: tuple[Any, ...] | None = None
+        self._measureCache: dict[tuple[Any, ...], Size] = {}
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
@@ -308,7 +310,13 @@ class Root:
             style=Style(width=self.size.width, height=self.size.height),
             children=boxes,
         )
-        layout(rootBox, self.size, self.host.measureText, self.theme)
+        signature = (_boxLayoutKey(rootBox), self.size)
+        if signature == self._layoutSignature:
+            # Only paint properties changed: frames are already correct.
+            return
+        measure = self._memoizedMeasure()
+        layout(rootBox, self.size, measure, self.theme)
+        self._layoutSignature = signature
         contentWidth = 0.0
         contentHeight = 0.0
         for box in _iterBoxes(rootBox):
@@ -319,6 +327,22 @@ class Root:
                 contentWidth = max(contentWidth, box.frame.x + box.frame.width)
                 contentHeight = max(contentHeight, box.frame.y + box.frame.height)
         self.contentSize = Size(contentWidth, contentHeight)
+
+    def _memoizedMeasure(self) -> MeasureText:
+        def measure(text: str, style: Style, maxWidth: float) -> Size:
+            key = (text, maxWidth, style)
+            try:
+                cached = self._measureCache.get(key)
+            except TypeError:  # unhashable style value
+                return self.host.measureText(text, style, maxWidth)
+            if cached is None:
+                cached = self.host.measureText(text, style, maxWidth)
+                if len(self._measureCache) > 4096:
+                    self._measureCache.clear()
+                self._measureCache[key] = cached
+            return cached
+
+        return measure
 
 
 # -- reconciliation ---------------------------------------------------------
@@ -395,6 +419,56 @@ _STYLE_ALIASES = {
     "container-name": "containerName",
     "content-visibility": "contentVisibility",
 }
+
+
+_PAINT_ONLY_STYLE_FIELDS = frozenset(
+    {
+        "animation",
+        "backdropBlur",
+        "backdropFilter",
+        "backgroundColor",
+        "borderColor",
+        "borderRadius",
+        "borderStyle",
+        "boxShadow",
+        "color",
+        "cornerShape",
+        "cursor",
+        "filter",
+        "opacity",
+        "outline",
+        "outlineColor",
+        "outlineWidth",
+        "pointerEvents",
+        "transform",
+        "transformOrigin",
+        "transition",
+        "transitionDelay",
+        "transitionDuration",
+        "transitionProperty",
+        "transitionTimingFunction",
+        "userSelect",
+        "visibility",
+        "zIndex",
+    }
+)
+
+
+def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
+    """The style fields layout depends on, ignoring paint-only ones."""
+    return tuple(
+        getattr(style, item.name)
+        for item in dataclasses.fields(Style)
+        if item.name not in _PAINT_ONLY_STYLE_FIELDS
+    )
+
+
+def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
+    return (
+        _styleLayoutKey(box.style),
+        box.text,
+        tuple(_boxLayoutKey(child) for child in box.children),
+    )
 
 
 def _styleProp(props: Mapping[str, Any]) -> Style | None:
