@@ -37,6 +37,11 @@ class Component:
         self.fn = fn
         functools.update_wrapper(self, fn)
 
+    @property
+    def id(self) -> str:
+        """Stable identity across module reloads (module and qualified name)."""
+        return f"{self.fn.__module__}.{self.fn.__qualname__}"
+
     def __call__(self, **props: Any) -> Element:
         children = normalizeChildren(props.pop("children", ()))
         return Element(self, props, children)

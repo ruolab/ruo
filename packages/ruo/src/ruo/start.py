@@ -83,36 +83,55 @@ def _headless(element: Any) -> Any:
     return testModule.toDict(container)
 
 
-def renderOnce(root: Path, *, backend: str = "headless") -> Any:
-    """Mount the app on *backend* and return its tree when the backend is headless."""
+class _Preview:
+    """A live headless tree that survives reloads, preserving component state."""
+
+    def __init__(self, root: Path) -> None:
+        _installHook(root)
+        self.root = root
+        self.testModule = importlib.import_module("ruo_test")
+        self.ruo = importlib.import_module("ruo")
+        self.routerModule = _routerModule()
+        size = importlib.import_module("ruo.layout").Size(390, 844)
+        self.backend = self.testModule.HeadlessBackend()
+        self.container = self.backend.createRoot()
+        self.mounted = self.ruo.Root(self.backend, self.container, size=size)
+        self.router = self.routerModule.Router(())
+
+    def render(self) -> Any:
+        purgeModules(self.root)
+        self.router.routes = self.routerModule.scanRoutes(self.root / "app")
+        self.mounted.render(self.routerModule.RouterView(router=self.router))
+        return self.testModule.toDict(self.container)
+
+
+def _runToga(root: Path) -> int:
     _installHook(root)
     routerModule = _routerModule()
-    routes = routerModule.scanRoutes(root / "app")
-    router = routerModule.Router(routes)
-    element = routerModule.RouterView(router=router)
+    router = routerModule.Router(routerModule.scanRoutes(root / "app"))
+    try:
+        importlib.import_module("ruo_toga").run(routerModule.RouterView(router=router))
+    except Exception:
+        print(traceback.format_exc())
+        return 1
+    return 0
 
+
+def renderOnce(root: Path, *, backend: str = "headless") -> Any:
+    """Mount the app once and return its tree when the backend is headless."""
     if backend == "toga":
-        toga = importlib.import_module("ruo_toga")
-        return toga.run(element)
+        _runToga(root)
+        return None
+    return _Preview(root).render()
 
+
+def _render(preview: _Preview, out: Callable[[str], None]) -> int:
     try:
-        return _headless(element)
-    except ImportError as error:
-        raise RuntimeError(
-            "no rendering backend: install ruo-test for a headless preview, "
-            "or ruo-toga for a window"
-        ) from error
-
-
-def _runOnce(root: Path, out: Callable[[str], None], backend: str) -> int:
-    purgeModules(root)
-    try:
-        tree = renderOnce(root, backend=backend)
+        tree = preview.render()
     except Exception:
         out(traceback.format_exc())
         return 1
-    if tree is not None:
-        out(json.dumps(tree, indent=2, default=str))
+    out(json.dumps(tree, indent=2, default=str))
     return 0
 
 
@@ -129,8 +148,12 @@ def start(
     if not (root / "app").is_dir():
         print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
         return 1
+    if backend == "toga":
+        return _runToga(root)
+
+    preview = _Preview(root)
     state = snapshot(root)
-    code = _runOnce(root, out, backend)
+    code = _render(preview, out)
     if once or not reload:
         return code
     print(f"watching {root} for changes (Ctrl+C to stop)", file=sys.stderr)
@@ -140,6 +163,6 @@ def start(
             current = snapshot(root)
             if changedFiles(state, current):
                 state = current
-                code = _runOnce(root, out, backend)
+                code = _render(preview, out)
     except KeyboardInterrupt:
         return code

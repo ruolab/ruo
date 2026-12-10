@@ -7,6 +7,7 @@ import sys
 import types
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -125,3 +126,64 @@ def test_cli_start_without_app(
     monkeypatch.chdir(tmp_path)
     assert main(["start", "--once"]) == 1
     assert "no app/ directory" in capsys.readouterr().err
+
+
+COUNTER = """
+from ruo import Text, component, useState
+
+bump = None
+
+
+@component
+def Screen(params, router):
+    global bump
+    count, setCount = useState(0)
+    bump = lambda: setCount(count + 1)
+    return Text(children=[f"{LABEL} {count}"])
+"""
+
+
+def counterSource(label: str, name: str = "Screen") -> str:
+    source = COUNTER.replace("{LABEL}", label)
+    return source.replace("def Screen", f"def {name}")
+
+
+def routeModule(root: Path) -> types.ModuleType:
+    path = str(root / "app" / "index.py")
+    return next(
+        module for module in sys.modules.values() if getattr(module, "__file__", None) == path
+    )
+
+
+def bump(root: Path) -> None:
+    module: Any = routeModule(root)
+    module.bump()
+
+
+def test_reload_preserves_state(tmp_path: Path) -> None:
+    from ruo.start import _Preview
+
+    writeApp(tmp_path, {"index.py": counterSource("count")})
+    preview = _Preview(tmp_path)
+    preview.render()
+    bump(tmp_path)
+    assert treeText(preview.testModule.toDict(preview.container)) == "count 1"
+
+    (tmp_path / "app" / "index.py").write_text(counterSource("value"))
+    preview.render()
+    assert treeText(preview.testModule.toDict(preview.container)) == "value 1"
+
+
+def test_reload_with_a_renamed_component_remounts(tmp_path: Path) -> None:
+    from ruo.start import _Preview
+
+    writeApp(tmp_path, {"index.py": counterSource("count")})
+    preview = _Preview(tmp_path)
+    preview.render()
+    bump(tmp_path)
+
+    (tmp_path / "app" / "index.py").write_text(
+        counterSource("value", name="Other") + "\nScreen = Other\n"
+    )
+    preview.render()
+    assert treeText(preview.testModule.toDict(preview.container)) == "value 0"
