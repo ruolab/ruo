@@ -7,6 +7,7 @@ and exact positioning will arrive with the Skia renderer.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import math
 import sys
@@ -186,7 +187,7 @@ class TogaBackend:
         if justify is not None:
             pack.justify_content = justify
         gap = self._px(style.gap)
-        if gap is not None:
+        if gap is not None and hasattr(pack, "gap"):
             pack.gap = int(gap)
         width = self._px(style.width)
         if width is not None:
@@ -194,16 +195,28 @@ class TogaBackend:
         height = self._px(style.height)
         if height is not None:
             pack.height = int(height)
-        if style.flexGrow is not None:
-            pack.flex = float(style.flexGrow)
+        flex = style.flexGrow
+        if style.flex is not None:
+            if isinstance(style.flex, (int, float)):
+                flex = float(style.flex)
+            elif isinstance(style.flex, str) and style.flex.strip().lower() == "auto":
+                flex = 1.0
+        if flex is not None:
+            pack.flex = float(flex)
         for edge in _EDGES:
             margin = self._px(getattr(style, f"margin{edge}"))
+            if margin is None:
+                if edge in ("Left", "Right"):
+                    margin = self._px(style.marginHorizontal)
+                else:
+                    margin = self._px(style.marginVertical)
             if margin is None:
                 margin = self._px(style.margin)
             if margin is not None:
                 setattr(pack, f"margin_{edge.lower()}", int(margin))
         if style.display == "none":
-            pack.display = "none"
+            with contextlib.suppress(Exception):
+                pack.visibility = "hidden"
         self._applyCss(widget, style)
 
     def _applyTextStyle(self, label: toga.Label, style: Style) -> None:
@@ -255,11 +268,22 @@ class TogaBackend:
         for edge in _EDGES:
             padding = self._px(getattr(style, f"padding{edge}"))
             if padding is None:
+                if edge in ("Left", "Right"):
+                    padding = self._px(style.paddingHorizontal)
+                else:
+                    padding = self._px(style.paddingVertical)
+            if padding is None:
                 padding = self._px(style.padding)
             if padding is not None:
                 rules.append(f"padding-{edge.lower()}: {int(padding)}px;")
         if style.opacity is not None:
             rules.append(f"opacity: {style.opacity};")
+        bg = self._cssColor(style.backgroundColor)
+        if bg is not None:
+            rules.append(f"background-color: {bg};")
+        fg = self._cssColor(style.color)
+        if fg is not None:
+            rules.append(f"color: {fg};")
         return rules
 
     def _cssColor(self, value: str | None) -> str | None:

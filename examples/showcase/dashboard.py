@@ -1,37 +1,23 @@
 """A shadcn-style dashboard built with Ruo primitives."""
 
 from ruo import Text, View, component
-from ruo.svg import (
-    bell,
-    chart,
-    dollar,
-    folder,
-    gear,
-    home,
-    layers,
-    plus,
-    search,
-    trend_down,
-    trend_up,
-    users,
-)
+from ruo.svg import bell, chart, dollar, folder, gear, home, layers, plus, search, users
 
 BG = "#09090B"
-SIDEBAR = "#09090B"
 SURFACE = "#09090B"
-CARD = "#0A0A0C"
+CARD = "#09090B"
 MUTED_SURFACE = "#18181B"
 BORDER = "#27272A"
 TEXT = "#FAFAFA"
 MUTED = "#A1A1AA"
 ACCENT = "#FAFAFA"
-ACCENT_TEXT = "#18181B"
-SUCCESS = "#22C55E"
+ACCENT_TEXT = "#09090B"
+GREEN = "#22C55E"
 
 
 @component
-def Icon(name, size=18):
-    return <name size={size} />
+def Icon(name, size=16, color=MUTED):
+    return <name size={size} color={color} />
 
 
 @component
@@ -41,20 +27,16 @@ def NavItem(icon, label, active=False):
             style={{
                 "flexDirection": "row",
                 "alignItems": "center",
-                "gap": 12,
-                "paddingTop": 8,
-                "paddingBottom": 8,
-                "paddingLeft": 12,
-                "paddingRight": 12,
-                "marginLeft": 12,
-                "marginRight": 12,
-                "marginTop": 2,
-                "marginBottom": 2,
+                "gap": 10,
+                "paddingVertical": 8,
+                "paddingHorizontal": 12,
+                "marginHorizontal": 8,
+                "marginVertical": 1,
                 "borderRadius": 8,
-                "backgroundColor": MUTED_SURFACE if active else None,
+                "backgroundColor": MUTED_SURFACE if active else "transparent",
             }}
         >
-            <Icon name={icon} size={16} />
+            <Icon name={icon} size={16} color={TEXT if active else MUTED} />
             <Text
                 style={{
                     "fontSize": 13,
@@ -74,11 +56,10 @@ def Sidebar():
         <View
             style={{
                 "width": 240,
-                "backgroundColor": SIDEBAR,
+                "backgroundColor": SURFACE,
                 "borderWidth": 1,
                 "borderColor": BORDER,
-                "paddingTop": 16,
-                "paddingBottom": 16,
+                "paddingVertical": 12,
             }}
         >
             <View
@@ -86,45 +67,42 @@ def Sidebar():
                     "flexDirection": "row",
                     "alignItems": "center",
                     "gap": 10,
-                    "paddingLeft": 20,
-                    "paddingRight": 20,
-                    "paddingBottom": 20,
-                    "marginBottom": 8,
-                    "borderWidth": 1,
-                    "borderColor": BORDER,
+                    "paddingHorizontal": 16,
+                    "paddingVertical": 10,
+                    "marginBottom": 12,
                 }}
             >
                 <View
                     style={{
-                        "width": 28,
-                        "height": 28,
+                        "width": 32,
+                        "height": 32,
                         "borderRadius": 8,
                         "backgroundColor": TEXT,
                         "alignItems": "center",
                         "justifyContent": "center",
                     }}
                 >
-                    <layers size={14} />
+                    <layers size={15} color={ACCENT_TEXT} />
                 </View>
-                <View>
+                <View style={{"gap": 2}}>
                     <Text style={{"fontSize": 13, "fontWeight": "bold", "color": TEXT}}>
-                        Ruo Inc
+                        Acme Inc
                     </Text>
-                    <Text style={{"fontSize": 11, "color": MUTED}}>Workspace</Text>
+                    <Text style={{"fontSize": 11, "color": MUTED}}>Enterprise</Text>
                 </View>
             </View>
 
-            <View style={{"paddingTop": 12, "paddingBottom": 8}}>
+            <View style={{"paddingTop": 4}}>
                 <Text
                     style={{
                         "fontSize": 11,
                         "color": MUTED,
-                        "marginLeft": 24,
+                        "marginLeft": 20,
                         "marginBottom": 8,
                         "fontWeight": "bold",
                     }}
                 >
-                    Overview
+                    Platform
                 </Text>
                 <NavItem icon={home} label="Dashboard" active />
                 <NavItem icon={folder} label="Projects" />
@@ -137,9 +115,9 @@ def Sidebar():
 
             <View
                 style={{
-                    "marginLeft": 16,
-                    "marginRight": 16,
-                    "padding": 12,
+                    "marginHorizontal": 12,
+                    "marginTop": 12,
+                    "padding": 10,
                     "borderRadius": 10,
                     "borderWidth": 1,
                     "borderColor": BORDER,
@@ -159,9 +137,9 @@ def Sidebar():
                         "justifyContent": "center",
                     }}
                 >
-                    <Text style={{"fontSize": 12, "fontWeight": "bold", "color": TEXT}}>EL</Text>
+                    <Text style={{"fontSize": 11, "fontWeight": "bold", "color": TEXT}}>EL</Text>
                 </View>
-                <View style={{"flexGrow": 1}}>
+                <View style={{"flexGrow": 1, "gap": 2}}>
                     <Text style={{"fontSize": 12, "fontWeight": "bold", "color": TEXT}}>
                         Espoir Loemba
                     </Text>
@@ -174,101 +152,103 @@ def Sidebar():
 
 @component
 def Header():
-    def download():
-        return None
-
     return (
-        <View
-            style={{
-                "flexDirection": "row",
-                "alignItems": "center",
-                "paddingBottom": 20,
-                "borderWidth": 1,
-                "borderColor": BORDER,
-                "marginBottom": 20,
-            }}
-        >
-            <View>
-                <Text style={{"fontSize": 28, "fontWeight": "bold", "color": TEXT}}>
-                    Dashboard
-                </Text>
-                <Text style={{"fontSize": 13, "color": MUTED, "marginTop": 4}}>
-                    Here's an overview of your workspace.
-                </Text>
-            </View>
-            <View style={{"flexGrow": 1}} />
+        <View style={{"marginBottom": 24}}>
             <View
                 style={{
                     "flexDirection": "row",
-                    "alignItems": "center",
-                    "gap": 8,
-                    "paddingTop": 8,
-                    "paddingBottom": 8,
-                    "paddingLeft": 12,
-                    "paddingRight": 12,
-                    "borderRadius": 8,
-                    "borderWidth": 1,
-                    "borderColor": BORDER,
-                    "marginRight": 10,
-                    "backgroundColor": CARD,
+                    "alignItems": "flex-start",
+                    "justifyContent": "space-between",
+                    "marginBottom": 20,
                 }}
             >
-                <search size={14} />
-                <Text style={{"fontSize": 12, "color": MUTED}}>Search...</Text>
+                <View style={{"gap": 4}}>
+                    <Text style={{"fontSize": 30, "fontWeight": "bold", "color": TEXT}}>
+                        Dashboard
+                    </Text>
+                    <Text style={{"fontSize": 13, "color": MUTED}}>
+                        Overview of your store performance.
+                    </Text>
+                </View>
+                <View style={{"flexDirection": "row", "alignItems": "center", "gap": 8}}>
+                    <View
+                        style={{
+                            "flexDirection": "row",
+                            "alignItems": "center",
+                            "gap": 8,
+                            "paddingVertical": 8,
+                            "paddingHorizontal": 12,
+                            "borderRadius": 8,
+                            "borderWidth": 1,
+                            "borderColor": BORDER,
+                            "backgroundColor": CARD,
+                            "width": 220,
+                        }}
+                    >
+                        <search size={14} />
+                        <Text style={{"fontSize": 12, "color": MUTED}}>Search...</Text>
+                    </View>
+                    <View
+                        style={{
+                            "width": 36,
+                            "height": 36,
+                            "borderRadius": 8,
+                            "borderWidth": 1,
+                            "borderColor": BORDER,
+                            "backgroundColor": CARD,
+                            "alignItems": "center",
+                            "justifyContent": "center",
+                        }}
+                    >
+                        <bell size={15} />
+                    </View>
+                    <View
+                        style={{
+                            "flexDirection": "row",
+                            "alignItems": "center",
+                            "gap": 8,
+                            "paddingVertical": 8,
+                            "paddingHorizontal": 14,
+                            "borderRadius": 8,
+                            "backgroundColor": ACCENT,
+                        }}
+                    >
+                        <plus size={14} color={ACCENT_TEXT} />
+                        <Text style={{"fontSize": 12, "fontWeight": "bold", "color": ACCENT_TEXT}}>
+                            Download
+                        </Text>
+                    </View>
+                </View>
             </View>
-            <View
-                onPress={download}
-                style={{
-                    "flexDirection": "row",
-                    "alignItems": "center",
-                    "gap": 8,
-                    "paddingTop": 8,
-                    "paddingBottom": 8,
-                    "paddingLeft": 14,
-                    "paddingRight": 14,
-                    "borderRadius": 8,
-                    "backgroundColor": ACCENT,
-                }}
-            >
-                <plus size={14} />
-                <Text style={{"fontSize": 12, "fontWeight": "bold", "color": ACCENT_TEXT}}>
-                    Download
-                </Text>
-            </View>
+            <View style={{"height": 1, "backgroundColor": BORDER}} />
         </View>
     )
 
 
 @component
-def StatCard(icon, label, value, note, up=True):
+def StatCard(icon, label, value, delta, note):
     return (
         <View
             style={{
-                "flexGrow": 1,
-                "flexBasis": 0,
+                "flex": 1,
+                "minWidth": 0,
                 "backgroundColor": CARD,
                 "borderRadius": 12,
                 "borderWidth": 1,
                 "borderColor": BORDER,
-                "padding": 20,
+                "padding": 24,
             }}
         >
-            <View style={{"flexDirection": "row", "alignItems": "center"}}>
-                <Text style={{"fontSize": 13, "fontWeight": "bold", "color": TEXT}}>{label}</Text>
+            <View style={{"flexDirection": "row", "alignItems": "center", "marginBottom": 14}}>
+                <Text style={{"fontSize": 13, "fontWeight": "normal", "color": TEXT}}>{label}</Text>
                 <View style={{"flexGrow": 1}} />
-                <Icon name={icon} size={15} />
+                <Icon name={icon} size={15} color={MUTED} />
             </View>
-            <Text
-                style={{
-                    "fontSize": 28,
-                    "fontWeight": "bold",
-                    "color": TEXT,
-                    "marginTop": 16,
-                }}
-            >
+            <Text style={{"fontSize": 28, "fontWeight": "bold", "color": TEXT, "marginBottom": 6}}>
                 {value}
             </Text>
-            <View style={{"flexDirection": "row", "alignItems": "center", "gap": 6, "marginTop": 6}}>
+            <View style={{"flexDirection": "row", "alignItems": "center", "gap": 6}}>
+                <Text style={{"fontSize": 12, "color": GREEN}}>{delta}</Text>
                 <Text style={{"fontSize": 12, "color": MUTED}}>{note}</Text>
             </View>
         </View>
@@ -278,14 +258,17 @@ def StatCard(icon, label, value, note, up=True):
 @component
 def Bar(value, active=False):
     return (
-        <View
-            style={{
-                "width": 28,
-                "height": value,
-                "borderRadius": 6,
-                "backgroundColor": TEXT if active else "#27272A",
-            }}
-        />
+        <View style={{"flex": 1, "alignItems": "center", "justifyContent": "flex-end"}}>
+            <View
+                style={{
+                    "width": "72%",
+                    "maxWidth": 36,
+                    "height": value,
+                    "borderRadius": 6,
+                    "backgroundColor": TEXT if active else "#3F3F46",
+                }}
+            />
+        </View>
     )
 
 
@@ -296,30 +279,27 @@ def Overview():
     return (
         <View
             style={{
-                "flexGrow": 2,
-                "flexBasis": 0,
+                "flex": 2,
+                "minWidth": 0,
                 "backgroundColor": CARD,
                 "borderRadius": 12,
                 "borderWidth": 1,
                 "borderColor": BORDER,
-                "padding": 20,
+                "padding": 24,
             }}
         >
-            <Text style={{"fontSize": 15, "fontWeight": "bold", "color": TEXT}}>Overview</Text>
-            <View
-                style={{
-                    "flexDirection": "row",
-                    "alignItems": "flex-end",
-                    "gap": 14,
-                    "height": 260,
-                    "marginTop": 24,
-                }}
-            >
+            <View style={{"marginBottom": 24, "gap": 4}}>
+                <Text style={{"fontSize": 15, "fontWeight": "bold", "color": TEXT}}>Overview</Text>
+                <Text style={{"fontSize": 12, "color": MUTED}}>Monthly revenue for this year.</Text>
+            </View>
+            <View style={{"flexDirection": "row", "alignItems": "flex-end", "gap": 10, "height": 260}}>
                 {[Bar(value=v, active=v > 180) for v in values]}
             </View>
-            <View style={{"flexDirection": "row", "gap": 14, "marginTop": 10}}>
+            <View style={{"flexDirection": "row", "gap": 10, "marginTop": 10}}>
                 {[
-                    <Text style={{"fontSize": 10, "color": MUTED, "width": 28}}>{m}</Text>
+                    <View style={{"flex": 1, "alignItems": "center"}}>
+                        <Text style={{"fontSize": 11, "color": MUTED}}>{m}</Text>
+                    </View>
                     for m in months
                 ]}
             </View>
@@ -330,13 +310,7 @@ def Overview():
 @component
 def SaleRow(initials, name, email, amount):
     return (
-        <View
-            style={{
-                "flexDirection": "row",
-                "alignItems": "center",
-                "marginBottom": 18,
-            }}
-        >
+        <View style={{"flexDirection": "row", "alignItems": "center", "paddingVertical": 10}}>
             <View
                 style={{
                     "width": 36,
@@ -350,13 +324,11 @@ def SaleRow(initials, name, email, amount):
                     "borderColor": BORDER,
                 }}
             >
-                <Text style={{"fontSize": 12, "fontWeight": "bold", "color": TEXT}}>
-                    {initials}
-                </Text>
+                <Text style={{"fontSize": 11, "fontWeight": "bold", "color": TEXT}}>{initials}</Text>
             </View>
-            <View style={{"flexGrow": 1}}>
+            <View style={{"flexGrow": 1, "gap": 2}}>
                 <Text style={{"fontSize": 13, "fontWeight": "bold", "color": TEXT}}>{name}</Text>
-                <Text style={{"fontSize": 12, "color": MUTED, "marginTop": 2}}>{email}</Text>
+                <Text style={{"fontSize": 12, "color": MUTED}}>{email}</Text>
             </View>
             <Text style={{"fontSize": 13, "fontWeight": "bold", "color": TEXT}}>{amount}</Text>
         </View>
@@ -368,21 +340,21 @@ def RecentSales():
     return (
         <View
             style={{
-                "flexGrow": 1,
-                "flexBasis": 0,
+                "flex": 1,
+                "minWidth": 0,
                 "backgroundColor": CARD,
                 "borderRadius": 12,
                 "borderWidth": 1,
                 "borderColor": BORDER,
-                "padding": 20,
+                "padding": 24,
             }}
         >
-            <Text style={{"fontSize": 15, "fontWeight": "bold", "color": TEXT}}>
-                Recent Sales
-            </Text>
-            <Text style={{"fontSize": 12, "color": MUTED, "marginTop": 4, "marginBottom": 20}}>
-                You made 265 sales this month.
-            </Text>
+            <View style={{"gap": 4, "marginBottom": 16}}>
+                <Text style={{"fontSize": 15, "fontWeight": "bold", "color": TEXT}}>
+                    Recent Sales
+                </Text>
+                <Text style={{"fontSize": 12, "color": MUTED}}>You made 265 sales this month.</Text>
+            </View>
             <SaleRow initials="OM" name="Olivia Martin" email="olivia.martin@email.com" amount="+$1,999.00" />
             <SaleRow initials="JL" name="Jackson Lee" email="jackson.lee@email.com" amount="+$39.00" />
             <SaleRow initials="IN" name="Isabella Nguyen" email="isabella.nguyen@email.com" amount="+$299.00" />
@@ -395,17 +367,17 @@ def RecentSales():
 @component
 def Dashboard():
     return (
-        <View style={{"flexDirection": "row", "flexGrow": 1, "backgroundColor": BG}}>
+        <View style={{"flexDirection": "row", "flex": 1, "backgroundColor": BG, "minHeight": "100%"}}>
             <Sidebar />
-            <View style={{"flexGrow": 1, "padding": 28}}>
+            <View style={{"flex": 1, "padding": 24, "minWidth": 0}}>
                 <Header />
                 <View style={{"flexDirection": "row", "gap": 16, "marginBottom": 16}}>
-                    <StatCard icon={dollar} label="Total Revenue" value="$45,231.89" note="+20.1% from last month" />
-                    <StatCard icon={users} label="Subscriptions" value="+2350" note="+180.1% from last month" />
-                    <StatCard icon={folder} label="Sales" value="+12,234" note="+19% from last month" />
-                    <StatCard icon={chart} label="Active Now" value="+573" note="+201 since last hour" />
+                    <StatCard icon={dollar} label="Total Revenue" value="$45,231.89" delta="+20.1%" note="from last month" />
+                    <StatCard icon={users} label="Subscriptions" value="+2,350" delta="+180.1%" note="from last month" />
+                    <StatCard icon={folder} label="Sales" value="+12,234" delta="+19%" note="from last month" />
+                    <StatCard icon={chart} label="Active Now" value="+573" delta="+201" note="since last hour" />
                 </View>
-                <View style={{"flexDirection": "row", "gap": 16, "flexGrow": 1}}>
+                <View style={{"flexDirection": "row", "gap": 16, "flex": 1, "alignItems": "stretch"}}>
                     <Overview />
                     <RecentSales />
                 </View>

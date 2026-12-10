@@ -255,9 +255,27 @@ class SvgIcon(Component):
         self.path = path
         super().__init__(self._render)
 
-    def _render(self, size: int = 18, style: Any = None, **props: Any) -> Element:
+    def _render(
+        self,
+        size: int = 18,
+        color: str | None = None,
+        stroke: str | None = None,
+        fill: str | None = None,
+        style: Any = None,
+        **props: Any,
+    ) -> Element:
         merged = _mergeStyle(style, size=size)
-        imageProps: dict[str, Any] = {"src": str(self.path), "style": merged}
+        markup = self.path.read_text()
+        if color is not None:
+            markup = markup.replace("currentColor", color)
+        if stroke is not None:
+            markup = markup.replace('stroke="currentColor"', f'stroke="{stroke}"')
+        if fill is not None:
+            markup = markup.replace('fill="currentColor"', f'fill="{fill}"')
+        # default: make currentColor visible on dark UIs
+        if color is None and stroke is None and "currentColor" in markup:
+            markup = markup.replace("currentColor", "#A1A1AA")
+        imageProps: dict[str, Any] = {"src": markup, "style": merged}
         if "key" in props:
             imageProps["key"] = props["key"]
         from ruo import Image
