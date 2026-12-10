@@ -279,3 +279,90 @@ def test_flex_item_keeps_its_min_content_width() -> None:
     # "unbreakableword" is 150px: the item cannot shrink below its content,
     # even though flex:1 alone would give it 50px (CSS min-width:auto).
     assert frameOf(first).width == 150.0
+
+
+def test_row_wraps_items() -> None:
+    root = Box(
+        Style(width=100, flexDirection="row", flexWrap="wrap"),
+        children=[
+            Box(Style(width=60, height=10)),
+            Box(Style(width=60, height=10)),
+            Box(Style(width=30, height=10)),
+        ],
+    )
+    run(root)
+
+    first, second, third = root.children
+    assert frameOf(first) == Frame(0, 0, 60, 10)
+    assert frameOf(second) == Frame(0, 10, 60, 10)
+    assert frameOf(third) == Frame(60, 10, 30, 10)
+
+
+def test_row_wrap_aligns_lines() -> None:
+    root = Box(
+        Style(
+            width=100,
+            height=100,
+            flexDirection="row",
+            flexWrap="wrap",
+            alignContent="center",
+        ),
+        children=[
+            Box(Style(width=60, height=10)),
+            Box(Style(width=60, height=10)),
+        ],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(0, 40, 60, 10)
+    assert frameOf(root.children[1]) == Frame(0, 50, 60, 10)
+
+
+def test_row_wrap_justifies_each_line() -> None:
+    root = Box(
+        Style(width=100, flexDirection="row", flexWrap="wrap", justifyContent="center"),
+        children=[
+            Box(Style(width=20, height=10)),
+            Box(Style(width=90, height=10)),
+            Box(Style(width=20, height=10)),
+        ],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(40, 0, 20, 10)
+    assert frameOf(root.children[1]) == Frame(5, 10, 90, 10)
+    assert frameOf(root.children[2]) == Frame(40, 20, 20, 10)
+
+
+def test_column_wraps_items() -> None:
+    root = Box(
+        Style(width=100, height=60, flexWrap="wrap"),
+        children=[
+            Box(Style(width=40, height=40)),
+            Box(Style(width=50, height=40)),
+            Box(Style(width=30, height=10)),
+        ],
+    )
+    run(root)
+
+    first, second, third = root.children
+    assert frameOf(first) == Frame(0, 0, 40, 40)
+    assert frameOf(second) == Frame(40, 0, 50, 40)
+    assert frameOf(third) == Frame(40, 40, 30, 10)
+
+
+def test_column_wrap_aligns_columns() -> None:
+    root = Box(
+        Style(width=100, height=60, flexWrap="wrap", alignContent="center"),
+        children=[
+            Box(Style(width=40, height=40)),
+            Box(Style(width=50, height=40)),
+            Box(Style(width=30, height=10)),
+        ],
+    )
+    run(root)
+
+    first, second, third = root.children
+    assert frameOf(first) == Frame(5, 0, 40, 40)
+    assert frameOf(second) == Frame(45, 0, 50, 40)
+    assert frameOf(third) == Frame(45, 40, 30, 10)
