@@ -369,20 +369,24 @@ def _svgPixbuf(path: Path, size: int) -> Any:
     return gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
 
 
-def _hideFrameTitle(window: toga.MainWindow) -> None:
-    """Hide the native window title so the app content owns it."""
-    impl = getattr(window, "_impl", None)
-    if impl is not None and hasattr(impl, "set_title"):
-        impl.set_title("")
-    header = getattr(impl, "headerbar", None)
-    if header is not None and hasattr(header, "set_show_title"):
-        header.set_show_title(False)
-        if hasattr(header, "set_title_widget"):
-            header.set_title_widget(None)
-        return
-    native = getattr(impl, "native", None)
-    if native is not None and hasattr(native, "set_title"):
-        native.set_title("")
+def _removeDefaultCommands(app: toga.App) -> None:
+    """Remove default menu actions so the window chrome stays minimal."""
+    hiddenGroups = {
+        group
+        for group in (getattr(toga.Group, "APP", None), getattr(toga.Group, "HELP", None))
+        if group is not None
+    }
+    for command in list(app.commands):
+        if not isinstance(command, toga.Command):
+            continue
+        group = getattr(command, "group", None)
+        if group in hiddenGroups or command.id in {
+            "about",
+            "exit",
+            "preferences",
+            "visit_homepage",
+        }:
+            app.commands.discard(command)
 
 
 _IGNORED = {".git", ".mypy_cache", ".ruff_cache", ".venv", "__pycache__", "node_modules", "tmp"}
@@ -437,16 +441,10 @@ def run(
     backend = TogaBackend()
 
     def startup(app: toga.App, **kwargs: Any) -> toga.Widget:
-        helpGroup = getattr(toga.Group, "HELP", None)
-        for command in list(app.commands):
-            if not isinstance(command, toga.Command):
-                continue
-            if helpGroup is not None and command.group is helpGroup:
-                app.commands.discard(command)
+        _removeDefaultCommands(app)
         window = app.main_window
         if not isinstance(window, toga.MainWindow):
             raise RuntimeError("the main window is not available")
-        _hideFrameTitle(window)
         container = toga.Box(style=Pack(direction="column", flex=1))
         root = Root(backend, container, size=Size(*size))
 
