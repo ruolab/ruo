@@ -20,7 +20,7 @@ from ruo.style import (
     Theme,
 )
 
-__all__ = ["Box", "Frame", "MeasureText", "Size", "layout"]
+__all__ = ["Box", "Frame", "MeasureText", "Size", "layout", "layoutSubtree"]
 
 
 @dataclass(frozen=True)
@@ -52,11 +52,55 @@ class Box:
     text: str | None = None
     children: list[Box] = field(default_factory=list)
     frame: Frame | None = None
+    parent: Box | None = field(default=None, repr=False, compare=False)
+    fresh: bool = field(default=False, repr=False, compare=False)
+    ownChange: bool = field(default=False, repr=False, compare=False)
+    sourceStyle: Style | None = field(default=None, repr=False, compare=False)
+    constraints: Constraints | None = field(default=None, repr=False, compare=False)
+    origin: tuple[float, float] = field(default=(0.0, 0.0), repr=False, compare=False)
+    lastSize: Size | None = field(default=None, repr=False, compare=False)
+    layoutKey: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class Constraints:
+    """The inputs of one ``_box`` call, reused for incremental layout."""
+
+    forcedW: float | None
+    forcedH: float | None
+    availW: float
+    availH: float
+    stretch: bool
 
 
 def layout(root: Box, available: Size, measure: MeasureText, theme: Theme = DEFAULT_THEME) -> None:
     """Lay out *root* and fill every ``frame``."""
     _Engine(measure, theme).run(root, available)
+
+
+def layoutSubtree(
+    box: Box, measure: MeasureText, theme: Theme = DEFAULT_THEME, *, natural: bool = False
+) -> Size:
+    """Re-run layout for *box* with the constraints of its previous layout.
+
+    Used for incremental layout: only the changed subtree (and its ancestors
+    when its size changes) is recomputed. With *natural*, the parent-imposed
+    width and height are dropped, so the box measures itself again.
+    """
+    constraints = box.constraints
+    if constraints is None:
+        raise ValueError("box has never been laid out")
+    engine = _Engine(measure, theme)
+    return engine._box(
+        box,
+        box.origin[0],
+        box.origin[1],
+        None if natural else constraints.forcedW,
+        None if natural else constraints.forcedH,
+        constraints.availW,
+        constraints.availH,
+        constraints.stretch,
+    )
 
 
 class _Engine:
@@ -283,6 +327,23 @@ class _Engine:
     # -- main --------------------------------------------------------------
 
     def _box(
+        self,
+        box: Box,
+        x: float,
+        y: float,
+        forcedW: float | None,
+        forcedH: float | None,
+        availW: float,
+        availH: float,
+        stretch: bool = False,
+    ) -> Size:
+        box.origin = (x, y)
+        box.constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
+        size = self._computeBox(box, x, y, forcedW, forcedH, availW, availH, stretch)
+        box.lastSize = size
+        return size
+
+    def _computeBox(
         self,
         box: Box,
         x: float,

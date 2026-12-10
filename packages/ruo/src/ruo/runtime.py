@@ -11,7 +11,7 @@ from typing import Any
 
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
-from ruo.layout import Box, MeasureText, Size, layout
+from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
 from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
 
 __all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
@@ -218,6 +218,8 @@ class Root:
         self._batchDepth = 0
         self._layoutSignature: tuple[Any, ...] | None = None
         self._measureCache: dict[tuple[Any, ...], Size] = {}
+        self._boxByInstance: dict[int, Box] = {}
+        self._rootBox: Box | None = None
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
@@ -301,21 +303,44 @@ class Root:
     def _applyLayout(self) -> None:
         if self._instance is None:
             return
-        boxes, nodes = _collect(self._instance, self.styles)
+        boxes, nodes, boxCache = _collect(self._instance, self.styles, self._boxByInstance)
+        self._boxByInstance = boxCache
         # Like an HTML document, the root element fills the viewport unless it
         # asks for an explicit height. Done before layout so children see it.
-        if len(boxes) == 1 and boxes[0].style.height is None:
-            boxes[0].style = dataclasses.replace(boxes[0].style, height=self.size.height)
-        rootBox = Box(
-            style=Style(width=self.size.width, height=self.size.height),
-            children=boxes,
-        )
+        if len(boxes) == 1:
+            top = boxes[0]
+            base = top.sourceStyle if top.sourceStyle is not None else top.style
+            if base.height is None:
+                top.sourceStyle = base
+                top.style = dataclasses.replace(base, height=self.size.height)
+            elif top.sourceStyle is not None:
+                top.sourceStyle = None
+                top.style = base
+            top.layoutKey = None
+        rootStyle = Style(width=self.size.width, height=self.size.height)
+        rootBox = self._rootBox
+        if not (
+            rootBox is not None
+            and rootBox.style == rootStyle
+            and _sameBoxes(rootBox.children, boxes)
+        ):
+            rootBox = Box(style=rootStyle, children=boxes)
+            self._rootBox = rootBox
+        for child in boxes:
+            child.parent = rootBox
         signature = (_boxLayoutKey(rootBox), self.size)
         if signature == self._layoutSignature:
             # Only paint properties changed: frames are already correct.
             return
         measure = self._memoizedMeasure()
-        layout(rootBox, self.size, measure, self.theme)
+        previous = self._layoutSignature
+        done = False
+        if previous is not None and previous[1] == self.size:
+            start = self._dirtyLayoutRoot(rootBox)
+            if start is not None:
+                done = self._relayoutFrom(start, measure)
+        if not done:
+            layout(rootBox, self.size, measure, self.theme)
         self._layoutSignature = signature
         contentWidth = 0.0
         contentHeight = 0.0
@@ -327,6 +352,61 @@ class Root:
                 contentWidth = max(contentWidth, box.frame.x + box.frame.width)
                 contentHeight = max(contentHeight, box.frame.y + box.frame.height)
         self.contentSize = Size(contentWidth, contentHeight)
+
+    def _dirtyLayoutRoot(self, rootBox: Box) -> Box | None:
+        """The box to re-layout for the pending changes, or ``None``."""
+        dirty: list[Box] = []
+
+        def walk(box: Box) -> None:
+            if not box.fresh:
+                return
+            if box.ownChange:
+                dirty.append(box)
+            for child in box.children:
+                if child.fresh:
+                    walk(child)
+
+        for child in rootBox.children:
+            walk(child)
+        if not dirty:
+            return None
+        # A changed box's own constraints were computed by its parent from its
+        # style, so the common ancestor of the parents is the first candidate.
+        chains: list[list[Box]] = []
+        for item in dirty:
+            chain: list[Box] = []
+            node = item.parent
+            while node is not None:
+                chain.append(node)
+                node = node.parent
+            chain.reverse()
+            chains.append(chain)
+        common = chains[0]
+        for chain in chains[1:]:
+            limit = min(len(common), len(chain))
+            index = 0
+            while index < limit and common[index] is chain[index]:
+                index += 1
+            common = common[:index]
+        if not common:
+            return None
+        start: Box | None = common[-1]
+        while start is not None and start.constraints is None:
+            start = start.parent
+        return start
+
+    def _relayoutFrom(self, start: Box, measure: MeasureText) -> bool:
+        """Re-layout *start* naturally, then its ancestors while its size changes."""
+        node: Box | None = start
+        while node is not None:
+            if node.constraints is None:
+                return False
+            previous = node.lastSize
+            size = layoutSubtree(node, measure, self.theme, natural=True)
+            if previous == size:
+                return True
+            node = node.parent
+        return True
 
     def _memoizedMeasure(self) -> MeasureText:
         def measure(text: str, style: Style, maxWidth: float) -> Size:
@@ -464,11 +544,16 @@ def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
 
 
 def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
-    return (
+    cached = box.layoutKey
+    if cached is not None:
+        return cached
+    key = (
         _styleLayoutKey(box.style),
         box.text,
         tuple(_boxLayoutKey(child) for child in box.children),
     )
+    box.layoutKey = key
+    return key
 
 
 def _styleProp(props: Mapping[str, Any]) -> Style | None:
@@ -712,8 +797,50 @@ def _iterBoxes(box: Box) -> Iterable[Box]:
         yield from _iterBoxes(child)
 
 
-def _collect(instance: Instance, styles: StyleSheet) -> tuple[list[Box], dict[int, Any]]:
+def _sameBoxes(first: Sequence[Box], second: Sequence[Box]) -> bool:
+    return len(first) == len(second) and all(a is b for a, b in zip(first, second, strict=True))
+
+
+def _collect(
+    instance: Instance,
+    styles: StyleSheet,
+    previous: Mapping[int, Box] | None = None,
+) -> tuple[list[Box], dict[int, Any], dict[int, Box]]:
     nodes: dict[int, Any] = {}
+    current: dict[int, Box] = {}
+    cachedBoxes = previous or {}
+
+    def reuse(item: Instance, style: Style, text: str | None, children: list[Box]) -> Box:
+        cached = cachedBoxes.get(id(item))
+        cachedStyle = (
+            cached.sourceStyle
+            if cached is not None and cached.sourceStyle is not None
+            else (cached.style if cached is not None else None)
+        )
+        if (
+            cached is not None
+            and cachedStyle == style
+            and cached.text == text
+            and _sameBoxes(cached.children, children)
+        ):
+            box = cached
+            box.fresh = False
+        else:
+            box = Box(style=style, text=text, children=children)
+            if cached is not None:
+                # Same position in the tree: keep incremental layout metadata.
+                box.constraints = cached.constraints
+                box.origin = cached.origin
+                box.lastSize = cached.lastSize
+                # The cached unfilled style only describes this box if the
+                # collected style did not change.
+                box.sourceStyle = cached.sourceStyle if cachedStyle == style else None
+            box.fresh = True
+            box.ownChange = cached is None or cachedStyle != style or cached.text != text
+        for child in box.children:
+            child.parent = box
+        current[id(item)] = box
+        return box
 
     def walk(item: Instance) -> list[Box]:
         if isinstance(item, ComponentInstance):
@@ -722,19 +849,18 @@ def _collect(instance: Instance, styles: StyleSheet) -> tuple[list[Box], dict[in
                 boxes.extend(walk(child))
             return boxes
         if isinstance(item, TextInstance):
-            textBox = Box(text=item.text)
+            textBox = reuse(item, Style(), item.text, [])
             nodes[id(textBox)] = item.node
             return [textBox]
         children: list[Box] = []
         for child in item.mounted:
             children.extend(walk(child))
-        hostBox = Box(style=_elementStyle(item.props, styles), children=children)
+        text = None
         if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
-            hostBox.text = "".join(
-                child.text for child in item.mounted if isinstance(child, TextInstance)
-            )
-            hostBox.children = []
+            text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
+            children = []
+        hostBox = reuse(item, _elementStyle(item.props, styles), text, children)
         nodes[id(hostBox)] = item.node
         return [hostBox]
 
-    return walk(instance), nodes
+    return walk(instance), nodes, current

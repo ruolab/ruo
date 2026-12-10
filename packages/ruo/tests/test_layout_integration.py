@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
+
+import pytest
 
 from ruo import Element, Root, Text, View, component, useState
-from ruo.layout import Frame, Size
+from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
 
@@ -207,3 +210,142 @@ def test_unchanged_text_is_not_remeasured_after_a_change() -> None:
     measured = [text for text, _maxWidth, _style in backend.calls]
     assert "a" not in measured
     assert "c" in measured
+
+
+def treeFrames(node: Any) -> dict[tuple[int, ...], Frame]:
+    frames: dict[tuple[int, ...], Frame] = {}
+
+    def walk(item: Any, path: tuple[int, ...]) -> None:
+        frame = getattr(item, "frame", None)
+        if frame is not None:
+            frames[path] = frame
+        for index, child in enumerate(getattr(item, "children", [])):
+            walk(child, (*path, index))
+
+    walk(node, ())
+    return frames
+
+
+def test_incremental_layout_matches_a_fresh_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ruo.runtime as runtimeModule
+
+    calls: list[Any] = []
+    original = layoutSubtree
+
+    def counting(box: Any, measure: Any, theme: Any, **kwargs: Any) -> Any:
+        calls.append(box)
+        return original(box, measure, theme, **kwargs)
+
+    monkeypatch.setattr(runtimeModule, "layoutSubtree", counting)
+
+    @component
+    def Card(label: str) -> Element:
+        return View(style=Style(width=100, height=40), children=[Text(children=[label])])
+
+    setter: list[Callable[[str], None]] = []
+
+    @component
+    def App() -> Element:
+        value, setValue = useState("a")
+        setter.append(setValue)
+        return View(
+            style=Style(width=200, height=100, gap=10),
+            children=[Card(label=value), Card(label="stable")],
+        )
+
+    root, container = makeRoot()
+    root.render(App())
+    calls.clear()
+
+    setter[0]("longer")
+
+    assert len(calls) == 1, "only the changed card should be laid out again"
+    freshRoot, freshContainer = makeRoot()
+    freshRoot.render(
+        View(
+            style=Style(width=200, height=100, gap=10),
+            children=[Card(label="longer"), Card(label="stable")],
+        )
+    )
+    assert treeFrames(container) == treeFrames(freshContainer)
+
+
+def test_layout_subtree_restores_a_box() -> None:
+    backend = HeadlessBackend()
+    page = Box(
+        style=Style(width=200, height=100),
+        children=[
+            Box(style=Style(width=80, height=20)),
+            Box(style=Style(width=60, height=30)),
+        ],
+    )
+    layout(page, Size(200, 100), backend.measureText)
+
+    card = page.children[1]
+    assert card.frame == Frame(0, 20, 60, 30)
+
+    card.frame = Frame(0, 0, 0, 0)
+    layoutSubtree(card, backend.measureText)
+
+    assert card.frame == Frame(0, 20, 60, 30)
+    assert card.lastSize == Size(60, 30)
+
+
+def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
+    shadow: dict[str, Any] = {"label": "a", "wide": False}
+    setters: dict[str, Callable[[Any], None]] = {}
+
+    def page(label: str, wide: bool) -> Element:
+        return View(
+            style=Style(width=200, padding=5, gap=4),
+            children=[
+                View(
+                    style=Style(width=300 if wide else 120),
+                    children=[
+                        Text(children=[label]),
+                        View(
+                            style=Style(position="absolute", right=2, bottom=2, width=10, height=10)
+                        ),
+                    ],
+                ),
+                View(style=Style(flex=1, height=30), children=[Text(children=["footer"])]),
+                View(
+                    style=Style(flexDirection="row", flexWrap="wrap", gap=2),
+                    children=[Text(children=["wrap me please"])],
+                ),
+            ],
+        )
+
+    @component
+    def App() -> Element:
+        label, setLabel = useState("a")
+        wide, setWide = useState(False)
+        setters["label"] = setLabel
+        setters["wide"] = setWide
+        return page(label, wide)
+
+    root, container = makeRoot()
+    root.render(App())
+
+    updates: list[tuple[str, Any]] = [
+        ("label", "un texte bien plus long"),
+        ("wide", True),
+        ("label", "court"),
+    ]
+    for name, value in updates:
+        shadow[name] = value
+        setters[name](value)
+        freshRoot, freshContainer = makeRoot()
+        freshRoot.render(page(shadow["label"], shadow["wide"]))
+        assert treeFrames(container) == treeFrames(freshContainer)
+
+    with root.batch():
+        shadow["label"] = "deux changements"
+        shadow["wide"] = False
+        setters["label"]("deux changements")
+        setters["wide"](False)
+    freshRoot, freshContainer = makeRoot()
+    freshRoot.render(page(shadow["label"], shadow["wide"]))
+    assert treeFrames(container) == treeFrames(freshContainer)
