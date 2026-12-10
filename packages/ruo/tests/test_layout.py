@@ -404,3 +404,42 @@ def test_calc_and_viewport_lengths() -> None:
 
     widths = [frameOf(child).width for child in root.children]
     assert widths == [180.0, 80.0, 90.0, 100.0, 25.0]
+
+
+def test_flex_order() -> None:
+    root = Box(
+        Style(width=100),
+        children=[
+            Box(Style(height=10, order=2)),
+            Box(Style(height=10)),
+            Box(Style(height=10, order=-1)),
+        ],
+    )
+    run(root)
+
+    # Frames stay on the boxes in document order; only their position changes.
+    assert frameOf(root.children[0]).y == 20
+    assert frameOf(root.children[1]).y == 10
+    assert frameOf(root.children[2]).y == 0
+
+
+def test_row_reverse_mirrors_the_main_axis() -> None:
+    root = Box(
+        Style(width=100, flexDirection="row-reverse"),
+        children=[Box(Style(width=20, height=10)), Box(Style(width=30, height=10))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(80, 0, 20, 10)
+    assert frameOf(root.children[1]) == Frame(50, 0, 30, 10)
+
+
+def test_column_reverse_mirrors_the_main_axis() -> None:
+    root = Box(
+        Style(height=100, flexDirection="column-reverse"),
+        children=[Box(Style(height=10)), Box(Style(height=30))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(0, 90, 200, 10)
+    assert frameOf(root.children[1]) == Frame(0, 60, 200, 30)

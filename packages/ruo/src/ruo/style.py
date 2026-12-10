@@ -153,6 +153,7 @@ class Style:
     flexGrow: float | None = None
     flexShrink: float | None = None
     flexBasis: LengthInput = None
+    order: int | None = None
     gridTemplateColumns: str | None = None
     gridTemplateRows: str | None = None
     gridAutoFlow: Literal["row", "column"] | None = None
