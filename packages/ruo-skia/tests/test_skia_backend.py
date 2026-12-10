@@ -3,9 +3,18 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from ruo import Style
 from ruo.layout import Frame, Size
-from ruo_skia import SkiaBackend, _composeDead, _editText, _hit, _textLines
+from ruo_skia import (
+    SkiaBackend,
+    _composeDead,
+    _editText,
+    _hit,
+    _parseCssColor,
+    _textLines,
+)
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -320,3 +329,14 @@ def test_measure_image_from_svg_markup() -> None:
     assert backend.measureImage('<svg viewBox="0 0 24 12"></svg>') == Size(24, 12)
     assert backend.measureImage('<svg width="10" height="8"></svg>') == Size(10, 8)
     assert backend.measureImage("missing.png") is None
+
+
+def test_css_color_functions() -> None:
+    assert _parseCssColor("rgb(255, 0, 0)") == (1.0, 0.0, 0.0, 1.0)
+    assert _parseCssColor("rgb(100% 0% 0% / 50%)") == pytest.approx((1.0, 0.0, 0.0, 0.5))
+    assert _parseCssColor("hsl(120 100% 50%)") == pytest.approx((0.0, 1.0, 0.0, 1.0))
+    assert _parseCssColor("hwb(120 0% 0%)") == pytest.approx((0.0, 1.0, 0.0, 1.0))
+    assert _parseCssColor("rgba(0, 0, 255, 0.25)") == (0.0, 0.0, 1.0, 0.25)
+    assert _parseCssColor("#abc") == pytest.approx((170 / 255, 187 / 255, 204 / 255, 1.0))
+    assert _parseCssColor("rebeccapurple") == (102 / 255, 51 / 255, 153 / 255, 1.0)
+    assert _parseCssColor("not-a-color") is None
