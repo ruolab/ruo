@@ -508,6 +508,7 @@ def run(
     *,
     title: str = "Ruo",
     size: tuple[int, int] = (800, 600),
+    watch: Path | None = None,
 ) -> None:
     """Render a Ruo tree with Skia and display it in a GTK window."""
     import gi
@@ -517,10 +518,16 @@ def run(
 
     width, height = size
     backend = SkiaBackend()
-    rootNode = backend.createInstance("View", {"style": Style(width=width, height=height)})
-    root = Root(backend, rootNode, size=Size(width, height))
-    element = app() if callable(app) else app
-    root.render(element)
+
+    def mount() -> tuple[Any, Root]:
+        node = backend.createInstance("View", {"style": Style(width=width, height=height)})
+        root = Root(backend, node, size=Size(width, height))
+        element = app() if callable(app) else app
+        root.render(element)
+        return node, root
+
+    rootNode, _root = mount()
+    state: dict[str, Any] = {"node": rootNode}
 
     appGtk = Gtk.Application(application_id="dev.ruo.skia")
 
@@ -530,12 +537,53 @@ def run(
         picture = Gtk.Picture()
         picture.set_can_shrink(False)
 
-        def redraw() -> None:
-            png = backend.renderPng(rootNode, width, height)
+        def redraw() -> bool:
+            png = backend.renderPng(state["node"], width, height)
             texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
             picture.set_paintable(texture)
+            return True
 
         redraw()
+        if watch is not None:
+            mtimes: dict[Path, float] = {}
+
+            def snapshot() -> dict[Path, float]:
+                return {
+                    path: path.stat().st_mtime
+                    for path in watch.rglob("*.py")
+                    if "__pycache__" not in path.parts
+                }
+
+            mtimes.update(snapshot())
+
+            def poll() -> bool:
+                current = snapshot()
+                if current == mtimes:
+                    return True
+                mtimes.clear()
+                mtimes.update(current)
+                # reload modules under watch dir
+                import sys
+
+                for name, mod in list(sys.modules.items()):
+                    modPath = getattr(mod, "__file__", None)
+                    if not modPath:
+                        continue
+                    try:
+                        p = Path(modPath).resolve()
+                    except Exception:
+                        continue
+                    if watch.resolve() in p.parents or p == watch.resolve():
+                        sys.modules.pop(name, None)
+                try:
+                    state["node"], _ = mount()
+                    redraw()
+                except Exception as exc:
+                    print(f"[ruo] reload error: {exc}")
+                return True
+
+            GLib.timeout_add(400, poll)
+
         window.set_child(picture)
         window.present()
 

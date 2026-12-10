@@ -173,6 +173,10 @@ class _Engine:
                 value = axis
             if value is None:
                 value = shorthand
+            # margin: auto is treated as 0 in layout sizing; alignment handles centering.
+            if isinstance(value, str) and value.strip().lower() == "auto":
+                out.append(0.0)
+                continue
             out.append(self._len(value, base) or 0.0)
         return (out[0], out[1], out[2], out[3])
 
@@ -375,20 +379,26 @@ class _Engine:
         mainGap: float,
         crossGap: float,
     ) -> tuple[float, float]:
-        align = "stretch" if box.style.display == "block" else (box.style.alignItems or "stretch")
+        align = (
+            "stretch"
+            if box.style.display == "block"
+            else self._alignName(box.style.alignItems or "stretch")
+        )
         margins = [self._edges(child.style, "margin", contentW) for child in items]
         widths: list[float] = []
         aligns: list[str] = []
         for index, child in enumerate(items):
             _, marginR, _, marginL = margins[index]
-            childAlign = child.style.alignSelf or align
+            childAlign = self._alignName(child.style.alignSelf or align)
             aligns.append(childAlign)
-            width = self._len(child.style.width, contentW)
+            width = self._resolveBoxSize(child.style.width, child, contentW)
             if width is None and childAlign == "stretch":
                 width = max(contentW - marginL - marginR, 0.0)
             if width is None:
-                width = self._intrinsicWidth(child, contentW)
-            widths.append(width)
+                width = min(
+                    self._intrinsicWidth(child, contentW), max(contentW - marginL - marginR, 0.0)
+                )
+            widths.append(max(width, 0.0))
 
         heights = [
             self._box(child, 0, 0, widths[index], None, contentW, contentH or 0.0).height
@@ -467,7 +477,7 @@ class _Engine:
         bases: list[float] = []
         for child in items:
             _grow, _shrink, basis = self._flex(child.style)
-            base = self._len(child.style.width, contentW)
+            base = self._resolveBoxSize(child.style.width, child, contentW)
             basisLen = self._len(basis, contentW)
             if base is None:
                 base = basisLen

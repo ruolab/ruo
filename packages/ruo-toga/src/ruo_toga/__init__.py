@@ -180,10 +180,30 @@ class TogaBackend:
         direction = _DIRECTIONS.get(style.flexDirection or "")
         if direction is not None:
             pack.direction = direction
-        align = _ALIGNMENTS.get(style.alignItems or "")
+        elif isinstance(widget, toga.Box):
+            pack.direction = "column"
+        align_raw = (style.alignItems or "stretch").strip().lower()
+        align = {
+            "stretch": None,  # Toga/Pack default
+            "start": "start",
+            "flex-start": "start",
+            "center": "center",
+            "end": "end",
+            "flex-end": "end",
+        }.get(align_raw)
         if align is not None:
             pack.align_items = align
-        justify = _JUSTIFY.get(style.justifyContent or "")
+        justify_raw = (style.justifyContent or "flex-start").strip().lower()
+        justify = {
+            "start": "start",
+            "flex-start": "start",
+            "center": "center",
+            "end": "end",
+            "flex-end": "end",
+            "space-between": None,
+            "space-around": None,
+            "space-evenly": None,
+        }.get(justify_raw)
         if justify is not None:
             pack.justify_content = justify
         gap = self._px(style.gap)
@@ -214,6 +234,17 @@ class TogaBackend:
                 margin = self._px(style.margin)
             if margin is not None:
                 setattr(pack, f"margin_{edge.lower()}", int(margin))
+            padding = self._px(getattr(style, f"padding{edge}"))
+            if padding is None:
+                if edge in ("Left", "Right"):
+                    padding = self._px(style.paddingHorizontal)
+                else:
+                    padding = self._px(style.paddingVertical)
+            if padding is None:
+                padding = self._px(style.padding)
+            if padding is not None:
+                with contextlib.suppress(Exception):
+                    setattr(pack, f"padding_{edge.lower()}", int(padding))
         if style.display == "none":
             with contextlib.suppress(Exception):
                 pack.visibility = "hidden"
