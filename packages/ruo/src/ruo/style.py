@@ -10,6 +10,9 @@ from typing import Any, Literal
 __all__ = [
     "AUTO",
     "DEFAULT_THEME",
+    "FIT_CONTENT",
+    "MAX_CONTENT",
+    "MIN_CONTENT",
     "Length",
     "Percent",
     "Style",
@@ -32,21 +35,68 @@ class _Auto:
         return "auto"
 
 
-AUTO = _Auto()
+class _ContentSize:
+    def __init__(self, name: str) -> None:
+        self.name = name
 
-Length = float | Percent | _Auto
+    def __repr__(self) -> str:
+        return self.name
+
+
+AUTO = _Auto()
+MIN_CONTENT = _ContentSize("min-content")
+MAX_CONTENT = _ContentSize("max-content")
+FIT_CONTENT = _ContentSize("fit-content")
+
+Length = float | Percent | _Auto | _ContentSize
 LengthInput = Length | str | int | None
 
 Display = Literal["flex", "block", "grid", "none"]
 Position = Literal["relative", "static", "absolute", "fixed", "sticky"]
 FlexDirection = Literal["row", "column", "row-reverse", "column-reverse"]
 Justify = Literal[
-    "flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"
+    "flex-start",
+    "flex-end",
+    "center",
+    "space-between",
+    "space-around",
+    "space-evenly",
+    "start",
+    "end",
+    "left",
+    "right",
+    "normal",
 ]
-Align = Literal["stretch", "flex-start", "flex-end", "center", "baseline"]
+Align = Literal[
+    "stretch",
+    "flex-start",
+    "flex-end",
+    "center",
+    "baseline",
+    "start",
+    "end",
+    "self-start",
+    "self-end",
+    "normal",
+]
 CornerShape = Literal["round", "squircle"]
-Overflow = Literal["visible", "hidden", "scroll"]
-TextAlign = Literal["left", "center", "right", "justify"]
+Overflow = Literal["visible", "hidden", "scroll", "auto", "clip"]
+TextAlign = Literal["left", "center", "right", "justify", "start", "end"]
+Cursor = Literal[
+    "auto",
+    "default",
+    "pointer",
+    "text",
+    "move",
+    "grab",
+    "grabbing",
+    "not-allowed",
+    "crosshair",
+    "ew-resize",
+    "ns-resize",
+    "col-resize",
+    "row-resize",
+]
 
 
 @dataclass(frozen=True)
@@ -56,6 +106,7 @@ class Style:
     # layout
     display: Display | None = None
     position: Position | None = None
+    inset: LengthInput = None
     top: LengthInput = None
     right: LengthInput = None
     bottom: LengthInput = None
@@ -68,29 +119,44 @@ class Style:
     maxHeight: LengthInput = None
     aspectRatio: float | None = None
     margin: LengthInput = None
+    marginHorizontal: LengthInput = None
+    marginVertical: LengthInput = None
     marginTop: LengthInput = None
     marginRight: LengthInput = None
     marginBottom: LengthInput = None
     marginLeft: LengthInput = None
+    marginStart: LengthInput = None
+    marginEnd: LengthInput = None
     padding: LengthInput = None
+    paddingHorizontal: LengthInput = None
+    paddingVertical: LengthInput = None
     paddingTop: LengthInput = None
     paddingRight: LengthInput = None
     paddingBottom: LengthInput = None
     paddingLeft: LengthInput = None
+    paddingStart: LengthInput = None
+    paddingEnd: LengthInput = None
     gap: LengthInput = None
     rowGap: LengthInput = None
     columnGap: LengthInput = None
+    flex: float | int | str | None = None
     flexDirection: FlexDirection | None = None
-    flexWrap: Literal["nowrap", "wrap"] | None = None
+    flexWrap: Literal["nowrap", "wrap", "wrap-reverse"] | None = None
     justifyContent: Justify | None = None
     alignItems: Align | None = None
-    alignSelf: Align | None = None
+    alignSelf: Align | str | None = None
+    alignContent: Align | str | None = None
+    justifyItems: Align | str | None = None
+    justifySelf: Align | str | None = None
+    placeItems: Align | str | None = None
+    placeContent: Align | str | None = None
     flexGrow: float | None = None
     flexShrink: float | None = None
     flexBasis: LengthInput = None
     gridTemplateColumns: str | None = None
     gridTemplateRows: str | None = None
     gridAutoFlow: Literal["row", "column"] | None = None
+    boxSizing: Literal["border-box", "content-box"] | None = None
 
     # paint and text (forwarded to the backend)
     backgroundColor: str | None = None
@@ -99,17 +165,60 @@ class Style:
     cornerShape: CornerShape | None = None
     borderWidth: LengthInput = None
     borderColor: str | None = None
+    borderTopWidth: LengthInput = None
+    borderRightWidth: LengthInput = None
+    borderBottomWidth: LengthInput = None
+    borderLeftWidth: LengthInput = None
+    borderStyle: str | None = None
     opacity: float | None = None
     backdropBlur: float | None = None
+    backdropFilter: str | None = None
+    filter: str | None = None
     boxShadow: str | None = None
+    outline: str | None = None
+    outlineColor: str | None = None
+    outlineWidth: LengthInput = None
     overflow: Overflow | None = None
+    overflowX: Overflow | None = None
+    overflowY: Overflow | None = None
     zIndex: int | None = None
+    cursor: Cursor | str | None = None
+    pointerEvents: Literal["auto", "none", "box-none", "box-only"] | None = None
+    userSelect: Literal["auto", "none", "text", "all", "contain"] | None = None
+    visibility: Literal["visible", "hidden", "collapse"] | None = None
     fontFamily: str | None = None
     fontSize: float | None = None
     fontWeight: int | str | None = None
-    lineHeight: float | None = None
+    lineHeight: float | int | str | None = None
     textAlign: TextAlign | None = None
     letterSpacing: float | None = None
+    textDecorationLine: str | None = None
+    textDecorationColor: str | None = None
+    textDecorationStyle: str | None = None
+    textTransform: Literal["none", "uppercase", "lowercase", "capitalize"] | None = None
+    whiteSpace: str | None = None
+    wordBreak: str | None = None
+    overflowWrap: str | None = None
+    textOverflow: Literal["clip", "ellipsis"] | str | None = None
+    objectFit: Literal["fill", "contain", "cover", "none", "scale-down"] | None = None
+    objectPosition: str | None = None
+
+    # transforms / motion / interaction (accepted for web/RN compatibility)
+    transform: str | list[Any] | None = None
+    transformOrigin: str | None = None
+    transition: str | None = None
+    transitionProperty: str | None = None
+    transitionDuration: str | int | float | None = None
+    transitionTimingFunction: str | None = None
+    transitionDelay: str | int | float | None = None
+    animation: str | None = None
+
+    # responsive / container queries (accepted; layout support can be added later)
+    containerType: Literal["normal", "size", "inline-size"] | str | None = None
+    containerName: str | None = None
+    container: str | None = None
+    contentVisibility: Literal["visible", "auto", "hidden"] | str | None = None
+    contain: str | None = None
 
 
 def mergeStyles(*styles: Style) -> Style:
@@ -138,17 +247,59 @@ class Theme:
             return None
         if isinstance(value, (int, float)):
             return float(value)
-        if isinstance(value, (Percent, _Auto)):
+        if isinstance(value, (Percent, _Auto, _ContentSize)):
             return value
-        if value == "auto":
+        text = str(value).strip()
+        if not text:
+            return None
+        lower = text.lower()
+        if lower == "auto":
             return AUTO
-        if value.endswith("%"):
-            return Percent(float(value[:-1]))
-        if value in self.spacing:
-            return self.spacing[value]
-        if value in self.radii:
-            return self.radii[value]
-        raise KeyError(f"unknown length token: {value!r}")
+        if lower in {"min-content", "max-content", "fit-content"}:
+            return {
+                "min-content": MIN_CONTENT,
+                "max-content": MAX_CONTENT,
+                "fit-content": FIT_CONTENT,
+            }[lower]
+        if lower.endswith("px"):
+            return float(lower[:-2])
+        if lower.endswith("rem"):
+            return float(lower[:-3]) * 16
+        if lower.endswith("em"):
+            return float(lower[:-2]) * 16
+        # CSS functions/viewport/container units are accepted but resolved later by layout.
+        if lower.startswith(("calc(", "clamp(", "min(", "max(", "env(", "var(")):
+            return None
+        if lower.endswith(
+            (
+                "vw",
+                "vh",
+                "vmin",
+                "vmax",
+                "dvw",
+                "dvh",
+                "svw",
+                "svh",
+                "lvw",
+                "lvh",
+                "cqw",
+                "cqh",
+                "cqi",
+                "cqb",
+                "cqmin",
+                "cqmax",
+            )
+        ):
+            return None
+        if lower.endswith("%"):
+            return Percent(float(lower[:-1]))
+        if text in self.spacing:
+            return self.spacing[text]
+        if text in self.radii:
+            return self.radii[text]
+        # Unknown/advanced CSS values (calc, clamp, env, var, container units...) are
+        # preserved as unsupported by layout instead of crashing.
+        return None
 
     def resolveColor(self, value: str | None) -> str | None:
         """Resolve a color token, keeping raw colors and alpha suffixes."""
