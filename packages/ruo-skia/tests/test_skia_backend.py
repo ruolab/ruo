@@ -9,12 +9,15 @@ from ruo import Style
 from ruo.layout import Frame, Size
 from ruo_skia import (
     SkiaBackend,
+    _applyColorMatrix,
     _applyPoint,
     _composeDead,
     _editText,
+    _filterMatrix,
     _hit,
     _invert,
     _parseCssColor,
+    _parseFilters,
     _parseShadows,
     _parseTransforms,
     _textLines,
@@ -449,3 +452,59 @@ def test_paint_bounds_include_transform_and_shadow() -> None:
     backend.setFrame(node, Frame(0, 0, 20, 20))
 
     assert backend._paintBounds(node) == Frame(24, -2, 32, 32)
+
+
+def test_parse_filters() -> None:
+    filters = _parseFilters(
+        "blur(4px) brightness(0.5) saturate(150%) hue-rotate(90deg) drop-shadow(0 2px 4px #000000)"
+    )
+
+    assert [entry.kind for entry in filters] == [
+        "blur",
+        "brightness",
+        "saturate",
+        "hue-rotate",
+        "drop-shadow",
+    ]
+    assert filters[0].value == 4.0
+    assert filters[1].value == 0.5
+    assert filters[2].value == 1.5
+    assert filters[3].value == 90.0
+    assert filters[4].shadow is not None
+    assert filters[4].shadow.offsetY == 2.0
+
+
+def test_color_filter_matrix() -> None:
+    grayscale = _filterMatrix(_parseFilters("grayscale(100%)"))
+    assert grayscale is not None
+    assert _applyColorMatrix(grayscale, (1.0, 0.0, 0.0, 1.0)) == pytest.approx(
+        (0.2126, 0.2126, 0.2126, 1.0)
+    )
+
+    invert = _filterMatrix(_parseFilters("invert(100%)"))
+    assert invert is not None
+    assert _applyColorMatrix(invert, (0.2, 0.4, 0.6, 1.0)) == pytest.approx((0.8, 0.6, 0.4, 1.0))
+
+    brightness = _filterMatrix(_parseFilters("brightness(50%)"))
+    assert brightness is not None
+    assert _applyColorMatrix(brightness, (0.4, 0.8, 1.0, 1.0)) == pytest.approx(
+        (0.2, 0.4, 0.5, 1.0)
+    )
+
+
+def test_filter_order_matters() -> None:
+    first = _filterMatrix(_parseFilters("brightness(0.5) invert(1)"))
+    second = _filterMatrix(_parseFilters("invert(1) brightness(0.5)"))
+    assert first is not None
+    assert second is not None
+    color = (0.4, 0.2, 0.8, 1.0)
+    assert _applyColorMatrix(first, color) != pytest.approx(_applyColorMatrix(second, color))
+
+
+def test_filter_identity_and_none() -> None:
+    assert _parseFilters("none") == []
+    assert _parseFilters(None) == []
+
+    identity = _filterMatrix(_parseFilters("hue-rotate(0deg)"))
+    assert identity is not None
+    assert _applyColorMatrix(identity, (0.3, 0.6, 0.9, 1.0)) == pytest.approx((0.3, 0.6, 0.9, 1.0))
