@@ -12,7 +12,14 @@ from typing import Any
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
-from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
+from ruo.style import (
+    DEFAULT_THEME,
+    FIT_CONTENT,
+    Style,
+    StyleSheet,
+    Theme,
+    mergeStyles,
+)
 
 __all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
 
@@ -439,6 +446,10 @@ _STYLE_ALIASES = {
     "align-content": "alignContent",
     "align-self": "alignSelf",
     "justify-content": "justifyContent",
+    "justify-items": "justifyItems",
+    "justify-self": "justifySelf",
+    "place-items": "placeItems",
+    "place-content": "placeContent",
     "background-color": "backgroundColor",
     "border-radius": "borderRadius",
     "border-width": "borderWidth",
@@ -859,7 +870,12 @@ def _collect(
         if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
             text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
             children = []
-        hostBox = reuse(item, _elementStyle(item.props, styles), text, children)
+        style = _elementStyle(item.props, styles)
+        if item.kind == "Text" and style.width is None:
+            # Text behaves like an inline box in HTML: shrink to fit, but
+            # never wider than the available space (long text still wraps).
+            style = dataclasses.replace(style, width=FIT_CONTENT)
+        hostBox = reuse(item, style, text, children)
         nodes[id(hostBox)] = item.node
         return [hostBox]
 

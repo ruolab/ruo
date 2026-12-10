@@ -156,9 +156,12 @@ class Painter:
             elif node.kind == "Image":
                 self._image(snapshot, node, frame)
 
-        for child in node.children:
-            if hasattr(child, "kind"):
-                self.paint(snapshot, child)
+        children = sorted(
+            (child for child in node.children if hasattr(child, "kind")),
+            key=lambda child: self._style(child).zIndex or 0,
+        )
+        for child in children:
+            self.paint(snapshot, child)
 
         for _ in pushed:
             snapshot.pop()

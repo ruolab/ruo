@@ -349,3 +349,29 @@ def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
     freshRoot, freshContainer = makeRoot()
     freshRoot.render(page(shadow["label"], shadow["wide"]))
     assert treeFrames(container) == treeFrames(freshContainer)
+
+
+def test_text_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    # Headless text measurement: one character is 8px wide by default.
+    assert text.frame is not None
+    assert text.frame.width == 16
+
+
+def test_long_text_still_wraps_at_the_container_width() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["aaaa bbbb cccc dddd eeee ffff"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.frame is not None
+    assert text.frame.width == 200
+    assert text.frame.height > 16

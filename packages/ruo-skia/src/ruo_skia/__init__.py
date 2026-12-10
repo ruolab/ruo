@@ -515,9 +515,8 @@ class SkiaBackend:
         elif node.kind == "TextInput":
             self._drawTextInput(canvas, node, style, frame)
 
-        for child in node.children:
-            if isinstance(child, _Node):
-                self._drawNode(canvas, child)
+        for child in _stacked(node.children, self._style):
+            self._drawNode(canvas, child)
 
         canvas.restore()
 
@@ -910,9 +909,8 @@ class SkiaBackend:
         elif node.kind == "TextInput":
             self._drawTextInputCairo(ctx, node, style, frame, opacity)
 
-        for child in node.children:
-            if isinstance(child, _Node):
-                self._drawNodeCairo(ctx, child)
+        for child in _stacked(node.children, self._style):
+            self._drawNodeCairo(ctx, child)
         ctx.restore()
 
     def _drawTextCairo(
@@ -1306,6 +1304,12 @@ def _textLines(
     if style.textOverflow == "ellipsis":
         lines = [_ellipsize(line, maxWidth, measure) for line in lines]
     return lines
+
+
+def _stacked(children: list[Any], styleOf: Callable[[Any], Style]) -> list[Any]:
+    """Children in paint order: document order, then z-index (CSS stacking)."""
+    nodes = [child for child in children if hasattr(child, "kind")]
+    return sorted(nodes, key=lambda child: styleOf(child).zIndex or 0)
 
 
 def _zIndex(node: _Node) -> int:

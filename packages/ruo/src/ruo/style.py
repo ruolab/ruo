@@ -55,12 +55,33 @@ Display = Literal["flex", "block", "grid", "none"]
 Position = Literal["relative", "static", "absolute", "fixed", "sticky"]
 FlexDirection = Literal["row", "column", "row-reverse", "column-reverse"]
 Justify = Literal[
-    "flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"
+    "flex-start",
+    "flex-end",
+    "center",
+    "space-between",
+    "space-around",
+    "space-evenly",
+    "start",
+    "end",
+    "left",
+    "right",
+    "normal",
 ]
-Align = Literal["stretch", "flex-start", "flex-end", "center", "baseline"]
+Align = Literal[
+    "stretch",
+    "flex-start",
+    "flex-end",
+    "center",
+    "baseline",
+    "start",
+    "end",
+    "self-start",
+    "self-end",
+    "normal",
+]
 CornerShape = Literal["round", "squircle"]
-Overflow = Literal["visible", "hidden", "scroll", "auto"]
-TextAlign = Literal["left", "center", "right", "justify"]
+Overflow = Literal["visible", "hidden", "scroll", "auto", "clip"]
+TextAlign = Literal["left", "center", "right", "justify", "start", "end"]
 Cursor = Literal[
     "auto",
     "default",
@@ -125,6 +146,10 @@ class Style:
     alignItems: Align | None = None
     alignSelf: Align | str | None = None
     alignContent: Align | str | None = None
+    justifyItems: Align | str | None = None
+    justifySelf: Align | str | None = None
+    placeItems: Align | str | None = None
+    placeContent: Align | str | None = None
     flexGrow: float | None = None
     flexShrink: float | None = None
     flexBasis: LengthInput = None

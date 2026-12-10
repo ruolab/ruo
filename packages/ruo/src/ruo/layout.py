@@ -73,6 +73,19 @@ class Constraints:
     stretch: bool
 
 
+@dataclass
+class _GridItem:
+    box: Box
+    row: int
+    column: int
+    width: float
+    height: float
+    marginT: float
+    marginR: float
+    marginB: float
+    marginL: float
+
+
 def layout(root: Box, available: Size, measure: MeasureText, theme: Theme = DEFAULT_THEME) -> None:
     """Lay out *root* and fill every ``frame``."""
     _Engine(measure, theme).run(root, available)
@@ -360,18 +373,33 @@ class _Engine:
         box.origin = (x, y)
         box.constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
         size = self._computeBox(box, x, y, forcedW, forcedH, availW, availH, stretch)
+        self._applyRelativeOffset(box, availW, availH)
         box.lastSize = size
         return size
+
+    def _applyRelativeOffset(self, box: Box, availW: float, availH: float) -> None:
+        """Offset a box visually without moving its siblings (CSS relative)."""
+        style = box.style
+        if style.position in ("absolute", "fixed"):
+            return
+        left = self._len(style.left, availW)
+        right = self._len(style.right, availW)
+        top = self._len(style.top, availH)
+        bottom = self._len(style.bottom, availH)
+        dx = left if left is not None else (-right if right is not None else 0.0)
+        dy = top if top is not None else (-bottom if bottom is not None else 0.0)
+        if dx or dy:
+            self._translateBox(box, dx, dy, updateOrigin=False)
 
     def _placeMeasured(self, box: Box, x: float, y: float, forcedH: float | None = None) -> Size:
         """Move an already laid out box instead of laying it out again.
 
         Only valid when the new forced height equals the measured height: the
-        only difference with the previous call is then the position.
+        only difference with the previous call is then the position. The
+        relative offset applied by the measure call is preserved.
         """
-        frame = box.frame
-        dx = x - (frame.x if frame is not None else 0.0)
-        dy = y - (frame.y if frame is not None else 0.0)
+        dx = x - box.origin[0]
+        dy = y - box.origin[1]
         if dx or dy:
             self._translateBox(box, dx, dy)
         size = box.lastSize or Size(0, 0)
@@ -385,13 +413,14 @@ class _Engine:
             )
         return size
 
-    def _translateBox(self, box: Box, dx: float, dy: float) -> None:
+    def _translateBox(self, box: Box, dx: float, dy: float, *, updateOrigin: bool = True) -> None:
         frame = box.frame
         if frame is not None:
             box.frame = Frame(frame.x + dx, frame.y + dy, frame.width, frame.height)
-        box.origin = (box.origin[0] + dx, box.origin[1] + dy)
+        if updateOrigin:
+            box.origin = (box.origin[0] + dx, box.origin[1] + dy)
         for child in box.children:
-            self._translateBox(child, dx, dy)
+            self._translateBox(child, dx, dy, updateOrigin=updateOrigin)
 
     def _computeBox(
         self,
@@ -764,6 +793,28 @@ class _Engine:
             for kind, value in specs
         ]
 
+    def _itemsAlignment(self, style: Style) -> tuple[str, str]:
+        """(align, justify) from align/justify-items and place-items."""
+        align = self._alignName(style.alignItems)
+        justify = self._alignName(style.justifyItems)
+        if style.placeItems:
+            parts = str(style.placeItems).split()
+            if parts:
+                align = self._alignName(parts[0])
+                justify = self._alignName(parts[1]) if len(parts) > 1 else align
+        return align, justify
+
+    def _contentAlignment(self, style: Style) -> tuple[str, str]:
+        """(align, justify) from align/justify-content and place-content."""
+        align = self._alignName(style.alignContent or "start")
+        justify = self._alignName(style.justifyContent or "start")
+        if style.placeContent:
+            parts = str(style.placeContent).split()
+            if parts:
+                align = self._alignName(parts[0])
+                justify = self._alignName(parts[1]) if len(parts) > 1 else align
+        return align, justify
+
     def _grid(
         self, box: Box, x: float, y: float, contentW: float, contentH: float | None
     ) -> tuple[float, float]:
@@ -773,6 +824,7 @@ class _Engine:
             if child.style.display != "none" and child.style.position not in ("absolute", "fixed")
         ]
         tracks = self._tracks(box.style.gridTemplateColumns, contentW)
+        columns = max(len(tracks), 1)
         colGap = (
             self._len(
                 box.style.columnGap if box.style.columnGap is not None else box.style.gap, contentW
@@ -783,31 +835,101 @@ class _Engine:
             self._len(box.style.rowGap if box.style.rowGap is not None else box.style.gap, contentW)
             or 0.0
         )
-        columns = len(tracks)
-        cursorY = y
-        totalH = 0.0
-        for start in range(0, len(items), columns):
+        align, justify = self._itemsAlignment(box.style)
+
+        records: list[_GridItem] = []
+        rowHeights: list[float] = []
+        for rowIndex, start in enumerate(range(0, len(items), columns)):
             row = items[start : start + columns]
             rowH = 0.0
-            cursorX = x
             for index, child in enumerate(row):
                 cellW = tracks[index]
                 marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
-                size = self._box(
-                    child,
-                    cursorX + marginL,
-                    cursorY + marginT,
-                    max(cellW - marginL - marginR, 0.0),
-                    None,
-                    cellW,
-                    contentH or 0.0,
+                itemJustify = self._alignName(child.style.justifySelf or justify)
+                explicit = self._resolveBoxSize(child.style.width, child, cellW)
+                if itemJustify == "stretch" and explicit is None:
+                    width = max(cellW - marginL - marginR, 0.0)
+                elif explicit is not None:
+                    width = min(explicit, max(cellW - marginL - marginR, 0.0))
+                else:
+                    width = min(
+                        self._intrinsicWidth(child, cellW),
+                        max(cellW - marginL - marginR, 0.0),
+                    )
+                size = self._box(child, 0, 0, width, None, cellW, contentH or 0.0)
+                records.append(
+                    _GridItem(
+                        child,
+                        rowIndex,
+                        index,
+                        width,
+                        size.height,
+                        marginT,
+                        marginR,
+                        marginB,
+                        marginL,
+                    )
                 )
                 rowH = max(rowH, size.height + marginT + marginB)
-                cursorX += cellW + colGap
+            rowHeights.append(rowH)
+
+        alignContent, justifyContent = self._contentAlignment(box.style)
+        totalH = sum(rowHeights) + rowGap * max(len(rowHeights) - 1, 0)
+        offsetY = 0.0
+        if contentH is not None:
+            offsetY, extraRow = self._justify(alignContent, contentH - totalH, len(rowHeights))
+            rowGap += extraRow
+        totalW = sum(tracks) + colGap * max(columns - 1, 0)
+        offsetX, extraCol = self._justify(justifyContent, contentW - totalW, columns)
+        colGap += extraCol
+
+        trackX: list[float] = []
+        cursorX = x + offsetX
+        for track in tracks:
+            trackX.append(cursorX)
+            cursorX += track + colGap
+        rowY: list[float] = []
+        cursorY = y + offsetY
+        for rowH in rowHeights:
+            rowY.append(cursorY)
             cursorY += rowH + rowGap
-            totalH += rowH + rowGap
-        usedH = contentH if contentH is not None else max(totalH - rowGap, 0.0)
-        return contentW, usedH
+
+        for item in records:
+            child = item.box
+            cellW = tracks[item.column]
+            cellX = trackX[item.column]
+            cellY = rowY[item.row]
+            rowH = rowHeights[item.row]
+            itemAlign = self._alignName(child.style.alignSelf or align)
+            itemJustify = self._alignName(child.style.justifySelf or justify)
+            if itemJustify == "center":
+                childX = (
+                    cellX + item.marginL + (cellW - item.marginL - item.marginR - item.width) / 2
+                )
+            elif itemJustify == "flex-end":
+                childX = cellX + cellW - item.marginR - item.width
+            else:
+                childX = cellX + item.marginL
+            if itemAlign == "stretch" and child.style.height is None:
+                finalH = max(rowH - item.marginT - item.marginB, 0.0)
+                childY = cellY + item.marginT
+                if finalH == item.height:
+                    self._placeMeasured(child, childX, childY, finalH)
+                else:
+                    self._box(child, childX, childY, item.width, finalH, cellW, contentH or 0.0)
+            elif itemAlign == "center":
+                childY = (
+                    cellY + item.marginT + (rowH - item.marginT - item.marginB - item.height) / 2
+                )
+                self._placeMeasured(child, childX, childY, item.height)
+            elif itemAlign == "flex-end":
+                childY = cellY + rowH - item.marginB - item.height
+                self._placeMeasured(child, childX, childY, item.height)
+            else:
+                childY = cellY + item.marginT
+                self._placeMeasured(child, childX, childY, item.height)
+
+        return contentW, contentH if contentH is not None else totalH
 
     # -- out of flow -------------------------------------------------------
 
