@@ -10,8 +10,10 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import re
+import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,16 @@ class _Node:
     parent: _Node | None = None
 
 
+@dataclass
+class _Animation:
+    node: _Node
+    prop: str
+    start: float
+    duration: float
+    fromValue: Any
+    toValue: Any
+
+
 class SkiaBackend:
     """Ruo host backend that paints with Skia."""
 
@@ -44,6 +56,15 @@ class SkiaBackend:
     def __init__(self, theme: Theme = DEFAULT_THEME) -> None:
         self.theme = theme
         self._scale = 1.0
+        self._surface: Any = None
+        self._surfaceSize: tuple[int, int] = (0, 0)
+        self._damage: list[Frame] = []
+        self._fullDamage = True
+        self._paintClip: Frame | None = None
+        self._scrollY = 0.0
+        self._animations: dict[int, dict[str, _Animation]] = {}
+        self._animated: dict[int, dict[str, Any]] = {}
+        self._imageCache: dict[tuple[str, int, int], Any] = {}
 
     # -- tree ---------------------------------------------------------------
 
@@ -53,11 +74,17 @@ class SkiaBackend:
     def updateInstance(
         self, node: _Node, props: Mapping[str, Any], previous: Mapping[str, Any]
     ) -> None:
-        del previous
-        node.props = dict(props)
+        newProps = dict(props)
+        if newProps == dict(previous):
+            return
+        self._startTransitions(node, previous.get("style"), newProps.get("style"))
+        node.props = newProps
+        self._invalidate(node.frame)
 
     def appendChild(self, parent: _Node, child: Any) -> None:
         oldParent = getattr(child, "parent", None)
+        if isinstance(child, _Node):
+            self._invalidate(child.frame)
         if isinstance(oldParent, _Node) and child in oldParent.children:
             oldParent.children.remove(child)
         if child in parent.children:
@@ -67,6 +94,10 @@ class SkiaBackend:
             child.parent = parent
 
     def removeChild(self, parent: _Node, child: Any) -> None:
+        if isinstance(child, _Node):
+            self._invalidate(child.frame)
+            self._animations.pop(id(child), None)
+            self._animated.pop(id(child), None)
         if child in parent.children:
             parent.children.remove(child)
         if isinstance(child, _Node):
@@ -77,10 +108,42 @@ class SkiaBackend:
 
     def updateText(self, node: _Node, text: str) -> None:
         node.text = text
+        self._invalidate(node.frame)
 
     def setFrame(self, node: Any, frame: Frame) -> None:
-        if isinstance(node, _Node):
+        if isinstance(node, _Node) and node.frame != frame:
+            self._invalidate(node.frame)
+            self._invalidate(frame)
             node.frame = frame
+
+    # -- damage tracking ----------------------------------------------------
+
+    def _invalidate(self, frame: Frame | None) -> None:
+        """Mark a region as needing repaint."""
+        if self._fullDamage:
+            return
+        if frame is None or frame.width <= 0 or frame.height <= 0:
+            self._fullDamage = True
+            self._damage.clear()
+            return
+        self._damage.append(frame)
+
+    def takeDamage(self) -> list[Frame] | None:
+        """Return pending damage rects, or ``None`` when everything is dirty."""
+        if self._fullDamage:
+            return None
+        damage = self._damage
+        self._damage = []
+        return damage
+
+    def resetDamage(self) -> None:
+        """Forget pending damage after the host painted a full frame."""
+        self._fullDamage = False
+        self._damage.clear()
+
+    def invalidate(self, node: _Node) -> None:
+        """Mark a node's area dirty after a direct prop mutation."""
+        self._invalidate(node.frame)
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         fontSize = float(style.fontSize or 14.0)
@@ -118,22 +181,193 @@ class SkiaBackend:
     def renderPixels(
         self, node: _Node, width: int, height: int, scale: float = 1.0
     ) -> tuple[bytes, int, int]:
-        """Render to raw premultiplied BGRA pixels (no PNG encoding).
+        """Render the whole tree to raw premultiplied BGRA pixels.
 
         Returns ``(pixels, pixelWidth, pixelHeight)`` ready for a
-        ``Gdk.MemoryTexture`` upload, which is much faster than encoding a PNG
-        on every frame. Requires cairo.
+        ``Gdk.MemoryTexture`` upload. Requires cairo.
+        """
+        self._surface = None
+        self._surfaceSize = (0, 0)
+        self._fullDamage = True
+        self._damage.clear()
+        result = self.renderPixelsIncremental(node, width, height, scale)
+        if result is None:  # pragma: no cover - a fresh surface always paints
+            raise RuntimeError("failed to render the initial frame")
+        return result
+
+    def renderPixelsIncremental(
+        self, node: _Node, width: int, height: int, scale: float = 1.0
+    ) -> tuple[bytes, int, int] | None:
+        """Paint only the damaged regions onto a persistent surface.
+
+        Returns ``(pixels, pixelWidth, pixelHeight)``, or ``None`` when
+        nothing changed since the previous frame. Requires cairo.
         """
         import cairo
 
         scale = max(float(scale), 0.5)
         self._scale = scale
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
-        ctx = cairo.Context(surface)
+        pixelWidth = max(int(width * scale), 1)
+        pixelHeight = max(int(height * scale), 1)
+        if self._surface is None or self._surfaceSize != (pixelWidth, pixelHeight):
+            self._surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, pixelWidth, pixelHeight)
+            self._surfaceSize = (pixelWidth, pixelHeight)
+            self._fullDamage = True
+            self._damage.clear()
+
+        ctx = cairo.Context(self._surface)
         ctx.scale(scale, scale)
-        self._drawNodeCairo(ctx, node)
-        surface.flush()
-        return bytes(surface.get_data()), surface.get_width(), surface.get_height()
+        self._paintClip = None
+        scroll = self._scrollY
+        if self._fullDamage:
+            ctx.set_operator(cairo.OPERATOR_CLEAR)
+            ctx.paint()
+            ctx.set_operator(cairo.OPERATOR_OVER)
+            ctx.save()
+            ctx.translate(0, -scroll)
+            self._drawNodeCairo(ctx, node)
+            ctx.restore()
+            self._fullDamage = False
+        else:
+            damage = self._coalesceDamage(width, height)
+            area = sum(rect.width * rect.height for rect in damage)
+            if not damage:
+                return None
+            if area >= 0.6 * width * height:
+                ctx.set_operator(cairo.OPERATOR_CLEAR)
+                ctx.paint()
+                ctx.set_operator(cairo.OPERATOR_OVER)
+                ctx.save()
+                ctx.translate(0, -scroll)
+                self._drawNodeCairo(ctx, node)
+                ctx.restore()
+            else:
+                for rect in damage:
+                    ctx.save()
+                    ctx.rectangle(rect.x, rect.y, rect.width, rect.height)
+                    ctx.clip()
+                    ctx.set_operator(cairo.OPERATOR_CLEAR)
+                    ctx.paint()
+                    ctx.set_operator(cairo.OPERATOR_OVER)
+                    ctx.translate(0, -scroll)
+                    self._paintClip = Frame(rect.x, rect.y + scroll, rect.width, rect.height)
+                    self._drawNodeCairo(ctx, node)
+                    self._paintClip = None
+                    ctx.restore()
+        self._damage.clear()
+        self._surface.flush()
+        return bytes(self._surface.get_data()), pixelWidth, pixelHeight
+
+    def setScroll(self, y: float) -> None:
+        """Translate the document by *y* pixels; forces a full repaint."""
+        if y != self._scrollY:
+            self._scrollY = y
+            self._fullDamage = True
+            self._damage.clear()
+
+    # -- transitions --------------------------------------------------------
+
+    def _startTransitions(self, node: _Node, previous: Any, current: Any) -> None:
+        if not isinstance(current, Style):
+            return
+        duration = _transitionDuration(current)
+        allowed = _transitionProperties(current)
+        animations = self._animations.get(id(node))
+        overlay = self._animated.get(id(node))
+        for prop in _ANIMATABLE:
+            oldValue = getattr(previous, prop, None) if isinstance(previous, Style) else None
+            newValue = getattr(current, prop)
+            if oldValue == newValue:
+                continue
+            canAnimate = (
+                duration > 0
+                and (allowed is None or prop in allowed)
+                and _canAnimate(oldValue)
+                and _canAnimate(newValue)
+            )
+            if not canAnimate:
+                if animations:
+                    animations.pop(prop, None)
+                if overlay:
+                    overlay.pop(prop, None)
+                continue
+            fromValue = overlay.get(prop, oldValue) if overlay else oldValue
+            if animations is None:
+                animations = {}
+                self._animations[id(node)] = animations
+            animations[prop] = _Animation(
+                node, prop, time.monotonic(), duration, fromValue, newValue
+            )
+        if animations is not None and not animations:
+            self._animations.pop(id(node), None)
+        if overlay is not None and not overlay:
+            self._animated.pop(id(node), None)
+
+    def hasAnimations(self) -> bool:
+        """Whether transitions are still running."""
+        return bool(self._animations)
+
+    def advanceAnimations(self, now: float | None = None) -> bool:
+        """Step running transitions; return whether any remains active."""
+        now = time.monotonic() if now is None else now
+        active = False
+        for nodeId, animations in list(self._animations.items()):
+            overlay = self._animated.get(nodeId)
+            for prop, animation in list(animations.items()):
+                elapsed = (
+                    0.0 if animation.duration <= 0 else (now - animation.start) / animation.duration
+                )
+                if elapsed >= 1.0:
+                    if overlay:
+                        overlay.pop(prop, None)
+                    animations.pop(prop, None)
+                    self._invalidate(animation.node.frame)
+                    continue
+                if overlay is None:
+                    overlay = {}
+                    self._animated[nodeId] = overlay
+                overlay[prop] = _interpolate(animation.fromValue, animation.toValue, _ease(elapsed))
+                self._invalidate(animation.node.frame)
+                active = True
+            if not animations:
+                self._animations.pop(nodeId, None)
+                if not self._animated.get(nodeId):
+                    self._animated.pop(nodeId, None)
+        return active
+
+    def _coalesceDamage(self, width: float, height: float) -> list[Frame]:
+        """Clip, scroll and merge pending damage rects into a few regions."""
+        rects: list[Frame] = []
+        scroll = self._scrollY
+        for frame in self._damage:
+            # one pixel of margin for antialiasing and rounded corners
+            x0 = max(frame.x - 1, 0)
+            y0 = max(frame.y - 1 - scroll, 0)
+            x1 = min(frame.x + frame.width + 1, width)
+            y1 = min(frame.y + frame.height + 1 - scroll, height)
+            if x1 > x0 and y1 > y0:
+                rects.append(Frame(x0, y0, x1 - x0, y1 - y0))
+        if len(rects) > 64:
+            # A big layout pass touches everything: one bounding box is enough.
+            x0 = min(rect.x for rect in rects)
+            y0 = min(rect.y for rect in rects)
+            x1 = max(rect.x + rect.width for rect in rects)
+            y1 = max(rect.y + rect.height for rect in rects)
+            return [Frame(x0, y0, x1 - x0, y1 - y0)]
+        merged = True
+        while merged:
+            merged = False
+            result: list[Frame] = []
+            for rect in rects:
+                for index, other in enumerate(result):
+                    if _intersects(rect, other):
+                        result[index] = _union(other, rect)
+                        merged = True
+                        break
+                else:
+                    result.append(rect)
+            rects = result
+        return rects
 
     def _renderPngCairo(self, node: _Node, width: int, height: int, scale: float) -> bytes:
         try:
@@ -186,7 +420,12 @@ class SkiaBackend:
 
     def _style(self, node: _Node) -> Style:
         style = node.props.get("style")
-        return style if isinstance(style, Style) else Style()
+        if not isinstance(style, Style):
+            style = Style()
+        overlay = self._animated.get(id(node))
+        if overlay:
+            style = replace(style, **overlay)
+        return style
 
     def _drawNode(self, canvas: Any, node: _Node) -> None:
         if skia is None or node.kind == "#text":
@@ -450,7 +689,7 @@ class SkiaBackend:
         x = self._snap(frame.x + 2)
         if text:
             canvas.drawString(text, x, y, font, paint)
-        if node.props.get("_focused"):
+        if node.props.get("_focused") and node.props.get("_caret", True):
             caret_x = x + (font.measureText(value) if value else 0) + 1
             caret = skia.Paint(
                 AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0), StrokeWidth=1
@@ -517,6 +756,14 @@ class SkiaBackend:
         if style.display == "none" or style.visibility == "hidden":
             return
         frame = self._snapFrame(node.frame)
+        clip = self._paintClip
+        if clip is not None and not _intersects(frame, clip):
+            # Outside the damaged region: skip this node's own painting but
+            # keep walking, children may still overlap the clip.
+            for child in node.children:
+                if isinstance(child, _Node):
+                    self._drawNodeCairo(ctx, child)
+            return
         opacity = 1.0 if style.opacity is None else float(style.opacity)
         if opacity <= 0:
             return
@@ -652,13 +899,36 @@ class SkiaBackend:
         if not src:
             return
         import cairo
-        import gi
 
         srcText = str(src)
+        scale = max(self._scale, 0.5)
+        deviceWidth = max(1, round(frame.width * scale))
+        deviceHeight = max(1, round(frame.height * scale))
+        key = (srcText, deviceWidth, deviceHeight)
+        image = self._imageCache.get(key)
+        if image is None:
+            image = self._renderImageCairo(cairo, srcText, deviceWidth, deviceHeight)
+            if image is None:
+                return
+            if len(self._imageCache) > 256:
+                self._imageCache.clear()
+            self._imageCache[key] = image
+        ctx.save()
+        ctx.translate(frame.x, frame.y)
+        # The cached surface is at device resolution; undo the context scale.
+        ctx.scale(1.0 / scale, 1.0 / scale)
+        ctx.set_source_surface(image, 0, 0)
+        ctx.paint()
+        ctx.restore()
+
+    def _renderImageCairo(self, cairo: Any, srcText: str, width: int, height: int) -> Any:
+        """Rasterize an image once at draw size; the result is cached."""
         try:
             if srcText.lstrip().startswith("<svg") or (
                 Path(srcText).is_file() and Path(srcText).suffix.lower() == ".svg"
             ):
+                import gi
+
                 gi.require_version("Rsvg", "2.0")
                 from gi.repository import Rsvg
 
@@ -666,26 +936,31 @@ class SkiaBackend:
                     srcText if srcText.lstrip().startswith("<svg") else Path(srcText).read_text()
                 )
                 handle = Rsvg.Handle.new_from_data(markup.encode("utf-8"))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
                 viewport = Rsvg.Rectangle()
-                viewport.x = frame.x
-                viewport.y = frame.y
-                viewport.width = frame.width
-                viewport.height = frame.height
-                handle.render_document(ctx, viewport)
-                return
+                viewport.x = 0
+                viewport.y = 0
+                viewport.width = width
+                viewport.height = height
+                handle.render_document(cairo.Context(surface), viewport)
+                surface.flush()
+                return surface
             path = Path(srcText)
             if path.is_file():
-                img = cairo.ImageSurface.create_from_png(str(path))
-                ctx.save()
-                ctx.translate(frame.x, frame.y)
-                sx = frame.width / max(img.get_width(), 1)
-                sy = frame.height / max(img.get_height(), 1)
-                ctx.scale(sx, sy)
-                ctx.set_source_surface(img, 0, 0)
+                source = cairo.ImageSurface.create_from_png(str(path))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+                ctx = cairo.Context(surface)
+                ctx.scale(
+                    width / max(source.get_width(), 1),
+                    height / max(source.get_height(), 1),
+                )
+                ctx.set_source_surface(source, 0, 0)
                 ctx.paint()
-                ctx.restore()
+                surface.flush()
+                return surface
         except Exception:
-            return
+            return None
+        return None
 
     def _drawTextInputCairo(
         self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
@@ -710,7 +985,7 @@ class SkiaBackend:
         if text:
             ctx.move_to(x, y)
             ctx.show_text(text)
-        if node.props.get("_focused"):
+        if node.props.get("_focused") and node.props.get("_caret", True):
             ext = ctx.text_extents(value) if value else (0, 0, 0, 0, 0, 0)
             caret_x = self._snap(x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1)
             ctx.set_line_width(1)
@@ -748,22 +1023,160 @@ def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
         return None
 
 
-def _walk(node: _Node) -> list[_Node]:
-    out = [node]
-    for child in node.children:
-        if isinstance(child, _Node):
-            out.extend(_walk(child))
-    return out
+def _intersects(a: Frame, b: Frame) -> bool:
+    return (
+        a.x < b.x + b.width
+        and b.x < a.x + a.width
+        and a.y < b.y + b.height
+        and b.y < a.y + a.height
+    )
+
+
+def _union(a: Frame, b: Frame) -> Frame:
+    x0 = min(a.x, b.x)
+    y0 = min(a.y, b.y)
+    x1 = max(a.x + a.width, b.x + b.width)
+    y1 = max(a.y + a.height, b.y + b.height)
+    return Frame(x0, y0, x1 - x0, y1 - y0)
+
+
+_ANIMATABLE = ("backgroundColor", "color", "opacity", "borderRadius", "borderColor")
+
+_TRANSITION_ALIASES = {
+    "background-color": "backgroundColor",
+    "border-radius": "borderRadius",
+    "border-color": "borderColor",
+}
+
+
+def _transitionDuration(style: Style) -> float:
+    """Duration in seconds, from ``transitionDuration`` or ``transition``."""
+    raw: Any = style.transitionDuration
+    if raw is None:
+        raw = style.transition
+    if raw is None:
+        return 0.0
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return max(float(raw), 0.0) / 1000.0
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(raw))
+    if match is None:
+        return 0.0
+    value = float(match.group(1))
+    return value / 1000.0 if match.group(2) == "s" else value
+
+
+def _transitionProperties(style: Style) -> set[str] | None:
+    """Properties opted into transitions, or ``None`` for all of them."""
+    raw = style.transitionProperty
+    if raw is None:
+        return None
+    names = {part.strip() for part in str(raw).split(",") if part.strip()}
+    if not names or "all" in names:
+        return None
+    return {_TRANSITION_ALIASES.get(name, name) for name in names}
+
+
+def _parseColor(value: Any) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text.startswith("#"):
+        return None
+    digits = text[1:]
+    if len(digits) == 3:
+        digits = "".join(char * 2 for char in digits)
+    if len(digits) == 6:
+        digits += "ff"
+    if len(digits) != 8:
+        return None
+    try:
+        red, green, blue, alpha = (
+            int(digits[index : index + 2], 16) / 255.0 for index in (0, 2, 4, 6)
+        )
+    except ValueError:
+        return None
+    return (red, green, blue, alpha)
+
+
+def _canAnimate(value: Any) -> bool:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return True
+    return _parseColor(value) is not None
+
+
+def _ease(t: float) -> float:
+    """Cubic ease-out, the closest to the web's default feel."""
+    t = max(0.0, min(t, 1.0))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def _interpolate(start: Any, end: Any, t: float) -> Any:
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return start + (end - start) * t
+    first = _parseColor(start)
+    second = _parseColor(end)
+    if first is not None and second is not None:
+        channels = [first[i] + (second[i] - first[i]) * t for i in range(4)]
+        red, green, blue, alpha = (round(channel * 255) for channel in channels)
+        if alpha >= 255:
+            return f"#{red:02X}{green:02X}{blue:02X}"
+        return f"#{red:02X}{green:02X}{blue:02X}{alpha:02X}"
+    return end
+
+
+def _zIndex(node: _Node) -> int:
+    style = node.props.get("style")
+    if isinstance(style, Style) and style.zIndex is not None:
+        return int(style.zIndex)
+    return 0
+
+
+def _clipped(frame: Frame | None, clip: Frame | None) -> Frame | None:
+    if frame is None:
+        return None
+    if clip is None:
+        return frame
+    x0 = max(frame.x, clip.x)
+    y0 = max(frame.y, clip.y)
+    x1 = min(frame.x + frame.width, clip.x + clip.width)
+    y1 = min(frame.y + frame.height, clip.y + clip.height)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return Frame(x0, y0, x1 - x0, y1 - y0)
 
 
 def _hit(node: _Node, x: float, y: float) -> list[_Node]:
+    """Hit-test in paint order (bottom to top); callers iterate reversed."""
     hits: list[_Node] = []
-    for item in _walk(node):
-        f = item.frame
-        if f.width <= 0 or f.height <= 0:
-            continue
-        if f.x <= x <= f.x + f.width and f.y <= y <= f.y + f.height:
-            hits.append(item)
+
+    def visit(item: _Node, clip: Frame | None) -> None:
+        if item.kind == "#text":
+            return
+        style = item.props.get("style")
+        if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
+            return
+        frame = _clipped(item.frame, clip)
+        if (
+            frame is not None
+            and frame.width > 0
+            and frame.height > 0
+            and frame.x <= x <= frame.x + frame.width
+            and frame.y <= y <= frame.y + frame.height
+        ):
+            pointer = style.pointerEvents if isinstance(style, Style) else None
+            if pointer not in {"none", "box-none"}:
+                hits.append(item)
+        childClip = clip
+        if isinstance(style, Style) and style.overflow in {"hidden", "scroll", "auto"}:
+            childClip = _clipped(frame, clip)
+            if childClip is None:
+                return
+        children = [child for child in item.children if isinstance(child, _Node)]
+        children.sort(key=_zIndex)
+        for child in children:
+            visit(child, childClip)
+
+    visit(node, None)
     return hits
 
 
@@ -783,7 +1196,14 @@ def run(
 
     width, height = size
     backend = SkiaBackend()
-    state: dict[str, Any] = {"node": None, "root": None, "focused": None, "w": width, "h": height}
+    state: dict[str, Any] = {
+        "node": None,
+        "root": None,
+        "focused": None,
+        "w": width,
+        "h": height,
+        "scroll": 0.0,
+    }
 
     def mount() -> None:
         node = backend.createInstance("View", {"style": Style(width=state["w"], height=state["h"])})
@@ -792,6 +1212,8 @@ def run(
         root.render(element)
         state["node"] = node
         state["root"] = root
+        state["scroll"] = 0.0
+        backend.setScroll(0.0)
 
     mount()
     appGtk = Gtk.Application(application_id="dev.ruo.skia")
@@ -806,19 +1228,21 @@ def run(
         with contextlib.suppress(Exception):
             picture.set_content_fit(Gtk.ContentFit.FILL)
 
-        def redraw() -> bool:
+        def redraw() -> None:
             node = state["node"]
             root = state["root"]
             if node is None or root is None:
-                return True
+                return
             scale = 1.0
             with contextlib.suppress(Exception):
                 scale = float(picture.get_scale_factor())
             width = max(state["w"], 1)
             height = max(state["h"], 1)
-            texture = None
+            result = None
             with contextlib.suppress(Exception):
-                pixels, pxWidth, pxHeight = backend.renderPixels(node, width, height, scale)
+                result = backend.renderPixelsIncremental(node, width, height, scale)
+            if result is not None:
+                pixels, pxWidth, pxHeight = result
                 texture = Gdk.MemoryTexture.new(
                     pxWidth,
                     pxHeight,
@@ -826,30 +1250,88 @@ def run(
                     GLib.Bytes.new(pixels),
                     pxWidth * 4,
                 )
-            if texture is None:
-                png = backend.renderPng(node, width, height, scale)
-                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
-            picture.set_paintable(texture)
+                picture.set_paintable(texture)
             capture = os.environ.get("RUO_SCREENSHOT")
             if capture:
                 with contextlib.suppress(OSError):
                     Path(capture).write_bytes(backend.renderPng(node, width, height, scale))
-            return True
 
-        pending = {"scheduled": False}
+        ticks: dict[str, int] = {}
 
-        def requestRedraw() -> None:
-            """Coalesce redraws so a burst of events encodes a single frame."""
-            if pending["scheduled"]:
+        def nextFrame(name: str, action: Callable[[], None]) -> None:
+            """Coalesce *action* into the next frame clock tick."""
+            if ticks.get(name):
                 return
-            pending["scheduled"] = True
 
-            def tick() -> bool:
-                pending["scheduled"] = False
-                redraw()
+            def onTick(_widget: Any, _clock: Any) -> bool:
+                ticks[name] = 0
+                action()
                 return False
 
-            GLib.idle_add(tick)
+            ticks[name] = picture.add_tick_callback(onTick)
+
+        def requestRedraw() -> None:
+            nextFrame("redraw", redraw)
+
+        def pumpAnimations() -> None:
+            if not backend.hasAnimations():
+                return
+            backend.advanceAnimations()
+            requestRedraw()
+            nextFrame("anim", pumpAnimations)
+
+        def dispatch(action: Any) -> None:
+            """Run app callbacks as a single atomic commit."""
+            root = state["root"]
+            if root is None:
+                action()
+            else:
+                with root.batch():
+                    action()
+            pumpAnimations()
+
+        def maxScroll() -> float:
+            root = state["root"]
+            if root is None:
+                return 0.0
+            content = float(root.contentSize.height)
+            return max(content - float(state["h"]), 0.0)
+
+        def setScroll(y: float) -> None:
+            value = min(max(y, 0.0), maxScroll())
+            if value == state["scroll"]:
+                return
+            state["scroll"] = value
+            backend.setScroll(value)
+            pointer = state.get("pointer")
+            if pointer is not None:
+                updateHoverAt(*pointer)
+            requestRedraw()
+
+        caret = {"id": 0, "on": True}
+
+        def stopCaret() -> None:
+            if caret["id"]:
+                GLib.source_remove(caret["id"])
+                caret["id"] = 0
+
+        def startCaret(node: _Node) -> None:
+            stopCaret()
+            caret["on"] = True
+            node.props["_caret"] = True
+
+            def blink() -> bool:
+                current = state.get("focused")
+                if not isinstance(current, _Node):
+                    caret["id"] = 0
+                    return False
+                caret["on"] = not caret["on"]
+                current.props["_caret"] = caret["on"]
+                backend.invalidate(current)
+                requestRedraw()
+                return True
+
+            caret["id"] = GLib.timeout_add(530, blink)
 
         def syncSize(*_: Any) -> None:
             # Use the picture allocation; the window size includes decorations.
@@ -867,13 +1349,14 @@ def run(
             if root is not None and node is not None:
                 node.props["style"] = Style(width=state["w"], height=state["h"])
                 root.setSize(Size(state["w"], state["h"]))
+                setScroll(state["scroll"])
                 requestRedraw()
 
         def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
-            hits = _hit(node, x, y)
+            hits = _hit(node, x, y + state["scroll"])
             # focus text input if clicked
             focused = None
             for item in reversed(hits):
@@ -881,19 +1364,23 @@ def run(
                     focused = item
                     break
             prev = state.get("focused")
+            stopCaret()
             if isinstance(prev, _Node):
                 prev.props["_focused"] = False
+                backend.invalidate(prev)
                 if callable(prev.props.get("onFocus")):
                     prev.props["onFocus"](False)
             if isinstance(focused, _Node):
                 focused.props["_focused"] = True
+                backend.invalidate(focused)
                 if callable(focused.props.get("onFocus")):
                     focused.props["onFocus"](True)
+                startCaret(focused)
             state["focused"] = focused
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
-                    handler()
+                    dispatch(handler)
                     requestRedraw()
                     return
             requestRedraw()
@@ -901,14 +1388,35 @@ def run(
         def onKey(_controller: Any, keyval: int, _keycode: int, _state: int) -> bool:
             focused = state["focused"]
             if not isinstance(focused, _Node) or focused.kind != "TextInput":
+                page = max(state["h"] * 0.9, 1)
+                if keyval == Gdk.KEY_Page_Down:
+                    setScroll(state["scroll"] + page)
+                    return True
+                if keyval == Gdk.KEY_Page_Up:
+                    setScroll(state["scroll"] - page)
+                    return True
+                if keyval == Gdk.KEY_Down:
+                    setScroll(state["scroll"] + 48)
+                    return True
+                if keyval == Gdk.KEY_Up:
+                    setScroll(state["scroll"] - 48)
+                    return True
+                if keyval == Gdk.KEY_Home:
+                    setScroll(0)
+                    return True
+                if keyval == Gdk.KEY_End:
+                    setScroll(maxScroll())
+                    return True
                 return False
             handler = focused.props.get("onChange")
             if not callable(handler):
                 return False
             value = str(focused.props.get("value", ""))
+            focused.props["_caret"] = True
+            caret["on"] = True
             # Backspace
             if keyval == Gdk.KEY_BackSpace:
-                handler(value[:-1])
+                dispatch(lambda: handler(value[:-1]))
                 requestRedraw()
                 return True
             # Return/Escape ignore for now
@@ -916,18 +1424,18 @@ def run(
                 return False
             uni = Gdk.keyval_to_unicode(keyval)
             if uni and uni >= 32:
-                handler(value + chr(uni))
+                dispatch(lambda: handler(value + chr(uni)))
                 requestRedraw()
                 return True
             return False
 
-        def onMotion(_controller: Any, x: float, y: float) -> None:
+        def updateHoverAt(x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
             target = None
             pointer = "default"
-            for item in reversed(_hit(node, x, y)):
+            for item in reversed(_hit(node, x, y + state["scroll"])):
                 if item.kind == "TextInput":
                     target, pointer = item, "text"
                     break
@@ -939,12 +1447,28 @@ def run(
             hovered = state.get("hovered")
             if target is hovered:
                 return
-            if isinstance(hovered, _Node) and callable(hovered.props.get("onHover")):
-                hovered.props["onHover"](False)
-            state["hovered"] = target
-            if isinstance(target, _Node) and callable(target.props.get("onHover")):
-                target.props["onHover"](True)
-                requestRedraw()
+
+            def updateHover() -> None:
+                if isinstance(hovered, _Node) and callable(hovered.props.get("onHover")):
+                    hovered.props["onHover"](False)
+                state["hovered"] = target
+                if isinstance(target, _Node) and callable(target.props.get("onHover")):
+                    target.props["onHover"](True)
+
+            dispatch(updateHover)
+            requestRedraw()
+
+        def onMotion(_controller: Any, x: float, y: float) -> None:
+            state["pointer"] = (x, y)
+            updateHoverAt(x, y)
+
+        def onScroll(controller: Any, _dx: float, dy: float) -> bool:
+            unit = Gdk.ScrollUnit.WHEEL
+            with contextlib.suppress(Exception):
+                unit = controller.get_unit()
+            step = 48.0 if unit == Gdk.ScrollUnit.WHEEL else 1.0
+            setScroll(state["scroll"] + dy * step)
+            return True
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
@@ -958,13 +1482,36 @@ def run(
         motion.connect("motion", onMotion)
         picture.add_controller(motion)
 
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        wheel.connect("scroll", onScroll)
+        picture.add_controller(wheel)
+
         window.set_child(picture)
         window.present()
         GLib.idle_add(syncSize)
+
+        def syncScale(*_: Any) -> None:
+            requestRedraw()
+
+        def queueSyncSize(*_: Any) -> None:
+            nextFrame("size", syncSize)
+
+        def onMapped(*_: Any) -> None:
+            surface = window.get_surface()
+            if surface is None:
+                return
+            for prop in ("width", "height"):
+                with contextlib.suppress(Exception):
+                    surface.connect(f"notify::{prop}", queueSyncSize)
+            with contextlib.suppress(Exception):
+                surface.connect("notify::scale-factor", syncScale)
+            queueSyncSize()
+
+        window.connect("map", onMapped)
+        for prop in ("default-width", "default-height"):
+            with contextlib.suppress(Exception):
+                window.connect(f"notify::{prop}", queueSyncSize)
         redraw()
-        # Poll for size changes: works across GTK4 versions for resize,
-        # maximize and monitor scale changes alike.
-        GLib.timeout_add(250, syncSize)
 
         if watch is not None:
             mtimes: dict[Path, float] = {}
