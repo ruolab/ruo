@@ -68,13 +68,13 @@ class HeadlessBackend:
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         charWidth = style.fontSize or 8.0
-        lineHeight = style.lineHeight or 16.0
+        lineHeight = style.lineHeight if isinstance(style.lineHeight, (int, float)) else 16.0
         width = len(text) * charWidth
         lines = 1
         if maxWidth > 0:
             width = min(width, maxWidth)
             lines = max(1, math.ceil(len(text) * charWidth / maxWidth))
-        return Size(width, lines * lineHeight)
+        return Size(width, lines * float(lineHeight))
 
 
 def toDict(node: Node | TextNode) -> Any:

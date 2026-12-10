@@ -35,7 +35,8 @@ A [Ruo](https://github.com/ruolab/ruo) application.
 ## Develop
 
 ```bash
-uv run ruo start
+uv run ruo start                  # headless preview, reloads on change
+uv run ruo start --backend toga   # native Toga window
 ```
 
 ## Structure

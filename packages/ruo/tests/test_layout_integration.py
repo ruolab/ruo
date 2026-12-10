@@ -2,16 +2,38 @@
 
 from __future__ import annotations
 
-from ruo import Root, Text, View
-from ruo.layout import Frame, Size
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from ruo import Button, Element, Root, Text, View, component, useState
+from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
+
+
+class CountingBackend(HeadlessBackend):
+    """Headless backend that records every text measurement."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, float, Style]] = []
+
+    def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        self.calls.append((text, maxWidth, style))
+        return super().measureText(text, style, maxWidth)
 
 
 def makeRoot(width: float = 200, height: float = 100) -> tuple[Root, Node]:
     backend = HeadlessBackend()
     container = backend.createRoot()
     return Root(backend, container, size=Size(width, height)), container
+
+
+def makeCountingRoot(width: float = 200, height: float = 100) -> tuple[Root, Node, CountingBackend]:
+    backend = CountingBackend()
+    container = backend.createRoot()
+    return Root(backend, container, size=Size(width, height)), container, backend
 
 
 def test_frames_are_applied() -> None:
@@ -76,7 +98,16 @@ def test_absolute_child_is_positioned() -> None:
     assert child.frame == Frame(160, 70, 30, 20)
 
 
-def test_screen_fills_the_viewport() -> None:
+def test_style_mapping_from_jsx_is_applied() -> None:
+    root, container = makeRoot()
+    root.render(View(style={"padding": 10, "height": 40}))
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 40)
+    assert view.props["style"] == Style(padding=10, height=40)
+
+
+def test_page_fills_the_viewport() -> None:
     root, container = makeRoot()
     root.render(View())
     view = container.children[0]
@@ -84,9 +115,275 @@ def test_screen_fills_the_viewport() -> None:
     assert view.frame == Frame(0, 0, 200, 100)
 
 
-def test_screen_keeps_an_explicit_height() -> None:
+def test_page_keeps_an_explicit_height() -> None:
     root, container = makeRoot()
     root.render(View(style=Style(height=30)))
     view = container.children[0]
     assert isinstance(view, Node)
     assert view.frame == Frame(0, 0, 200, 30)
+
+
+def test_content_size_reports_overflow() -> None:
+    root, _ = makeRoot()
+    root.render(View(children=[View(style=Style(height=300))]))
+
+    assert root.contentSize.width <= 200
+    assert root.contentSize.height == 300
+
+
+def test_paint_only_update_skips_layout() -> None:
+    root, container, backend = makeCountingRoot()
+    setter: list[Callable[[bool], None]] = []
+
+    @component
+    def Card() -> Element:
+        hovered, setHovered = useState(False)
+        setter.append(setHovered)
+        return View(
+            style=Style(
+                width=50,
+                height=20,
+                backgroundColor="#FF0000" if hovered else "#000000",
+            )
+        )
+
+    root.render(Card())
+    backend.calls.clear()
+
+    setter[0](True)
+
+    assert backend.calls == []
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 50, 20)
+
+
+def test_layout_change_still_reflows() -> None:
+    root, container, _backend = makeCountingRoot()
+    setter: list[Callable[[int], None]] = []
+
+    @component
+    def Card() -> Element:
+        width, setWidth = useState(50)
+        setter.append(setWidth)
+        return View(style=Style(width=width, height=20))
+
+    root.render(Card())
+    setter[0](80)
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 80, 20)
+
+
+def test_text_is_measured_once_per_layout_pass() -> None:
+    root, _container, backend = makeCountingRoot()
+    root.render(
+        View(
+            children=[
+                Text(children=["hello"]),
+                Text(children=["hello"]),
+                View(style=Style(width=120), children=[Text(children=["hello"])]),
+            ]
+        )
+    )
+
+    keys = [(text, maxWidth, style) for text, maxWidth, style in backend.calls]
+    assert len(keys) == len(set(keys))
+
+
+def test_unchanged_text_is_not_remeasured_after_a_change() -> None:
+    root, _container, backend = makeCountingRoot()
+    setter: list[Callable[[str], None]] = []
+
+    @component
+    def Labels() -> Element:
+        value, setValue = useState("b")
+        setter.append(setValue)
+        return View(children=[Text(children=["a"]), Text(children=[value])])
+
+    root.render(Labels())
+    backend.calls.clear()
+
+    setter[0]("c")
+
+    measured = [text for text, _maxWidth, _style in backend.calls]
+    assert "a" not in measured
+    assert "c" in measured
+
+
+def treeFrames(node: Any) -> dict[tuple[int, ...], Frame]:
+    frames: dict[tuple[int, ...], Frame] = {}
+
+    def walk(item: Any, path: tuple[int, ...]) -> None:
+        frame = getattr(item, "frame", None)
+        if frame is not None:
+            frames[path] = frame
+        for index, child in enumerate(getattr(item, "children", [])):
+            walk(child, (*path, index))
+
+    walk(node, ())
+    return frames
+
+
+def test_incremental_layout_matches_a_fresh_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ruo.runtime as runtimeModule
+
+    calls: list[Any] = []
+    original = layoutSubtree
+
+    def counting(box: Any, measure: Any, theme: Any, **kwargs: Any) -> Any:
+        calls.append(box)
+        return original(box, measure, theme, **kwargs)
+
+    monkeypatch.setattr(runtimeModule, "layoutSubtree", counting)
+
+    @component
+    def Card(label: str) -> Element:
+        return View(style=Style(width=100, height=40), children=[Text(children=[label])])
+
+    setter: list[Callable[[str], None]] = []
+
+    @component
+    def App() -> Element:
+        value, setValue = useState("a")
+        setter.append(setValue)
+        return View(
+            style=Style(width=200, height=100, gap=10),
+            children=[Card(label=value), Card(label="stable")],
+        )
+
+    root, container = makeRoot()
+    root.render(App())
+    calls.clear()
+
+    setter[0]("longer")
+
+    assert len(calls) == 1, "only the changed card should be laid out again"
+    freshRoot, freshContainer = makeRoot()
+    freshRoot.render(
+        View(
+            style=Style(width=200, height=100, gap=10),
+            children=[Card(label="longer"), Card(label="stable")],
+        )
+    )
+    assert treeFrames(container) == treeFrames(freshContainer)
+
+
+def test_layout_subtree_restores_a_box() -> None:
+    backend = HeadlessBackend()
+    page = Box(
+        style=Style(width=200, height=100),
+        children=[
+            Box(style=Style(width=80, height=20)),
+            Box(style=Style(width=60, height=30)),
+        ],
+    )
+    layout(page, Size(200, 100), backend.measureText)
+
+    card = page.children[1]
+    assert card.frame == Frame(0, 20, 60, 30)
+
+    card.frame = Frame(0, 0, 0, 0)
+    layoutSubtree(card, backend.measureText)
+
+    assert card.frame == Frame(0, 20, 60, 30)
+    assert card.lastSize == Size(60, 30)
+
+
+def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
+    shadow: dict[str, Any] = {"label": "a", "wide": False}
+    setters: dict[str, Callable[[Any], None]] = {}
+
+    def page(label: str, wide: bool) -> Element:
+        return View(
+            style=Style(width=200, padding=5, gap=4),
+            children=[
+                View(
+                    style=Style(width=300 if wide else 120),
+                    children=[
+                        Text(children=[label]),
+                        View(
+                            style=Style(position="absolute", right=2, bottom=2, width=10, height=10)
+                        ),
+                    ],
+                ),
+                View(style=Style(flex=1, height=30), children=[Text(children=["footer"])]),
+                View(
+                    style=Style(flexDirection="row", flexWrap="wrap", gap=2),
+                    children=[Text(children=["wrap me please"])],
+                ),
+            ],
+        )
+
+    @component
+    def App() -> Element:
+        label, setLabel = useState("a")
+        wide, setWide = useState(False)
+        setters["label"] = setLabel
+        setters["wide"] = setWide
+        return page(label, wide)
+
+    root, container = makeRoot()
+    root.render(App())
+
+    updates: list[tuple[str, Any]] = [
+        ("label", "un texte bien plus long"),
+        ("wide", True),
+        ("label", "court"),
+    ]
+    for name, value in updates:
+        shadow[name] = value
+        setters[name](value)
+        freshRoot, freshContainer = makeRoot()
+        freshRoot.render(page(shadow["label"], shadow["wide"]))
+        assert treeFrames(container) == treeFrames(freshContainer)
+
+    with root.batch():
+        shadow["label"] = "deux changements"
+        shadow["wide"] = False
+        setters["label"]("deux changements")
+        setters["wide"](False)
+    freshRoot, freshContainer = makeRoot()
+    freshRoot.render(page(shadow["label"], shadow["wide"]))
+    assert treeFrames(container) == treeFrames(freshContainer)
+
+
+def test_text_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    # Headless text measurement: one character is 8px wide by default.
+    assert text.frame is not None
+    assert text.frame.width == 16
+
+
+def test_long_text_still_wraps_at_the_container_width() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["aaaa bbbb cccc dddd eeee ffff"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.frame is not None
+    assert text.frame.width == 200
+    assert text.frame.height > 16
+
+
+def test_button_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Button(children=[Text(children=["ok"])])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    assert button.frame is not None
+    assert button.frame.width == 16

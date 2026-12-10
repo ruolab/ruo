@@ -23,9 +23,8 @@ the native widget.
 
 ## Known limitations
 
-- Toga owns widget placement: frames from the Ruo layout engine are applied
-  as width/height hints only, and exact positioning waits for the Skia
-  renderer.
+- Toga owns widget placement: frames from the Ruo layout engine are ignored
+  for now, and exact positioning waits for the Skia renderer.
 - Toga 0.6 has no padding style, so `padding` is currently ignored.
 - `position: absolute/fixed`, `borderRadius`, `backdropBlur` and `boxShadow`
   are not mapped yet.

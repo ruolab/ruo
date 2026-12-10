@@ -56,19 +56,19 @@ def test_display_none() -> None:
     assert node.style.display == "none"
 
 
-def test_set_frame_on_view() -> None:
+def test_set_frame_is_a_noop() -> None:
     backend = TogaBackend()
     node = backend.createInstance("View", {})
     backend.setFrame(node, Frame(10, 20, 100, 50))
-    assert node.style.width == 100
-    assert node.style.height == 50
+    assert node.style.width == "none"
+    assert node.style.height == "none"
 
 
-def test_set_frame_keeps_text_intrinsic() -> None:
+def test_explicit_size_is_applied() -> None:
     backend = TogaBackend()
-    text = backend.createInstance("Text", {})
-    backend.setFrame(text, Frame(0, 0, 100, 20))
-    assert text.style.width == "none"
+    node = backend.createInstance("View", {"style": Style(width=120, height=40)})
+    assert node.style.width == 120
+    assert node.style.height == 40
 
 
 def test_measure_text() -> None:
@@ -100,7 +100,6 @@ def test_root_mounts_on_toga() -> None:
     assert len(container.children) == 1
     view = container.children[0]
     assert isinstance(view, toga.Box)
-    assert view.style.width == 300
     text = view.children[0]
     assert isinstance(text, toga.Box)
     assert text.children[0].text == "Hi"

@@ -1,0 +1,1811 @@
+"""Skia renderer backend for Ruo.
+
+This backend renders the laid-out Ruo tree with Skia. Unlike the Toga backend,
+it uses the frames computed by the Ruo layout engine, so positioning, sizing,
+clipping and painting are controlled by Ruo.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import os
+import re
+import time
+import unicodedata
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from ruo import DEFAULT_THEME, Element, Root, Style, Theme
+from ruo.layout import Frame, Size
+
+__all__ = ["SkiaBackend", "run"]
+
+try:
+    import skia
+except Exception:  # pragma: no cover - optional dependency
+    skia = None
+
+
+@dataclass
+class _Node:
+    kind: str
+    props: dict[str, Any] = field(default_factory=dict)
+    children: list[Any] = field(default_factory=list)
+    frame: Frame = field(default_factory=lambda: Frame(0, 0, 0, 0))
+    text: str = ""
+    parent: _Node | None = None
+
+
+@dataclass
+class _Animation:
+    node: _Node
+    prop: str
+    start: float
+    duration: float
+    fromValue: Any
+    toValue: Any
+
+
+class SkiaBackend:
+    """Ruo host backend that paints with Skia."""
+
+    name = "skia"
+
+    def __init__(self, theme: Theme = DEFAULT_THEME, defaultTransition: float = 0.0) -> None:
+        self.theme = theme
+        self.defaultTransition = max(defaultTransition, 0.0)
+        self._scale = 1.0
+        self._surface: Any = None
+        self._surfaceSize: tuple[int, int] = (0, 0)
+        self._damage: list[Frame] = []
+        self._fullDamage = True
+        self._paintClip: Frame | None = None
+        self._scrollY = 0.0
+        self._animations: dict[int, dict[str, _Animation]] = {}
+        self._animated: dict[int, dict[str, Any]] = {}
+        self._imageCache: dict[tuple[str, int, int], Any] = {}
+        self._textCache: dict[tuple[Any, ...], list[str]] = {}
+        self._measureCtx: Any = None
+        self._measureReady = False
+
+    # -- tree ---------------------------------------------------------------
+
+    def createInstance(self, kind: str, props: Mapping[str, Any]) -> _Node:
+        return _Node(kind=kind, props=dict(props))
+
+    def updateInstance(
+        self, node: _Node, props: Mapping[str, Any], previous: Mapping[str, Any]
+    ) -> None:
+        newProps = dict(props)
+        if newProps == dict(previous):
+            return
+        self._startTransitions(node, previous.get("style"), newProps.get("style"))
+        # Backend-only state (focus, caret) uses "_" keys and survives updates.
+        internal = {key: value for key, value in node.props.items() if key.startswith("_")}
+        node.props = {**newProps, **internal}
+        self._invalidate(node.frame)
+
+    def appendChild(self, parent: _Node, child: Any) -> None:
+        oldParent = getattr(child, "parent", None)
+        if isinstance(child, _Node):
+            self._invalidate(child.frame)
+        if isinstance(oldParent, _Node) and child in oldParent.children:
+            oldParent.children.remove(child)
+        if child in parent.children:
+            parent.children.remove(child)
+        parent.children.append(child)
+        if isinstance(child, _Node):
+            child.parent = parent
+
+    def removeChild(self, parent: _Node, child: Any) -> None:
+        if isinstance(child, _Node):
+            self._invalidate(child.frame)
+            self._animations.pop(id(child), None)
+            self._animated.pop(id(child), None)
+        if child in parent.children:
+            parent.children.remove(child)
+        if isinstance(child, _Node):
+            child.parent = None
+
+    def createText(self, text: str) -> _Node:
+        return _Node(kind="#text", text=text)
+
+    def updateText(self, node: _Node, text: str) -> None:
+        node.text = text
+        self._invalidate(node.frame)
+
+    def setFrame(self, node: Any, frame: Frame) -> None:
+        if isinstance(node, _Node) and node.frame != frame:
+            self._invalidate(node.frame)
+            self._invalidate(frame)
+            node.frame = frame
+
+    # -- damage tracking ----------------------------------------------------
+
+    def _invalidate(self, frame: Frame | None) -> None:
+        """Mark a region as needing repaint."""
+        if self._fullDamage:
+            return
+        if frame is None or frame.width <= 0 or frame.height <= 0:
+            self._fullDamage = True
+            self._damage.clear()
+            return
+        self._damage.append(frame)
+
+    def takeDamage(self) -> list[Frame] | None:
+        """Return pending damage rects, or ``None`` when everything is dirty."""
+        if self._fullDamage:
+            return None
+        damage = self._damage
+        self._damage = []
+        return damage
+
+    def resetDamage(self) -> None:
+        """Forget pending damage after the host painted a full frame."""
+        self._fullDamage = False
+        self._damage.clear()
+
+    def invalidate(self, node: _Node) -> None:
+        """Mark a node's area dirty after a direct prop mutation."""
+        self._invalidate(node.frame)
+
+    def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        fontSize = float(style.fontSize or 14.0)
+        rawLineHeight = style.lineHeight
+        lineHeight = (
+            float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
+        )
+        ctx = self._measureContext()
+        if ctx is not None:
+            import cairo
+
+            weight = (
+                cairo.FONT_WEIGHT_BOLD
+                if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+                else cairo.FONT_WEIGHT_NORMAL
+            )
+            ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
+            ctx.set_font_size(fontSize)
+            ctx.set_font_options(self._cairoFontOptions(cairo))
+            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
+            width = max((ctx.text_extents(line).width for line in lines), default=0.0)
+            if maxWidth > 0:
+                width = min(width, maxWidth)
+            return Size(width, max(len(lines), 1) * lineHeight)
+        charWidth = fontSize * 0.56
+        width = len(text) * charWidth
+        lineCount = 1
+        if maxWidth > 0 and width > maxWidth:
+            lineCount = max(1, math.ceil(width / maxWidth))
+            width = maxWidth
+        return Size(width, lineCount * lineHeight)
+
+    def _measureContext(self) -> Any:
+        if self._measureReady:
+            return self._measureCtx
+        self._measureReady = True
+        try:
+            import cairo
+
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+            self._measureCtx = cairo.Context(surface)
+        except Exception:  # pragma: no cover - depends on system libs
+            self._measureCtx = None
+        return self._measureCtx
+
+    # -- rendering ----------------------------------------------------------
+
+    def renderPng(self, node: _Node, width: int, height: int, scale: float = 1.0) -> bytes:
+        """Render the tree to PNG bytes at *scale* device pixels per CSS pixel."""
+        scale = max(float(scale), 0.5)
+        self._scale = scale
+        if skia is not None:
+            surface = skia.Surface(int(width * scale), int(height * scale))
+            canvas = surface.getCanvas()
+            canvas.scale(scale, scale)
+            canvas.clear(self._skColor("#09090B"))
+            self._drawNode(canvas, node)
+            image = surface.makeImageSnapshot()
+            data = image.encodeToData()
+            if data is None:
+                raise RuntimeError("failed to encode Skia image")
+            return bytes(data)
+        return self._renderPngCairo(node, width, height, scale)
+
+    def renderPixels(
+        self, node: _Node, width: int, height: int, scale: float = 1.0
+    ) -> tuple[bytes, int, int]:
+        """Render the whole tree to raw premultiplied BGRA pixels.
+
+        Returns ``(pixels, pixelWidth, pixelHeight)`` ready for a
+        ``Gdk.MemoryTexture`` upload. Requires cairo.
+        """
+        self._surface = None
+        self._surfaceSize = (0, 0)
+        self._fullDamage = True
+        self._damage.clear()
+        result = self.renderPixelsIncremental(node, width, height, scale)
+        if result is None:  # pragma: no cover - a fresh surface always paints
+            raise RuntimeError("failed to render the initial frame")
+        return result
+
+    def renderPixelsIncremental(
+        self, node: _Node, width: int, height: int, scale: float = 1.0
+    ) -> tuple[bytes, int, int] | None:
+        """Paint only the damaged regions onto a persistent surface.
+
+        Returns ``(pixels, pixelWidth, pixelHeight)``, or ``None`` when
+        nothing changed since the previous frame. Requires cairo.
+        """
+        import cairo
+
+        scale = max(float(scale), 0.5)
+        self._scale = scale
+        pixelWidth = max(int(width * scale), 1)
+        pixelHeight = max(int(height * scale), 1)
+        if self._surface is None or self._surfaceSize != (pixelWidth, pixelHeight):
+            self._surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, pixelWidth, pixelHeight)
+            self._surfaceSize = (pixelWidth, pixelHeight)
+            self._fullDamage = True
+            self._damage.clear()
+
+        ctx = cairo.Context(self._surface)
+        ctx.scale(scale, scale)
+        self._paintClip = None
+        scroll = self._scrollY
+        if self._fullDamage:
+            ctx.set_operator(cairo.OPERATOR_CLEAR)
+            ctx.paint()
+            ctx.set_operator(cairo.OPERATOR_OVER)
+            ctx.save()
+            ctx.translate(0, -scroll)
+            self._drawNodeCairo(ctx, node)
+            ctx.restore()
+            self._fullDamage = False
+        else:
+            damage = self._coalesceDamage(width, height)
+            area = sum(rect.width * rect.height for rect in damage)
+            if not damage:
+                return None
+            if area >= 0.6 * width * height:
+                ctx.set_operator(cairo.OPERATOR_CLEAR)
+                ctx.paint()
+                ctx.set_operator(cairo.OPERATOR_OVER)
+                ctx.save()
+                ctx.translate(0, -scroll)
+                self._drawNodeCairo(ctx, node)
+                ctx.restore()
+            else:
+                for rect in damage:
+                    ctx.save()
+                    ctx.rectangle(rect.x, rect.y, rect.width, rect.height)
+                    ctx.clip()
+                    ctx.set_operator(cairo.OPERATOR_CLEAR)
+                    ctx.paint()
+                    ctx.set_operator(cairo.OPERATOR_OVER)
+                    ctx.translate(0, -scroll)
+                    self._paintClip = Frame(rect.x, rect.y + scroll, rect.width, rect.height)
+                    self._drawNodeCairo(ctx, node)
+                    self._paintClip = None
+                    ctx.restore()
+        self._damage.clear()
+        self._surface.flush()
+        return bytes(self._surface.get_data()), pixelWidth, pixelHeight
+
+    def setScroll(self, y: float) -> None:
+        """Translate the document by *y* pixels; forces a full repaint."""
+        if y != self._scrollY:
+            self._scrollY = y
+            self._fullDamage = True
+            self._damage.clear()
+
+    # -- transitions --------------------------------------------------------
+
+    def _startTransitions(self, node: _Node, previous: Any, current: Any) -> None:
+        if not isinstance(current, Style):
+            return
+        declared = _transitionDuration(current)
+        duration = self.defaultTransition if declared is None else declared
+        allowed = _transitionProperties(current)
+        animations = self._animations.get(id(node))
+        overlay = self._animated.get(id(node))
+        for prop in _ANIMATABLE:
+            oldValue = getattr(previous, prop, None) if isinstance(previous, Style) else None
+            newValue = getattr(current, prop)
+            if oldValue == newValue:
+                continue
+            canAnimate = (
+                duration > 0
+                and (allowed is None or prop in allowed)
+                and _canAnimate(oldValue)
+                and _canAnimate(newValue)
+            )
+            if not canAnimate:
+                if animations:
+                    animations.pop(prop, None)
+                if overlay:
+                    overlay.pop(prop, None)
+                continue
+            fromValue = overlay.get(prop, oldValue) if overlay else oldValue
+            if animations is None:
+                animations = {}
+                self._animations[id(node)] = animations
+            animations[prop] = _Animation(
+                node, prop, time.monotonic(), duration, fromValue, newValue
+            )
+        if animations is not None and not animations:
+            self._animations.pop(id(node), None)
+        if overlay is not None and not overlay:
+            self._animated.pop(id(node), None)
+
+    def hasAnimations(self) -> bool:
+        """Whether transitions are still running."""
+        return bool(self._animations)
+
+    def advanceAnimations(self, now: float | None = None) -> bool:
+        """Step running transitions; return whether any remains active."""
+        now = time.monotonic() if now is None else now
+        active = False
+        for nodeId, animations in list(self._animations.items()):
+            overlay = self._animated.get(nodeId)
+            for prop, animation in list(animations.items()):
+                elapsed = (
+                    0.0 if animation.duration <= 0 else (now - animation.start) / animation.duration
+                )
+                if elapsed >= 1.0:
+                    if overlay:
+                        overlay.pop(prop, None)
+                    animations.pop(prop, None)
+                    self._invalidate(animation.node.frame)
+                    continue
+                if overlay is None:
+                    overlay = {}
+                    self._animated[nodeId] = overlay
+                overlay[prop] = _interpolate(animation.fromValue, animation.toValue, _ease(elapsed))
+                self._invalidate(animation.node.frame)
+                active = True
+            if not animations:
+                self._animations.pop(nodeId, None)
+                if not self._animated.get(nodeId):
+                    self._animated.pop(nodeId, None)
+        return active
+
+    def _coalesceDamage(self, width: float, height: float) -> list[Frame]:
+        """Clip, scroll and merge pending damage rects into a few regions."""
+        rects: list[Frame] = []
+        scroll = self._scrollY
+        for frame in self._damage:
+            # one pixel of margin for antialiasing and rounded corners
+            x0 = max(frame.x - 1, 0)
+            y0 = max(frame.y - 1 - scroll, 0)
+            x1 = min(frame.x + frame.width + 1, width)
+            y1 = min(frame.y + frame.height + 1 - scroll, height)
+            if x1 > x0 and y1 > y0:
+                rects.append(Frame(x0, y0, x1 - x0, y1 - y0))
+        if len(rects) > 64:
+            # A big layout pass touches everything: one bounding box is enough.
+            x0 = min(rect.x for rect in rects)
+            y0 = min(rect.y for rect in rects)
+            x1 = max(rect.x + rect.width for rect in rects)
+            y1 = max(rect.y + rect.height for rect in rects)
+            return [Frame(x0, y0, x1 - x0, y1 - y0)]
+        merged = True
+        while merged:
+            merged = False
+            result: list[Frame] = []
+            for rect in rects:
+                for index, other in enumerate(result):
+                    if _intersects(rect, other):
+                        result[index] = _union(other, rect)
+                        merged = True
+                        break
+                else:
+                    result.append(rect)
+            rects = result
+        return rects
+
+    def _renderPngCairo(self, node: _Node, width: int, height: int, scale: float) -> bytes:
+        try:
+            import cairo
+        except Exception as exc:  # pragma: no cover - depends on system libs
+            raise RuntimeError(
+                "Skia rendering requires skia-python, or pycairo for the fallback renderer."
+            ) from exc
+
+        from io import BytesIO
+
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
+        ctx = cairo.Context(surface)
+        ctx.scale(scale, scale)
+        self._drawNodeCairo(ctx, node)
+        buf = BytesIO()
+        surface.write_to_png(buf)
+        return buf.getvalue()
+
+    def _skColor(self, value: str | None, opacity: float = 1.0) -> Any:
+        if skia is None:
+            return 0
+        if value is None:
+            return skia.Color4f(0, 0, 0, 0)
+        text = value.strip()
+        if text.startswith("#"):
+            hexv = text[1:]
+            if len(hexv) == 6:
+                r = int(hexv[0:2], 16)
+                g = int(hexv[2:4], 16)
+                b = int(hexv[4:6], 16)
+                a = int(255 * max(0.0, min(1.0, opacity)))
+                return skia.Color(r, g, b, a)
+            if len(hexv) == 8:
+                r = int(hexv[0:2], 16)
+                g = int(hexv[2:4], 16)
+                b = int(hexv[4:6], 16)
+                a = int(int(hexv[6:8], 16) * max(0.0, min(1.0, opacity)))
+                return skia.Color(r, g, b, a)
+        named = {
+            "white": (255, 255, 255, 255),
+            "black": (0, 0, 0, 255),
+            "transparent": (0, 0, 0, 0),
+        }
+        rgba = named.get(text.lower())
+        if rgba is not None:
+            a = int(rgba[3] * max(0.0, min(1.0, opacity)))
+            return skia.Color(rgba[0], rgba[1], rgba[2], a)
+        return skia.Color(0, 0, 0, int(255 * max(0.0, min(1.0, opacity))))
+
+    def _style(self, node: _Node) -> Style:
+        style = node.props.get("style")
+        if not isinstance(style, Style):
+            style = Style()
+        overlay = self._animated.get(id(node))
+        if overlay:
+            style = replace(style, **overlay)
+        return style
+
+    def _drawNode(self, canvas: Any, node: _Node) -> None:
+        if skia is None or node.kind == "#text":
+            return
+        style = self._style(node)
+        if style.display == "none" or style.visibility == "hidden":
+            return
+        frame = self._snapFrame(node.frame)
+        rect = skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height)
+        opacity = 1.0 if style.opacity is None else float(style.opacity)
+        if opacity <= 0:
+            return
+
+        rawRadius = style.borderRadius
+        radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
+        rrect = skia.RRect.MakeRectXY(rect, radius, radius)
+
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        clipValues = {"hidden", "scroll", "auto", "clip"}
+        clipsX = clipX in clipValues
+        clipsY = clipY in clipValues
+        needsLayer = opacity < 1.0 or clipsX or clipsY
+        if needsLayer:
+            paint = skia.Paint(Alphaf=opacity)
+            canvas.saveLayer(rect, paint)
+        else:
+            canvas.save()
+
+        if style.backgroundColor:
+            paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
+            canvas.drawRRect(rrect, paint)
+
+        self._drawBorders(canvas, rect, style, radius)
+
+        if clipsX and clipsY:
+            canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+        elif clipsX or clipsY:
+            band = skia.Rect.MakeXYWH(
+                frame.x if clipsX else -1e9,
+                frame.y if clipsY else -1e9,
+                frame.width if clipsX else 2e9,
+                frame.height if clipsY else 2e9,
+            )
+            canvas.clipRect(band, skia.ClipOp.kIntersect, True)
+
+        if node.kind == "Text":
+            self._drawText(canvas, node, style, frame)
+        elif node.kind == "Image":
+            self._drawImage(canvas, node, style, frame, rrect)
+        elif node.kind == "TextInput":
+            self._drawTextInput(canvas, node, style, frame)
+
+        for child in _stacked(node.children, self._style):
+            self._drawNode(canvas, child)
+
+        canvas.restore()
+
+    def _borderEdges(self, style: Style) -> tuple[float, float, float, float]:
+        """(top, right, bottom, left) border widths, falling back to borderWidth."""
+        uniform = float(style.borderWidth) if isinstance(style.borderWidth, (int, float)) else 0.0
+
+        def edge(value: Any) -> float:
+            return float(value) if isinstance(value, (int, float)) else uniform
+
+        return (
+            edge(style.borderTopWidth),
+            edge(style.borderRightWidth),
+            edge(style.borderBottomWidth),
+            edge(style.borderLeftWidth),
+        )
+
+    def _drawBorders(self, canvas: Any, rect: Any, style: Style, radius: float) -> None:
+        assert skia is not None
+        top, right, bottom, left = self._borderEdges(style)
+        if not style.borderColor or max(top, right, bottom, left) <= 0:
+            return
+        color = self._skColor(style.borderColor, 1.0)
+        if top == right == bottom == left:
+            width = top
+            inner = skia.Rect.MakeXYWH(
+                rect.x() + width / 2,
+                rect.y() + width / 2,
+                max(rect.width() - width, 0.0),
+                max(rect.height() - width, 0.0),
+            )
+            paint = skia.Paint(
+                AntiAlias=True,
+                Color=color,
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=width,
+            )
+            innerRadius = max(radius - width / 2, 0.0)
+            canvas.drawRRect(skia.RRect.MakeRectXY(inner, innerRadius, innerRadius), paint)
+            return
+        paint = skia.Paint(AntiAlias=True, Color=color, Style=skia.Paint.kStroke_Style)
+        edges = (
+            (top, rect.left(), rect.top() + top / 2, rect.right(), rect.top() + top / 2),
+            (
+                right,
+                rect.right() - right / 2,
+                rect.top(),
+                rect.right() - right / 2,
+                rect.bottom(),
+            ),
+            (
+                bottom,
+                rect.left(),
+                rect.bottom() - bottom / 2,
+                rect.right(),
+                rect.bottom() - bottom / 2,
+            ),
+            (left, rect.left() + left / 2, rect.top(), rect.left() + left / 2, rect.bottom()),
+        )
+        for width, x1, y1, x2, y2 in edges:
+            if width <= 0:
+                continue
+            paint.setStrokeWidth(width)
+            canvas.drawLine(x1, y1, x2, y2, paint)
+
+    def _family(self, style: Style) -> str:
+        return style.fontFamily or "Adwaita Sans"
+
+    def _font(self, style: Style) -> Any:
+        assert skia is not None
+        size = float(style.fontSize or 14.0)
+        weight = style.fontWeight
+        skWeight = skia.FontStyle.kNormal_Weight
+        if isinstance(weight, (int, float)):
+            skWeight = int(weight)
+        elif isinstance(weight, str) and weight.lower() in {"bold", "semibold", "700", "600"}:
+            skWeight = 700
+        fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
+        typeface = None
+        with contextlib.suppress(Exception):
+            typeface = skia.Typeface.MakeFromName(self._family(style), fontStyle)
+        if typeface is None:
+            with contextlib.suppress(Exception):
+                typeface = skia.Typeface(None, fontStyle)
+        return skia.Font(typeface, size)
+
+    def _snap(self, value: float) -> float:
+        """Snap to a device pixel so text and hairlines stay crisp."""
+        scale = self._scale
+        return round(value * scale) / scale
+
+    def _snapFrame(self, frame: Frame) -> Frame:
+        """Snap a frame's edges to the device pixel grid for crisp painting."""
+        x0, y0 = self._snap(frame.x), self._snap(frame.y)
+        x1, y1 = self._snap(frame.x + frame.width), self._snap(frame.y + frame.height)
+        return Frame(x0, y0, max(x1 - x0, 0.0), max(y1 - y0, 0.0))
+
+    def _snapLine(self, value: float, width: float) -> tuple[float, float]:
+        """Snap a stroke center and width to whole device pixels."""
+        scale = self._scale
+        widthDev = max(round(width * scale), 1)
+        centerDev = float(round(value * scale))
+        if widthDev % 2 == 1:
+            centerDev += 0.5
+        return centerDev / scale, float(widthDev) / scale
+
+    def _cairoFontOptions(self, cairo: Any) -> Any:
+        options = cairo.FontOptions()
+        options.set_antialias(cairo.ANTIALIAS_GRAY)
+        if self._scale >= 2:
+            # full vector shapes at HiDPI: hinting only distorts
+            options.set_hint_style(cairo.HINT_STYLE_NONE)
+            options.set_hint_metrics(cairo.HINT_METRICS_OFF)
+        else:
+            options.set_hint_style(cairo.HINT_STYLE_SLIGHT)
+            options.set_hint_metrics(cairo.HINT_METRICS_ON)
+        return options
+
+    def _contentBox(self, style: Style, frame: Frame) -> tuple[float, float, float, float]:
+        def px(v: Any) -> float:
+            if isinstance(v, (int, float)):
+                return float(v)
+            return 0.0
+
+        border_top, border_right, border_bottom, border_left = self._borderEdges(style)
+        pad_t = px(
+            style.paddingTop
+            if style.paddingTop is not None
+            else style.paddingVertical
+            if style.paddingVertical is not None
+            else style.padding
+        )
+        pad_r = px(
+            style.paddingRight
+            if style.paddingRight is not None
+            else style.paddingHorizontal
+            if style.paddingHorizontal is not None
+            else style.padding
+        )
+        pad_b = px(
+            style.paddingBottom
+            if style.paddingBottom is not None
+            else style.paddingVertical
+            if style.paddingVertical is not None
+            else style.padding
+        )
+        pad_l = px(
+            style.paddingLeft
+            if style.paddingLeft is not None
+            else style.paddingHorizontal
+            if style.paddingHorizontal is not None
+            else style.padding
+        )
+        x = frame.x + border_left + pad_l
+        y = frame.y + border_top + pad_t
+        w = max(frame.width - border_left - border_right - pad_l - pad_r, 0.0)
+        h = max(frame.height - border_top - border_bottom - pad_t - pad_b, 0.0)
+        return x, y, w, h
+
+    def _drawText(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
+        assert skia is not None
+        text = "".join(
+            child.text
+            for child in node.children
+            if isinstance(child, _Node) and child.kind == "#text"
+        )
+        if not text:
+            return
+        font = self._font(style)
+        paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0))
+        rawLineHeight = style.lineHeight
+        lineHeight = (
+            float(rawLineHeight)
+            if isinstance(rawLineHeight, (int, float))
+            else float(style.fontSize or 14.0) * 1.4
+        )
+        x, y0, maxWidth, _h = self._contentBox(style, frame)
+        metrics = font.getMetrics()
+        y = self._snap(y0 - metrics.fAscent)
+        x = self._snap(x)
+        words = text.split(" ")
+        line = ""
+        for word in words:
+            trial = word if not line else f"{line} {word}"
+            if maxWidth > 0 and font.measureText(trial) > maxWidth and line:
+                canvas.drawString(line, x, y, font, paint)
+                line = word
+                y += lineHeight
+            else:
+                line = trial
+        if line:
+            canvas.drawString(line, x, y, font, paint)
+
+    def _drawImage(self, canvas: Any, node: _Node, style: Style, frame: Frame, rrect: Any) -> None:
+        del style, rrect
+        src = node.props.get("src")
+        if not src:
+            return
+        image = self._loadImage(str(src), frame)
+        if image is None:
+            return
+        dst = skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height)
+        canvas.drawImageRect(image, dst)
+
+    def _drawTextInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
+        assert skia is not None
+        value = str(node.props.get("value") or "")
+        placeholder = str(node.props.get("placeholder") or "")
+        text = value or placeholder
+        if not text and not node.props.get("_focused"):
+            return
+        font = self._font(style)
+        color = style.color or ("#71717A" if not value else "#FAFAFA")
+        paint = skia.Paint(AntiAlias=True, Color=self._skColor(color, 1.0))
+        metrics = font.getMetrics()
+        ascent, descent = -metrics.fAscent, metrics.fDescent
+        y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
+        x = self._snap(frame.x + 2)
+        if text:
+            canvas.drawString(text, x, y, font, paint)
+        if node.props.get("_focused") and node.props.get("_caret", True):
+            index = int(node.props.get("_caretIndex", len(value)))
+            prefix = value[: max(0, min(index, len(value)))]
+            caret_x = x + (font.measureText(prefix) if prefix else 0) + 1
+            caret = skia.Paint(
+                AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0), StrokeWidth=1
+            )
+            canvas.drawLine(caret_x, frame.y + 4, caret_x, frame.y + frame.height - 4, caret)
+
+    def _loadImage(self, src: str, frame: Frame) -> Any:
+        if skia is None:
+            return None
+        # rasterize vectors at device resolution so icons stay crisp on HiDPI
+        scaled = Frame(frame.x, frame.y, frame.width * self._scale, frame.height * self._scale)
+        if src.lstrip().startswith("<svg"):
+            return _rasterSvgMarkup(src, scaled)
+        path = Path(src)
+        if path.is_file() and path.suffix.lower() == ".svg":
+            return _rasterSvgMarkup(path.read_text(), scaled)
+        if path.is_file():
+            data = path.read_bytes()
+            return skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        return None
+
+    # -- cairo fallback rendering ------------------------------------------
+
+    def _cairoColor(
+        self, value: str | None, opacity: float = 1.0
+    ) -> tuple[float, float, float, float]:
+        if value is None:
+            return (0.0, 0.0, 0.0, 0.0)
+        text = value.strip()
+        if text.startswith("#"):
+            hexv = text[1:]
+            if len(hexv) == 6:
+                r = int(hexv[0:2], 16) / 255
+                g = int(hexv[2:4], 16) / 255
+                b = int(hexv[4:6], 16) / 255
+                return (r, g, b, max(0.0, min(1.0, opacity)))
+            if len(hexv) == 8:
+                r = int(hexv[0:2], 16) / 255
+                g = int(hexv[2:4], 16) / 255
+                b = int(hexv[4:6], 16) / 255
+                a = int(hexv[6:8], 16) / 255 * max(0.0, min(1.0, opacity))
+                return (r, g, b, a)
+        named = {"white": (1, 1, 1, 1), "black": (0, 0, 0, 1), "transparent": (0, 0, 0, 0)}
+        rgba = named.get(text.lower())
+        if rgba is not None:
+            return (rgba[0], rgba[1], rgba[2], rgba[3] * max(0.0, min(1.0, opacity)))
+        return (0.0, 0.0, 0.0, max(0.0, min(1.0, opacity)))
+
+    def _roundedRect(self, ctx: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+        r = max(0.0, min(r, min(w, h) / 2))
+        import math as _math
+
+        ctx.new_sub_path()
+        ctx.arc(x + w - r, y + r, r, -_math.pi / 2, 0)
+        ctx.arc(x + w - r, y + h - r, r, 0, _math.pi / 2)
+        ctx.arc(x + r, y + h - r, r, _math.pi / 2, _math.pi)
+        ctx.arc(x + r, y + r, r, _math.pi, 3 * _math.pi / 2)
+        ctx.close_path()
+
+    def _drawNodeCairo(self, ctx: Any, node: _Node) -> None:
+        if node.kind == "#text":
+            return
+        style = self._style(node)
+        if style.display == "none" or style.visibility == "hidden":
+            return
+        frame = self._snapFrame(node.frame)
+        clip = self._paintClip
+        if clip is not None and not _intersects(frame, clip):
+            # Outside the damaged region: skip this node's own painting but
+            # keep walking, children may still overlap the clip.
+            for child in node.children:
+                if isinstance(child, _Node):
+                    self._drawNodeCairo(ctx, child)
+            return
+        opacity = 1.0 if style.opacity is None else float(style.opacity)
+        if opacity <= 0:
+            return
+        rawRadius = style.borderRadius
+        radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
+        ctx.save()
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        clipValues = {"hidden", "scroll", "auto", "clip"}
+        clipsX = clipX in clipValues
+        clipsY = clipY in clipValues
+        if clipsX and clipsY:
+            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+            ctx.clip()
+        elif clipsX or clipsY:
+            ctx.rectangle(
+                frame.x if clipsX else -1e9,
+                frame.y if clipsY else -1e9,
+                frame.width if clipsX else 2e9,
+                frame.height if clipsY else 2e9,
+            )
+            ctx.clip()
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        if style.backgroundColor:
+            r, g, b, a = self._cairoColor(style.backgroundColor, opacity)
+            ctx.set_source_rgba(r, g, b, a)
+            ctx.fill_preserve()
+        top, right, bottom, left = self._borderEdges(style)
+        if style.borderColor and max(top, right, bottom, left) > 0:
+            r, g, b, a = self._cairoColor(style.borderColor, opacity)
+            ctx.set_source_rgba(r, g, b, a)
+            if top == right == bottom == left:
+                width = top
+                ctx.set_line_width(width)
+                # inset the stroke so it stays inside the frame
+                ctx.save()
+                ctx.new_path()
+                self._roundedRect(
+                    ctx,
+                    frame.x + width / 2,
+                    frame.y + width / 2,
+                    max(frame.width - width, 0.0),
+                    max(frame.height - width, 0.0),
+                    max(radius - width / 2, 0.0),
+                )
+                ctx.stroke()
+                ctx.restore()
+            else:
+                ctx.new_path()
+                edges = (
+                    (top, frame.x, frame.y + top / 2, frame.x + frame.width, frame.y + top / 2),
+                    (
+                        right,
+                        frame.x + frame.width - right / 2,
+                        frame.y,
+                        frame.x + frame.width - right / 2,
+                        frame.y + frame.height,
+                    ),
+                    (
+                        bottom,
+                        frame.x,
+                        frame.y + frame.height - bottom / 2,
+                        frame.x + frame.width,
+                        frame.y + frame.height - bottom / 2,
+                    ),
+                    (
+                        left,
+                        frame.x + left / 2,
+                        frame.y,
+                        frame.x + left / 2,
+                        frame.y + frame.height,
+                    ),
+                )
+                for width, x1, y1, x2, y2 in edges:
+                    if width <= 0:
+                        continue
+                    if y1 == y2:
+                        y1, width = self._snapLine(y1, width)
+                        y2 = y1
+                    else:
+                        x1, width = self._snapLine(x1, width)
+                        x2 = x1
+                    ctx.set_line_width(width)
+                    ctx.move_to(x1, y1)
+                    ctx.line_to(x2, y2)
+                    ctx.stroke()
+        ctx.new_path()
+
+        if node.kind == "Text":
+            self._drawTextCairo(ctx, node, style, frame, opacity)
+        elif node.kind == "Image":
+            self._drawImageCairo(ctx, node, frame)
+        elif node.kind == "TextInput":
+            self._drawTextInputCairo(ctx, node, style, frame, opacity)
+
+        for child in _stacked(node.children, self._style):
+            self._drawNodeCairo(ctx, child)
+        ctx.restore()
+
+    def _drawTextCairo(
+        self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
+    ) -> None:
+        text = "".join(
+            child.text
+            for child in node.children
+            if isinstance(child, _Node) and child.kind == "#text"
+        )
+        if not text:
+            return
+        import cairo
+
+        size = float(style.fontSize or 14.0)
+        weight = (
+            cairo.FONT_WEIGHT_BOLD
+            if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+            else cairo.FONT_WEIGHT_NORMAL
+        )
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
+        ctx.set_font_size(size)
+        ctx.set_font_options(self._cairoFontOptions(cairo))
+        rawLineHeight = style.lineHeight
+        lineHeight = float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else size * 1.4
+        r, g, b, a = self._cairoColor(style.color or "#FAFAFA", opacity)
+        ctx.set_source_rgba(r, g, b, a)
+        x, y0, maxWidth, _h = self._contentBox(style, frame)
+        ascent = ctx.font_extents()[0]
+        x = self._snap(x)
+        y = self._snap(y0 + ascent)
+        key = (
+            text,
+            self._family(style),
+            size,
+            weight,
+            maxWidth,
+            self._scale,
+            style.whiteSpace,
+            style.textTransform,
+            style.textOverflow,
+        )
+        lines = self._textCache.get(key)
+        if lines is None:
+            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
+            if len(self._textCache) > 1024:
+                self._textCache.clear()
+            self._textCache[key] = lines
+        align = style.textAlign or "start"
+        decoration = style.textDecorationLine or ""
+        for index, line in enumerate(lines):
+            if not line:
+                continue
+            lineWidth = ctx.text_extents(line).width
+            offset = 0.0
+            if align == "center":
+                offset = (maxWidth - lineWidth) / 2
+            elif align in ("right", "end"):
+                offset = maxWidth - lineWidth
+            lineX = x + offset
+            lineY = y + index * lineHeight
+            ctx.move_to(lineX, lineY)
+            ctx.show_text(line)
+            if "underline" in decoration or "line-through" in decoration:
+                ctx.set_line_width(1)
+                if "underline" in decoration:
+                    ctx.move_to(lineX, lineY + 2)
+                    ctx.line_to(lineX + lineWidth, lineY + 2)
+                if "line-through" in decoration:
+                    middle = lineY - ascent / 2
+                    ctx.move_to(lineX, middle)
+                    ctx.line_to(lineX + lineWidth, middle)
+                ctx.stroke()
+
+    def _drawImageCairo(self, ctx: Any, node: _Node, frame: Frame) -> None:
+        src = node.props.get("src")
+        if not src:
+            return
+        import cairo
+
+        srcText = str(src)
+        scale = max(self._scale, 0.5)
+        deviceWidth = max(1, round(frame.width * scale))
+        deviceHeight = max(1, round(frame.height * scale))
+        key = (srcText, deviceWidth, deviceHeight)
+        image = self._imageCache.get(key)
+        if image is None:
+            image = self._renderImageCairo(cairo, srcText, deviceWidth, deviceHeight)
+            if image is None:
+                return
+            if len(self._imageCache) > 256:
+                self._imageCache.clear()
+            self._imageCache[key] = image
+        ctx.save()
+        ctx.translate(frame.x, frame.y)
+        # The cached surface is at device resolution; undo the context scale.
+        ctx.scale(1.0 / scale, 1.0 / scale)
+        ctx.set_source_surface(image, 0, 0)
+        ctx.paint()
+        ctx.restore()
+
+    def _renderImageCairo(self, cairo: Any, srcText: str, width: int, height: int) -> Any:
+        """Rasterize an image once at draw size; the result is cached."""
+        try:
+            if srcText.lstrip().startswith("<svg") or (
+                Path(srcText).is_file() and Path(srcText).suffix.lower() == ".svg"
+            ):
+                import gi
+
+                gi.require_version("Rsvg", "2.0")
+                from gi.repository import Rsvg
+
+                markup = (
+                    srcText if srcText.lstrip().startswith("<svg") else Path(srcText).read_text()
+                )
+                handle = Rsvg.Handle.new_from_data(markup.encode("utf-8"))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+                viewport = Rsvg.Rectangle()
+                viewport.x = 0
+                viewport.y = 0
+                viewport.width = width
+                viewport.height = height
+                handle.render_document(cairo.Context(surface), viewport)
+                surface.flush()
+                return surface
+            path = Path(srcText)
+            if path.is_file():
+                source = cairo.ImageSurface.create_from_png(str(path))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+                ctx = cairo.Context(surface)
+                ctx.scale(
+                    width / max(source.get_width(), 1),
+                    height / max(source.get_height(), 1),
+                )
+                ctx.set_source_surface(source, 0, 0)
+                ctx.paint()
+                surface.flush()
+                return surface
+        except Exception:
+            return None
+        return None
+
+    def _drawTextInputCairo(
+        self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
+    ) -> None:
+        value = str(node.props.get("value") or "")
+        placeholder = str(node.props.get("placeholder") or "")
+        text = value or placeholder
+        if not text and not node.props.get("_focused"):
+            return
+        import cairo
+
+        size = float(style.fontSize or 14.0)
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(size)
+        ctx.set_font_options(self._cairoFontOptions(cairo))
+        color = style.color or ("#71717A" if not value else "#FAFAFA")
+        r, g, b, a = self._cairoColor(color, opacity)
+        ctx.set_source_rgba(r, g, b, a)
+        ascent, descent = ctx.font_extents()[:2]
+        x = self._snap(frame.x + 2)
+        y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
+        if text:
+            ctx.move_to(x, y)
+            ctx.show_text(text)
+        if node.props.get("_focused") and node.props.get("_caret", True):
+            index = int(node.props.get("_caretIndex", len(value)))
+            prefix = value[: max(0, min(index, len(value)))]
+            ext = ctx.text_extents(prefix) if prefix else (0, 0, 0, 0, 0, 0)
+            caret_x = self._snap(x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1)
+            ctx.set_line_width(1)
+            ctx.move_to(caret_x, frame.y + 4)
+            ctx.line_to(caret_x, frame.y + frame.height - 4)
+            ctx.stroke()
+
+
+def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
+    # Fallback: rasterize via librsvg/cairo when available.
+    try:
+        import cairo
+        import gi
+
+        gi.require_version("Rsvg", "2.0")
+        from gi.repository import Rsvg
+
+        w = max(1, int(frame.width or 24))
+        h = max(1, int(frame.height or 24))
+        handle = Rsvg.Handle.new_from_data(markup.encode("utf-8"))
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        ctx = cairo.Context(surface)
+        viewport = Rsvg.Rectangle()
+        viewport.x = 0
+        viewport.y = 0
+        viewport.width = w
+        viewport.height = h
+        handle.render_document(ctx, viewport)
+        surface.flush()
+        data = bytes(surface.get_data())
+        if skia is None:
+            return None
+        return skia.Image.frombytes(data, (w, h), skia.kBGRA_8888_ColorType)
+    except Exception:
+        return None
+
+
+def _intersects(a: Frame, b: Frame) -> bool:
+    return (
+        a.x < b.x + b.width
+        and b.x < a.x + a.width
+        and a.y < b.y + b.height
+        and b.y < a.y + a.height
+    )
+
+
+def _union(a: Frame, b: Frame) -> Frame:
+    x0 = min(a.x, b.x)
+    y0 = min(a.y, b.y)
+    x1 = max(a.x + a.width, b.x + b.width)
+    y1 = max(a.y + a.height, b.y + b.height)
+    return Frame(x0, y0, x1 - x0, y1 - y0)
+
+
+_ANIMATABLE = ("backgroundColor", "color", "opacity", "borderRadius", "borderColor")
+
+_TRANSITION_ALIASES = {
+    "background-color": "backgroundColor",
+    "border-radius": "borderRadius",
+    "border-color": "borderColor",
+}
+
+
+def _transitionDuration(style: Style) -> float | None:
+    """Duration in seconds, from ``transitionDuration`` or ``transition``."""
+    raw: Any = style.transitionDuration
+    if raw is None:
+        raw = style.transition
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return max(float(raw), 0.0) / 1000.0
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(raw))
+    if match is None:
+        return None
+    value = float(match.group(1))
+    return value / 1000.0 if match.group(2) == "s" else value
+
+
+def _transitionProperties(style: Style) -> set[str] | None:
+    """Properties opted into transitions, or ``None`` for all of them."""
+    raw = style.transitionProperty
+    if raw is None:
+        return None
+    names = {part.strip() for part in str(raw).split(",") if part.strip()}
+    if not names or "all" in names:
+        return None
+    return {_TRANSITION_ALIASES.get(name, name) for name in names}
+
+
+def _parseColor(value: Any) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text.startswith("#"):
+        return None
+    digits = text[1:]
+    if len(digits) == 3:
+        digits = "".join(char * 2 for char in digits)
+    if len(digits) == 6:
+        digits += "ff"
+    if len(digits) != 8:
+        return None
+    try:
+        red, green, blue, alpha = (
+            int(digits[index : index + 2], 16) / 255.0 for index in (0, 2, 4, 6)
+        )
+    except ValueError:
+        return None
+    return (red, green, blue, alpha)
+
+
+def _canAnimate(value: Any) -> bool:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return True
+    return _parseColor(value) is not None
+
+
+def _ease(t: float) -> float:
+    """Cubic ease-out, the closest to the web's default feel."""
+    t = max(0.0, min(t, 1.0))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def _interpolate(start: Any, end: Any, t: float) -> Any:
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return start + (end - start) * t
+    first = _parseColor(start)
+    second = _parseColor(end)
+    if first is not None and second is not None:
+        channels = [first[i] + (second[i] - first[i]) * t for i in range(4)]
+        red, green, blue, alpha = (round(channel * 255) for channel in channels)
+        if alpha >= 255:
+            return f"#{red:02X}{green:02X}{blue:02X}"
+        return f"#{red:02X}{green:02X}{blue:02X}{alpha:02X}"
+    return end
+
+
+def _editText(value: str, index: int, operation: str, char: str = "") -> tuple[str, int]:
+    """Apply a text-editing *operation* at *index*; return (value, caret)."""
+    index = max(0, min(index, len(value)))
+    if operation == "backspace":
+        if index == 0:
+            return value, 0
+        return value[: index - 1] + value[index:], index - 1
+    if operation == "delete":
+        if index >= len(value):
+            return value, index
+        return value[:index] + value[index + 1 :], index
+    if operation == "left":
+        return value, max(index - 1, 0)
+    if operation == "right":
+        return value, min(index + 1, len(value))
+    if operation == "home":
+        return value, 0
+    if operation == "end":
+        return value, len(value)
+    if operation == "insert":
+        return value[:index] + char + value[index:], index + len(char)
+    return value, index
+
+
+def _composeDead(mark: str, char: str) -> str:
+    """Combine a dead-key mark with the next typed character."""
+    if not mark:
+        return char
+    return unicodedata.normalize("NFC", char + mark)
+
+
+def _transformText(text: str, style: Style) -> str:
+    transform = style.textTransform
+    if transform == "uppercase":
+        return text.upper()
+    if transform == "lowercase":
+        return text.lower()
+    if transform == "capitalize":
+        return " ".join(word[:1].upper() + word[1:] for word in text.split(" "))
+    return text
+
+
+def _ellipsize(line: str, maxWidth: float, measure: Callable[[str], float]) -> str:
+    """Cut *line* to fit *maxWidth* with an ellipsis."""
+    if maxWidth <= 0 or measure(line) <= maxWidth:
+        return line
+    ellipsis = "…"
+    if measure(ellipsis) > maxWidth:
+        return ""
+    low, high = 0, len(line)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if measure(line[:middle] + ellipsis) <= maxWidth:
+            low = middle
+        else:
+            high = middle - 1
+    return line[:low] + ellipsis
+
+
+def _textLines(
+    text: str,
+    maxWidth: float,
+    measure: Callable[[str], float],
+    style: Style,
+) -> list[str]:
+    """Break text into lines with HTML-like white-space, wrapping and ellipsis."""
+    text = _transformText(text, style)
+    whiteSpace = (style.whiteSpace or "normal").strip().lower()
+    paragraphs = text.split("\n") if whiteSpace in ("pre", "pre-wrap") else [" ".join(text.split())]
+    wrap = whiteSpace not in ("nowrap", "pre") and maxWidth > 0
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        if not wrap:
+            lines.append(paragraph)
+            continue
+        line = ""
+        for word in paragraph.split(" "):
+            trial = word if not line else f"{line} {word}"
+            if measure(trial) > maxWidth and line:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        lines.append(line)
+    if style.textOverflow == "ellipsis":
+        lines = [_ellipsize(line, maxWidth, measure) for line in lines]
+    return lines
+
+
+def _stacked(children: list[Any], styleOf: Callable[[Any], Style]) -> list[Any]:
+    """Children in paint order: document order, then z-index (CSS stacking)."""
+    nodes = [child for child in children if hasattr(child, "kind")]
+    return sorted(nodes, key=lambda child: styleOf(child).zIndex or 0)
+
+
+def _zIndex(node: _Node) -> int:
+    style = node.props.get("style")
+    if isinstance(style, Style) and style.zIndex is not None:
+        return int(style.zIndex)
+    return 0
+
+
+def _clipped(frame: Frame | None, clip: Frame | None) -> Frame | None:
+    if frame is None:
+        return None
+    if clip is None:
+        return frame
+    x0 = max(frame.x, clip.x)
+    y0 = max(frame.y, clip.y)
+    x1 = min(frame.x + frame.width, clip.x + clip.width)
+    y1 = min(frame.y + frame.height, clip.y + clip.height)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return Frame(x0, y0, x1 - x0, y1 - y0)
+
+
+def _hit(node: _Node, x: float, y: float) -> list[_Node]:
+    """Hit-test in paint order (bottom to top); callers iterate reversed."""
+    hits: list[_Node] = []
+
+    def visit(item: _Node, clip: Frame | None) -> None:
+        if item.kind == "#text":
+            return
+        style = item.props.get("style")
+        if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
+            return
+        frame = _clipped(item.frame, clip)
+        if (
+            frame is not None
+            and frame.width > 0
+            and frame.height > 0
+            and frame.x <= x <= frame.x + frame.width
+            and frame.y <= y <= frame.y + frame.height
+        ):
+            pointer = style.pointerEvents if isinstance(style, Style) else None
+            if pointer not in {"none", "box-none"}:
+                hits.append(item)
+        childClip = clip
+        if isinstance(style, Style):
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            clipValues = {"hidden", "scroll", "auto", "clip"}
+            clipsX = clipX in clipValues
+            clipsY = clipY in clipValues
+            if clipsX or clipsY:
+                if frame is None:
+                    return
+                band = Frame(
+                    frame.x if clipsX else -1e9,
+                    frame.y if clipsY else -1e9,
+                    frame.width if clipsX else 2e9,
+                    frame.height if clipsY else 2e9,
+                )
+                childClip = _clipped(band, clip)
+                if childClip is None:
+                    return
+        children = [child for child in item.children if isinstance(child, _Node)]
+        children.sort(key=_zIndex)
+        for child in children:
+            visit(child, childClip)
+
+    visit(node, None)
+    return hits
+
+
+def run(
+    app: Element | Callable[[], Element],
+    *,
+    title: str = "Ruo",
+    size: tuple[int, int] = (800, 600),
+    watch: Path | None = None,
+) -> None:
+    """Render a Ruo tree with Skia and display it in an interactive GTK window."""
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    width, height = size
+    backend = SkiaBackend(defaultTransition=0.12)
+    state: dict[str, Any] = {
+        "node": None,
+        "root": None,
+        "focused": None,
+        "w": width,
+        "h": height,
+        "scroll": 0.0,
+    }
+
+    def mount() -> None:
+        node = backend.createInstance("View", {"style": Style(width=state["w"], height=state["h"])})
+        root = Root(backend, node, size=Size(state["w"], state["h"]))
+        element = app() if callable(app) else app
+        root.render(element)
+        state["node"] = node
+        state["root"] = root
+        state["scroll"] = 0.0
+        backend.setScroll(0.0)
+
+    mount()
+    appGtk = Gtk.Application(application_id="dev.ruo.skia")
+
+    def onActivate(application: Gtk.Application) -> None:
+        window = Gtk.ApplicationWindow(application=application, title=title)
+        window.set_default_size(width, height)
+        picture = Gtk.Picture()
+        picture.set_can_shrink(True)
+        picture.set_hexpand(True)
+        picture.set_vexpand(True)
+        with contextlib.suppress(Exception):
+            picture.set_content_fit(Gtk.ContentFit.FILL)
+
+        def redraw() -> None:
+            node = state["node"]
+            root = state["root"]
+            if node is None or root is None:
+                return
+            scale = 1.0
+            with contextlib.suppress(Exception):
+                scale = float(picture.get_scale_factor())
+            width = max(state["w"], 1)
+            height = max(state["h"], 1)
+            result = None
+            with contextlib.suppress(Exception):
+                result = backend.renderPixelsIncremental(node, width, height, scale)
+            if result is not None:
+                pixels, pxWidth, pxHeight = result
+                texture = Gdk.MemoryTexture.new(
+                    pxWidth,
+                    pxHeight,
+                    Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
+                    GLib.Bytes.new(pixels),
+                    pxWidth * 4,
+                )
+                picture.set_paintable(texture)
+            capture = os.environ.get("RUO_SCREENSHOT")
+            if capture:
+                with contextlib.suppress(OSError):
+                    Path(capture).write_bytes(backend.renderPng(node, width, height, scale))
+
+        ticks: dict[str, int] = {}
+
+        def nextFrame(name: str, action: Callable[[], None]) -> None:
+            """Coalesce *action* into the next frame clock tick."""
+            if ticks.get(name):
+                return
+
+            def onTick(_widget: Any, _clock: Any) -> bool:
+                ticks[name] = 0
+                action()
+                return False
+
+            ticks[name] = picture.add_tick_callback(onTick)
+
+        def requestRedraw() -> None:
+            nextFrame("redraw", redraw)
+
+        def commitFrame() -> None:
+            root = state["root"]
+            if root is not None:
+                root.flush()
+            pumpAnimations()
+            requestRedraw()
+
+        def requestCommit() -> None:
+            nextFrame("commit", commitFrame)
+
+        def pumpAnimations() -> None:
+            if not backend.hasAnimations():
+                return
+            backend.advanceAnimations()
+            requestRedraw()
+            nextFrame("anim", pumpAnimations)
+
+        def dispatch(action: Any) -> None:
+            """Run app callbacks as a single atomic commit."""
+            root = state["root"]
+            if root is None:
+                action()
+            else:
+                with root.batch():
+                    action()
+            pumpAnimations()
+
+        def maxScroll() -> float:
+            root = state["root"]
+            if root is None:
+                return 0.0
+            content = float(root.contentSize.height)
+            return max(content - float(state["h"]), 0.0)
+
+        def setScroll(y: float) -> None:
+            value = min(max(y, 0.0), maxScroll())
+            if value == state["scroll"]:
+                return
+            state["scroll"] = value
+            backend.setScroll(value)
+            pointer = state.get("pointer")
+            if pointer is not None:
+                updateHoverAt(*pointer)
+            requestRedraw()
+
+        caret = {"id": 0, "on": True}
+
+        def stopCaret() -> None:
+            if caret["id"]:
+                GLib.source_remove(caret["id"])
+                caret["id"] = 0
+
+        def startCaret(node: _Node) -> None:
+            stopCaret()
+            caret["on"] = True
+            node.props["_caret"] = True
+
+            def blink() -> bool:
+                current = state.get("focused")
+                if not isinstance(current, _Node):
+                    caret["id"] = 0
+                    return False
+                caret["on"] = not caret["on"]
+                current.props["_caret"] = caret["on"]
+                backend.invalidate(current)
+                requestRedraw()
+                return True
+
+            caret["id"] = GLib.timeout_add(530, blink)
+
+        def syncSize(*_: Any) -> None:
+            # Use the picture allocation; the window size includes decorations.
+            w = int(picture.get_width() or 0)
+            h = int(picture.get_height() or 0)
+            if w <= 1 or h <= 1:
+                w, h = int(window.get_width() or width), int(window.get_height() or height)
+            if w <= 1 or h <= 1:
+                return
+            if w == state["w"] and h == state["h"]:
+                return
+            state["w"], state["h"] = max(w, 1), max(h, 1)
+            root = state["root"]
+            node = state["node"]
+            if root is not None and node is not None:
+                node.props["style"] = Style(width=state["w"], height=state["h"])
+                root.setSize(Size(state["w"], state["h"]))
+                setScroll(state["scroll"])
+                requestRedraw()
+
+        def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            hits = _hit(node, x, y + state["scroll"])
+            # focus text input if clicked
+            focused = None
+            for item in reversed(hits):
+                if item.kind == "TextInput":
+                    focused = item
+                    break
+            prev = state.get("focused")
+            stopCaret()
+            if isinstance(prev, _Node):
+                prev.props["_focused"] = False
+                backend.invalidate(prev)
+                if callable(prev.props.get("onFocus")):
+                    prev.props["onFocus"](False)
+            if isinstance(focused, _Node):
+                focused.props["_focused"] = True
+                focused.props["_caretIndex"] = len(str(focused.props.get("value", "")))
+                backend.invalidate(focused)
+                if callable(focused.props.get("onFocus")):
+                    focused.props["onFocus"](True)
+                startCaret(focused)
+            state["focused"] = focused
+            for item in reversed(hits):
+                handler = item.props.get("onPress")
+                if callable(handler):
+                    dispatch(handler)
+                    requestRedraw()
+                    return
+            requestRedraw()
+
+        def onKey(_controller: Any, keyval: int, _keycode: int, modifiers: int) -> bool:
+            focused = state["focused"]
+            if not isinstance(focused, _Node) or focused.kind != "TextInput":
+                page = max(state["h"] * 0.9, 1)
+                if keyval == Gdk.KEY_Page_Down:
+                    setScroll(state["scroll"] + page)
+                    return True
+                if keyval == Gdk.KEY_Page_Up:
+                    setScroll(state["scroll"] - page)
+                    return True
+                if keyval == Gdk.KEY_Down:
+                    setScroll(state["scroll"] + 48)
+                    return True
+                if keyval == Gdk.KEY_Up:
+                    setScroll(state["scroll"] - 48)
+                    return True
+                if keyval == Gdk.KEY_Home:
+                    setScroll(0)
+                    return True
+                if keyval == Gdk.KEY_End:
+                    setScroll(maxScroll())
+                    return True
+                return False
+            handler = focused.props.get("onChange")
+            if not callable(handler):
+                return False
+            value = str(focused.props.get("value", ""))
+            index = int(focused.props.get("_caretIndex", len(value)))
+            focused.props["_caret"] = True
+            caret["on"] = True
+
+            operations = {
+                Gdk.KEY_BackSpace: "backspace",
+                Gdk.KEY_Delete: "delete",
+                Gdk.KEY_Left: "left",
+                Gdk.KEY_Right: "right",
+                Gdk.KEY_Home: "home",
+                Gdk.KEY_End: "end",
+            }
+            operation = operations.get(keyval)
+            if operation is not None:
+                newValue, newIndex = _editText(value, index, operation)
+                focused.props["_caretIndex"] = newIndex
+                if newValue != value:
+                    dispatch(lambda: handler(newValue))
+                backend.invalidate(focused)
+                requestRedraw()
+                return True
+            # Return/Escape ignore for now
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
+                if keyval == Gdk.KEY_Escape:
+                    state["deadMark"] = ""
+                return False
+            # Shortcuts (copy, paste, select all) are not implemented: never
+            # turn Ctrl/Alt combinations into typed characters.
+            if modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+                return False
+            deadMarks = {
+                Gdk.KEY_dead_grave: "\u0300",
+                Gdk.KEY_dead_acute: "\u0301",
+                Gdk.KEY_dead_circumflex: "\u0302",
+                Gdk.KEY_dead_tilde: "\u0303",
+                Gdk.KEY_dead_diaeresis: "\u0308",
+                Gdk.KEY_dead_cedilla: "\u0327",
+            }
+            if keyval in deadMarks:
+                state["deadMark"] = deadMarks[keyval]
+                return True
+            uni = Gdk.keyval_to_unicode(keyval)
+            if uni and uni >= 32:
+                char = _composeDead(str(state.get("deadMark") or ""), chr(uni))
+                state["deadMark"] = ""
+                newValue, newIndex = _editText(value, index, "insert", char)
+                focused.props["_caretIndex"] = newIndex
+                dispatch(lambda: handler(newValue))
+                requestRedraw()
+                return True
+            return False
+
+        def updateHoverAt(x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            target = None
+            pointer = "default"
+            for item in reversed(_hit(node, x, y + state["scroll"])):
+                if item.kind == "TextInput":
+                    target, pointer = item, "text"
+                    break
+                if callable(item.props.get("onPress")) or item.kind == "Button":
+                    target, pointer = item, "pointer"
+                    break
+            with contextlib.suppress(Exception):
+                picture.set_cursor_from_name(pointer)
+            hovered = state.get("hovered")
+            if target is hovered:
+                return
+
+            def updateHover() -> None:
+                if isinstance(hovered, _Node) and callable(hovered.props.get("onHover")):
+                    hovered.props["onHover"](False)
+                state["hovered"] = target
+                if isinstance(target, _Node) and callable(target.props.get("onHover")):
+                    target.props["onHover"](True)
+
+            dispatch(updateHover)
+            requestRedraw()
+
+        def onMotion(_controller: Any, x: float, y: float) -> None:
+            state["pointer"] = (x, y)
+            updateHoverAt(x, y)
+
+        def onScroll(controller: Any, _dx: float, dy: float) -> bool:
+            unit = Gdk.ScrollUnit.WHEEL
+            with contextlib.suppress(Exception):
+                unit = controller.get_unit()
+            step = 48.0 if unit == Gdk.ScrollUnit.WHEEL else 1.0
+            setScroll(state["scroll"] + dy * step)
+            return True
+
+        click = Gtk.GestureClick()
+        click.connect("pressed", onClick)
+        picture.add_controller(click)
+
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", onKey)
+        window.add_controller(key)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", onMotion)
+        picture.add_controller(motion)
+
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        wheel.connect("scroll", onScroll)
+        picture.add_controller(wheel)
+
+        window.set_child(picture)
+        window.present()
+        GLib.idle_add(syncSize)
+
+        def syncScale(*_: Any) -> None:
+            requestRedraw()
+
+        def queueSyncSize(*_: Any) -> None:
+            nextFrame("size", syncSize)
+
+        def onMapped(*_: Any) -> None:
+            surface = window.get_surface()
+            if surface is None:
+                return
+            for prop in ("width", "height"):
+                with contextlib.suppress(Exception):
+                    surface.connect(f"notify::{prop}", queueSyncSize)
+            with contextlib.suppress(Exception):
+                surface.connect("notify::scale-factor", syncScale)
+            queueSyncSize()
+
+        window.connect("map", onMapped)
+        for prop in ("default-width", "default-height"):
+            with contextlib.suppress(Exception):
+                window.connect(f"notify::{prop}", queueSyncSize)
+        if state["root"] is not None:
+            state["root"].onUpdate = requestCommit
+        redraw()
+
+        if watch is not None:
+            mtimes: dict[Path, float] = {}
+
+            def snapshot() -> dict[Path, float]:
+                return {
+                    path: path.stat().st_mtime
+                    for path in watch.rglob("*.py")
+                    if "__pycache__" not in path.parts
+                }
+
+            mtimes.update(snapshot())
+
+            def poll() -> bool:
+                current = snapshot()
+                if current == mtimes:
+                    return True
+                mtimes.clear()
+                mtimes.update(current)
+                import sys
+
+                for name, mod in list(sys.modules.items()):
+                    modPath = getattr(mod, "__file__", None)
+                    if not modPath:
+                        continue
+                    try:
+                        p = Path(modPath).resolve()
+                    except Exception:
+                        continue
+                    if watch.resolve() in p.parents or p == watch.resolve():
+                        sys.modules.pop(name, None)
+                try:
+                    mount()
+                    if state["root"] is not None:
+                        state["root"].onUpdate = requestCommit
+                    syncSize()
+                    requestRedraw()
+                except Exception as exc:
+                    print(f"[ruo] reload error: {exc}")
+                return True
+
+            GLib.timeout_add(400, poll)
+
+    appGtk.connect("activate", onActivate)
+    appGtk.run(None)
