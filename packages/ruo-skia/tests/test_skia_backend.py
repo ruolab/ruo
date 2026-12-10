@@ -303,3 +303,12 @@ def test_explicit_zero_duration_disables_the_default_transition() -> None:
     )
 
     assert not backend.hasAnimations()
+
+
+def test_named_and_theme_colors() -> None:
+    backend = SkiaBackend()
+
+    assert backend._cairoColor("red") == (1.0, 0.0, 0.0, 1.0)
+    assert backend._cairoColor("accent") == (124 / 255, 92 / 255, 1.0, 1.0)
+    assert backend._cairoColor("accent/50")[3] == 0.5
+    assert backend._cairoColor("not-a-color") == (0.0, 0.0, 0.0, 1.0)

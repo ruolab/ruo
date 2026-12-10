@@ -34,14 +34,17 @@ def _rgba(value: str | None, opacity: float = 1.0) -> Any:
                 alpha *= int(hexv[6:8], 16) / 255
             color.alpha = alpha
             return color
-    named = {
-        "white": (1.0, 1.0, 1.0),
-        "black": (0.0, 0.0, 0.0),
-        "transparent": (0.0, 0.0, 0.0),
-    }
-    red, green, blue = named.get(text.lower(), (0.0, 0.0, 0.0))
-    color.red, color.green, color.blue = red, green, blue
-    color.alpha = 0.0 if text.lower() == "transparent" else alpha
+    from ruo_skia import _NAMED_COLORS
+
+    rgba = _NAMED_COLORS.get(text.lower())
+    if rgba is not None:
+        color.red = rgba[0] / 255
+        color.green = rgba[1] / 255
+        color.blue = rgba[2] / 255
+        color.alpha = rgba[3] / 255 * alpha
+        return color
+    color.red = color.green = color.blue = 0.0
+    color.alpha = alpha
     return color
 
 

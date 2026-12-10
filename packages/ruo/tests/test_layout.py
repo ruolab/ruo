@@ -366,3 +366,24 @@ def test_column_wrap_aligns_columns() -> None:
     assert frameOf(first) == Frame(5, 0, 40, 40)
     assert frameOf(second) == Frame(45, 0, 50, 40)
     assert frameOf(third) == Frame(45, 40, 30, 10)
+
+
+def test_grid_repeat_tracks() -> None:
+    root = Box(
+        Style(width=200, display="grid", gridTemplateColumns="repeat(2, 1fr)"),
+        children=[Box(Style(height=10)), Box(Style(height=10))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]).width == 100
+    assert frameOf(root.children[1]).width == 100
+
+
+def test_grid_percent_tracks() -> None:
+    root = Box(
+        Style(width=200, display="grid", gridTemplateColumns="100% 1fr"),
+        children=[Box(Style(height=10)), Box(Style(height=10))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]).width == 200
