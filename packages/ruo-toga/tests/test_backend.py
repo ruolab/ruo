@@ -1,0 +1,116 @@
+"""Tests for the Toga backend."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+pytestmark = pytest.mark.toga
+
+if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    pytest.skip("requires a display", allow_module_level=True)
+
+toga = pytest.importorskip("toga")
+
+from ruo import Root, Text, View  # noqa: E402
+from ruo.layout import Frame, Size  # noqa: E402
+from ruo.style import Style  # noqa: E402
+from ruo_toga import TogaBackend  # noqa: E402
+
+
+def test_text_content_aggregates_and_updates() -> None:
+    backend = TogaBackend()
+    text = backend.createInstance("Text", {})
+    first = backend.createText("Hello")
+    second = backend.createText(" Ruo")
+    backend.appendChild(text, first)
+    backend.appendChild(text, second)
+    label = text.children[0]
+    assert label.text == "Hello Ruo"
+    backend.updateText(first, "Hi")
+    assert label.text == "Hi Ruo"
+    backend.removeChild(text, second)
+    assert label.text == "Hi"
+
+
+def test_view_style_mapping() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance(
+        "View",
+        {
+            "style": Style(
+                backgroundColor="#112233", gap=4, flexDirection="row", alignItems="center"
+            )
+        },
+    )
+    assert node.style.gap == 4
+    assert node.style.direction == "row"
+    assert node.style.align_items == "center"
+    assert "17 34 51" in str(node.style.background_color)
+
+
+def test_display_none() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(display="none")})
+    assert node.style.display == "none"
+
+
+def test_set_frame_is_a_noop() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("View", {})
+    backend.setFrame(node, Frame(10, 20, 100, 50))
+    assert node.style.width == "none"
+    assert node.style.height == "none"
+
+
+def test_explicit_size_is_applied() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(width=120, height=40)})
+    assert node.style.width == 120
+    assert node.style.height == 40
+
+
+def test_measure_text() -> None:
+    backend = TogaBackend()
+    size = backend.measureText("hello", Style(fontSize=20), 0)
+    assert size.width == pytest.approx(55)
+    assert size.height == pytest.approx(28)
+    wrapped = backend.measureText("a" * 100, Style(fontSize=10), 100)
+    assert wrapped.width == 100
+    assert wrapped.height > 14
+
+
+def test_unknown_host_component() -> None:
+    backend = TogaBackend()
+    with pytest.raises(ValueError, match="unknown host component"):
+        backend.createInstance("Canvas", {})
+
+
+def test_root_mounts_on_toga() -> None:
+    backend = TogaBackend()
+    container = toga.Box()
+    root = Root(backend, container, size=Size(300, 400))
+    root.render(
+        View(
+            style=Style(padding=10),
+            children=[Text(children=["Hi"])],
+        )
+    )
+    assert len(container.children) == 1
+    view = container.children[0]
+    assert isinstance(view, toga.Box)
+    text = view.children[0]
+    assert isinstance(text, toga.Box)
+    assert text.children[0].text == "Hi"
+
+
+def test_press_attaches_a_gesture() -> None:
+    backend = TogaBackend()
+    pressed: list[bool] = []
+    node = backend.createInstance("View", {"onPress": lambda: pressed.append(True)})
+    gesture = backend._gestures.get(id(node))
+    assert gesture is not None
+    if hasattr(gesture, "emit"):
+        gesture.emit("pressed", 1, 0.0, 0.0)
+        assert pressed == [True]

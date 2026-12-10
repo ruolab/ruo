@@ -77,8 +77,12 @@ def test_multiline_text_is_cleaned() -> None:
     compile(result, "<test>", "exec")
 
 
-def test_lowercase_tag_is_not_transformed() -> None:
-    assert transform("x = <view />") == "x = <view />"
+def test_lowercase_tag_is_transformed() -> None:
+    assert transform("x = <view />") == "x = view()"
+
+
+def test_lowercase_identifier_tag_is_transformed() -> None:
+    assert transform("x = <icon size={16} />") == "x = icon(size=(16),)"
 
 
 @pytest.mark.parametrize(

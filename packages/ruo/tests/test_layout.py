@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from ruo.layout import Box, Frame, Size, layout
 from ruo.style import Style
 
@@ -83,7 +85,13 @@ def test_text_intrinsic_width() -> None:
 
 def test_grid_columns() -> None:
     root = Box(
-        Style(width=200, display="grid", gridTemplateColumns="1fr 1fr", gap=10),
+        Style(
+            width=200,
+            display="grid",
+            gridTemplateColumns="1fr 1fr",
+            gap=10,
+            alignItems="start",
+        ),
         children=[Box(Style(height=20)), Box(Style(height=30)), Box(Style(height=10))],
     )
     run(root)
@@ -121,3 +129,137 @@ def test_display_none_is_skipped() -> None:
     run(root)
     assert frameOf(root.children[0]) == Frame(0, 0, 0, 0)
     assert frameOf(root.children[1]).y == 0
+
+
+def test_flex_shorthand_grows_in_row() -> None:
+    root = Box(
+        Style(width=200, flexDirection="row"),
+        children=[Box(Style(flex=1, height=10)), Box(Style(flex=1, height=10))],
+    )
+    run(root)
+    assert [frameOf(c).width for c in root.children] == [100.0, 100.0]
+
+
+def test_padding_horizontal_vertical() -> None:
+    root = Box(
+        Style(width=100, height=50, paddingHorizontal=10, paddingVertical=5),
+        children=[Box(Style(height=10))],
+    )
+    run(root)
+    assert frameOf(root.children[0]) == Frame(10, 5, 80, 10)
+
+
+def test_fit_content_width() -> None:
+    root = Box(
+        Style(width=200, alignItems="flex-start"),
+        children=[Box(Style(width="fit-content"), text="Hello")],
+    )
+    run(root)
+    assert frameOf(root.children[0]).width == 50.0
+
+
+def test_min_max_content_width() -> None:
+    root = Box(
+        Style(width=200, flexDirection="column", alignItems="flex-start"),
+        children=[
+            Box(Style(width="max-content"), text="Hello world"),
+            Box(Style(width="min-content"), text="Hello world"),
+        ],
+    )
+    run(root)
+    max_child, min_child = root.children
+    assert frameOf(max_child).width == 110.0
+    assert frameOf(min_child).width <= frameOf(max_child).width
+
+
+def test_deep_tree_does_not_blow_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo.layout import _Engine
+
+    calls = 0
+    original = _Engine._computeBox
+
+    def counting(
+        self: _Engine,
+        box: Box,
+        x: float,
+        y: float,
+        forcedW: float | None,
+        forcedH: float | None,
+        availW: float,
+        availH: float,
+        stretch: bool = False,
+    ) -> Size:
+        nonlocal calls
+        calls += 1
+        return original(self, box, x, y, forcedW, forcedH, availW, availH, stretch)
+
+    monkeypatch.setattr(_Engine, "_computeBox", counting)
+
+    node = Box(children=[Box(text="leaf")])
+    for _ in range(10):
+        node = Box(children=[node, Box(text="side")])
+    run(Box(children=[node]))
+
+    # Exponential re-layout would be in the tens of thousands here.
+    assert calls < 200
+
+
+def test_relative_offset_moves_visually_only() -> None:
+    root = Box(
+        children=[
+            Box(style=Style(width=10, height=10)),
+            Box(style=Style(width=10, height=10, position="relative", top=5, left=3)),
+            Box(style=Style(width=10, height=10)),
+        ]
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(0, 0, 10, 10)
+    assert frameOf(root.children[1]) == Frame(3, 15, 10, 10)
+    assert frameOf(root.children[2]) == Frame(0, 20, 10, 10)
+
+
+def test_inset_applies_without_an_explicit_position() -> None:
+    root = Box(
+        children=[Box(style=Style(width=10, height=10, top=4, left=2))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(2, 4, 10, 10)
+
+
+def test_grid_place_items_centers() -> None:
+    root = Box(
+        Style(
+            width=200,
+            display="grid",
+            gridTemplateColumns="1fr 1fr",
+            gap=10,
+            placeItems="center",
+        ),
+        children=[
+            Box(Style(width=20, height=20)),
+            Box(Style(width=20, height=30)),
+        ],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(40, 5, 20, 20)
+    assert frameOf(root.children[1]) == Frame(150, 0, 20, 30)
+
+
+def test_grid_place_content_centers_tracks() -> None:
+    root = Box(
+        Style(
+            width=200,
+            height=100,
+            display="grid",
+            gridTemplateColumns="50 50",
+            placeContent="center",
+        ),
+        children=[Box(Style(height=10)), Box(Style(height=10))],
+    )
+    run(root)
+
+    assert frameOf(root.children[0]) == Frame(50, 45, 50, 10)
+    assert frameOf(root.children[1]) == Frame(100, 45, 50, 10)
