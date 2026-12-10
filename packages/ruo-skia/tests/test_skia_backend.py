@@ -340,3 +340,40 @@ def test_css_color_functions() -> None:
     assert _parseCssColor("#abc") == pytest.approx((170 / 255, 187 / 255, 204 / 255, 1.0))
     assert _parseCssColor("rebeccapurple") == (102 / 255, 51 / 255, 153 / 255, 1.0)
     assert _parseCssColor("not-a-color") is None
+
+
+def test_scroll_by_clamps_to_the_content() -> None:
+    backend = SkiaBackend()
+    container = backend.createInstance(
+        "View", {"style": Style(width=100, height=100, overflow="scroll")}
+    )
+    content = backend.createInstance("View", {})
+    backend.appendChild(container, content)
+    backend.setFrame(container, Frame(0, 0, 100, 100))
+    backend.setFrame(content, Frame(0, 0, 100, 250))
+    backend.resetDamage()
+
+    assert backend.scrollBy(container, 0, 40) is True
+    assert container.scrollY == 40
+    assert backend.takeDamage() is not None
+
+    assert backend.scrollBy(container, 0, 1000) is True
+    assert container.scrollY == 150
+    assert backend.scrollBy(container, 0, 10) is False
+
+
+def test_hit_testing_accounts_for_container_scroll() -> None:
+    backend = SkiaBackend()
+    container = backend.createInstance(
+        "View", {"style": Style(width=100, height=100, overflow="scroll")}
+    )
+    child = backend.createInstance("View", {"style": Style(width=50, height=50)})
+    backend.appendChild(container, child)
+    backend.setFrame(container, Frame(0, 0, 100, 100))
+    backend.setFrame(child, Frame(0, 60, 50, 50))
+
+    assert _hit(container, 10, 70) == [container, child]
+
+    container.scrollY = 30
+    assert _hit(container, 10, 40) == [container, child]
+    assert _hit(container, 10, 90) == [container]
