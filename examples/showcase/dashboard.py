@@ -60,7 +60,7 @@ def Sidebar(activePage="Dashboard", onNavigate=None):
             style={{
                 "width": 240,
                 "backgroundColor": SURFACE,
-                "borderWidth": 1,
+                "borderRightWidth": 1,
                 "borderColor": BORDER,
                 "paddingVertical": 12,
                 "flexShrink": 0,
@@ -498,7 +498,7 @@ def Dashboard():
     )
 
     return (
-        <View style={{"flexDirection": "row", "flex": 1, "backgroundColor": BG, "minHeight": "100%"}}>
+        <View style={{"flexDirection": "row", "flex": 1, "backgroundColor": BG, "height": "100%"}}>
             <Sidebar activePage={activePage} onNavigate={setActivePage} />
             <View style={{"flex": 1, "padding": 24, "minWidth": 0, "gap": 16, "overflow": "scroll"}}>
                 <View style={{"marginBottom": 0}}>
@@ -540,6 +540,7 @@ def Dashboard():
                                     onChange={onQueryChange}
                                     style={{
                                         "flex": 1,
+                                        "height": 20,
                                         "backgroundColor": "transparent",
                                         "color": TEXT,
                                         "fontSize": 12,
