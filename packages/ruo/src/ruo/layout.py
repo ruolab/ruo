@@ -828,6 +828,7 @@ class _Engine:
             for child in box.children
             if child.style.display != "none" and child.style.position not in ("absolute", "fixed")
         ]
+        items.sort(key=lambda child: child.style.order or 0)
         rowGap = self._len(style.rowGap if style.rowGap is not None else style.gap, contentW) or 0.0
         colGap = (
             self._len(style.columnGap if style.columnGap is not None else style.gap, contentW)
@@ -966,6 +967,15 @@ class _Engine:
                 )
             cursor += marginT + size.height + marginB + mainGap + extra
             maxRight = max(maxRight, marginL + size.width + marginR)
+        if box.style.flexDirection == "column-reverse":
+            span = contentH if contentH is not None else total
+            for child in items:
+                frame = child.frame
+                if frame is None:
+                    continue
+                delta = 2 * y + span - 2 * frame.y - frame.height
+                if delta:
+                    self._translateBox(child, 0, delta)
         return maxRight, contentH if contentH is not None else total
 
     def _columnWrap(
@@ -1132,6 +1142,14 @@ class _Engine:
                 self._placeMeasured(child, childX, y + marginT + (maxH - height) / 2, height)
             elif childAlign == "flex-end":
                 self._placeMeasured(child, childX, y + marginT + (maxH - height), height)
+        if box.style.flexDirection == "row-reverse":
+            for child in items:
+                frame = child.frame
+                if frame is None:
+                    continue
+                delta = 2 * x + contentW - 2 * frame.x - frame.width
+                if delta:
+                    self._translateBox(child, delta, 0)
         return contentW, contentH if contentH is not None else maxH
 
     def _rowWrap(
@@ -1237,6 +1255,7 @@ class _Engine:
             for child in box.children
             if child.style.display != "none" and child.style.position not in ("absolute", "fixed")
         ]
+        items.sort(key=lambda child: child.style.order or 0)
         tracks = self._tracks(box.style.gridTemplateColumns, contentW)
         columns = max(len(tracks), 1)
         colGap = (
