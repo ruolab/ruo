@@ -9,11 +9,16 @@ from ruo import Style
 from ruo.layout import Frame, Size
 from ruo_skia import (
     SkiaBackend,
+    _applyPoint,
     _composeDead,
     _editText,
     _hit,
+    _invert,
     _parseCssColor,
+    _parseShadows,
+    _parseTransforms,
     _textLines,
+    _transformMatrix,
 )
 
 
@@ -377,3 +382,70 @@ def test_hit_testing_accounts_for_container_scroll() -> None:
     container.scrollY = 30
     assert _hit(container, 10, 40) == [container, child]
     assert _hit(container, 10, 90) == [container]
+
+
+def test_parse_shadows() -> None:
+    shadows = _parseShadows("0 4px 8px rgba(0, 0, 0, 0.3), inset 1px 1px 2px red")
+
+    assert len(shadows) == 2
+    assert (shadows[0].offsetX, shadows[0].offsetY, shadows[0].blur, shadows[0].spread) == (
+        0.0,
+        4.0,
+        8.0,
+        0.0,
+    )
+    assert shadows[0].inset is False
+    assert shadows[1].inset is True
+    assert shadows[1].color == "red"
+
+
+def test_parse_transforms() -> None:
+    transforms = _parseTransforms("translate(10px, 5px) scale(1.5) rotate(45deg)")
+
+    assert [transform.kind for transform in transforms] == ["translate", "scale", "rotate"]
+    assert (transforms[0].x, transforms[0].y) == (10.0, 5.0)
+    assert (transforms[1].x, transforms[1].y) == (1.5, 1.5)
+    assert transforms[2].x == 45.0
+
+
+def test_transform_matrix_round_trip() -> None:
+    transforms = _parseTransforms("translate(10px, 5px) scale(2) rotate(30deg)")
+    matrix = _transformMatrix(transforms, 50.0, 50.0)
+    inverse = _invert(matrix)
+
+    for point in ((0.0, 0.0), (12.5, 40.0), (99.0, -3.0)):
+        forward = _applyPoint(matrix, *point)
+        back = _applyPoint(inverse, *forward)
+        assert back == pytest.approx(point)
+
+
+def test_hit_testing_follows_transforms() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {"style": Style(width=200, height=100)})
+    child = backend.createInstance(
+        "View", {"style": Style(width=20, height=20, transform="translate(50px, 0px)")}
+    )
+    backend.appendChild(root, child)
+    backend.setFrame(root, Frame(0, 0, 200, 100))
+    backend.setFrame(child, Frame(0, 0, 20, 20))
+
+    assert _hit(root, 10, 10) == [root]
+    assert _hit(root, 60, 10) == [root, child]
+
+
+def test_paint_bounds_include_transform_and_shadow() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance(
+        "View",
+        {
+            "style": Style(
+                width=20,
+                height=20,
+                transform="translate(30px, 0px)",
+                boxShadow="0 4px 6px #000000",
+            )
+        },
+    )
+    backend.setFrame(node, Frame(0, 0, 20, 20))
+
+    assert backend._paintBounds(node) == Frame(24, -2, 32, 32)
