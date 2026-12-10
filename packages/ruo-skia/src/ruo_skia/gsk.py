@@ -109,41 +109,38 @@ class Painter:
         if style.display == "none" or style.visibility == "hidden":
             return
         frame = node.frame
-        if frame.width <= 0 or frame.height <= 0:
-            return
         opacity = 1.0 if style.opacity is None else float(style.opacity)
-        if opacity <= 0:
-            return
-
-        rect = self._rect(frame.x, frame.y, frame.width, frame.height)
-        radius = _px(style.borderRadius)
+        hasBox = frame.width > 0 and frame.height > 0 and opacity > 0
 
         pushed: list[str] = []
-        if opacity < 1.0 and hasattr(snapshot, "push_opacity"):
-            snapshot.push_opacity(opacity)
-            pushed.append("opacity")
-        if radius > 0:
-            from gi.repository import Gsk
+        if hasBox:
+            rect = self._rect(frame.x, frame.y, frame.width, frame.height)
+            radius = _px(style.borderRadius)
+            if opacity < 1.0 and hasattr(snapshot, "push_opacity"):
+                snapshot.push_opacity(opacity)
+                pushed.append("opacity")
+            if radius > 0:
+                from gi.repository import Gsk
 
-            rounded = Gsk.RoundedRect()
-            rounded.init_from_rect(rect, radius)
-            snapshot.push_rounded_clip(rounded)
-            pushed.append("clip")
-        elif style.overflow in {"hidden", "scroll", "auto"}:
-            snapshot.push_clip(rect)
-            pushed.append("clip")
+                rounded = Gsk.RoundedRect()
+                rounded.init_from_rect(rect, radius)
+                snapshot.push_rounded_clip(rounded)
+                pushed.append("clip")
+            elif style.overflow in {"hidden", "scroll", "auto"}:
+                snapshot.push_clip(rect)
+                pushed.append("clip")
 
-        if style.backgroundColor:
-            snapshot.append_color(_rgba(style.backgroundColor), rect)
+            if style.backgroundColor:
+                snapshot.append_color(_rgba(style.backgroundColor), rect)
 
-        self._borders(snapshot, style, frame)
+            self._borders(snapshot, style, frame)
 
-        if node.kind == "Text":
-            self._text(snapshot, node, style, frame)
-        elif node.kind == "TextInput":
-            self._textInput(snapshot, node, style, frame)
-        elif node.kind == "Image":
-            self._image(snapshot, node, frame)
+            if node.kind == "Text":
+                self._text(snapshot, node, style, frame)
+            elif node.kind == "TextInput":
+                self._textInput(snapshot, node, style, frame)
+            elif node.kind == "Image":
+                self._image(snapshot, node, frame)
 
         for child in node.children:
             if hasattr(child, "kind"):
