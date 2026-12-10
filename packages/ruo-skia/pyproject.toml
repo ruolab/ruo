@@ -1,0 +1,19 @@
+[project]
+name = "ruo-skia"
+version = "0.1.0"
+description = "Skia renderer backend for Ruo"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Ruo Lab" }]
+dependencies = ["ruo"]
+
+[project.optional-dependencies]
+skia = ["skia-python>=87"]
+
+[project.entry-points."ruo.backends"]
+skia = "ruo_skia:SkiaBackend"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

@@ -234,7 +234,7 @@ class _Transformer:
         nxt = self._peek(1)
         if nxt == ">":
             return True
-        return nxt.isalpha() and nxt.isupper()
+        return nxt.isalpha() or nxt == "_"
 
     # -- JSX parsing --------------------------------------------------------
 
@@ -269,8 +269,8 @@ class _Transformer:
         if match is None:
             raise self._error("expected a JSX tag name")
         name = match.group(0)
-        if not name[0].isupper():
-            raise self._error("JSX tag names must be capitalized")
+        if not (name[0].isalpha() or name[0] == "_"):
+            raise self._error("expected a JSX tag name")
         self._advance(len(name))
         return name
 

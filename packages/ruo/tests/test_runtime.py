@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
-from ruo import Element, Root, Text, View, component, useEffect, useState
+from ruo import (
+    Element,
+    Root,
+    Text,
+    View,
+    component,
+    createSignal,
+    useEffect,
+    useSignal,
+    useState,
+)
+from ruo.style import Style
 from ruo_test import HeadlessBackend, Node, toDict
 
 
@@ -88,6 +100,123 @@ def test_state_re_renders() -> None:
     assert toDict(container)["children"][0]["children"] == ["count: 1"]
 
 
+def test_state_update_only_re_renders_the_owner() -> None:
+    renders = {"a": 0, "b": 0}
+    setters: dict[str, Callable[[int], None]] = {}
+
+    @component
+    def A() -> Element:
+        renders["a"] += 1
+        value, setValue = useState(0)
+        setters["a"] = setValue
+        return Text(children=[f"a: {value}"])
+
+    @component
+    def B() -> Element:
+        renders["b"] += 1
+        value, setValue = useState(0)
+        setters["b"] = setValue
+        return Text(children=[f"b: {value}"])
+
+    root, _ = makeRoot()
+    root.render(View(children=[A(), B()]))
+    assert renders == {"a": 1, "b": 1}
+
+    setters["a"](1)
+    assert renders == {"a": 2, "b": 1}
+
+    setters["b"](1)
+    assert renders == {"a": 2, "b": 2}
+
+
+def test_batch_coalesces_updates_into_one_render() -> None:
+    renders = 0
+    setters: list[Callable[[int], None]] = []
+
+    @component
+    def Pair() -> Element:
+        nonlocal renders
+        renders += 1
+        first, setFirst = useState(0)
+        second, setSecond = useState(0)
+        setters.extend([setFirst, setSecond])
+        return Text(children=[f"{first}-{second}"])
+
+    root, container = makeRoot()
+    root.render(Pair())
+    assert renders == 1
+
+    with root.batch():
+        setters[0](1)
+        setters[1](2)
+
+    assert renders == 2
+    assert toDict(container)["children"][0]["children"] == ["1-2"]
+
+
+def test_setter_after_unmount_is_ignored() -> None:
+    setter: list[Callable[[int], None]] = []
+
+    @component
+    def Counter() -> Element:
+        value, setValue = useState(0)
+        setter.append(setValue)
+        return Text(children=[str(value)])
+
+    root, container = makeRoot()
+    root.render(Counter())
+    root.render(Text(children=["gone"]))
+
+    setter[0](1)
+    assert toDict(container)["children"][0]["children"] == ["gone"]
+
+
+def test_signal_only_re_renders_its_readers() -> None:
+    renders = {"reader": 0, "other": 0}
+    count = createSignal(0)
+
+    @component
+    def Reader() -> Element:
+        renders["reader"] += 1
+        return Text(children=[f"count: {count.value}"])
+
+    @component
+    def Other() -> Element:
+        renders["other"] += 1
+        return Text(children=["other"])
+
+    root, container = makeRoot()
+    root.render(View(children=[Reader(), Other()]))
+    assert renders == {"reader": 1, "other": 1}
+
+    count.set(1)
+    assert renders == {"reader": 2, "other": 1}
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["count: 1"]
+
+    count.set(1)
+    assert renders == {"reader": 2, "other": 1}
+
+
+def test_use_signal_persists_across_renders() -> None:
+    seen: list[int] = []
+    signal: list[Any] = []
+
+    @component
+    def Counter() -> Element:
+        count = useSignal(0)
+        signal.append(count)
+        seen.append(count.value)
+        return Text(children=[str(count.value)])
+
+    root, container = makeRoot()
+    root.render(Counter())
+    signal[0].set(1)
+
+    assert signal[0] is signal[1]
+    assert seen == [0, 1]
+    assert toDict(container)["children"][0]["children"] == ["1"]
+
+
 def test_effect_runs_after_commit_and_cleans_up() -> None:
     events: list[tuple[str, int]] = []
     setter: list[Callable[[int], None]] = []
@@ -128,3 +257,80 @@ def test_text_must_be_inside_text() -> None:
 def test_hooks_require_a_component() -> None:
     with pytest.raises(RuntimeError, match="inside a component"):
         useState(0)
+
+
+def test_style_inherits_from_the_parent() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            style=Style(color="#FF0000", fontSize=20),
+            children=[Text(children=["hi"])],
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    style = text.props["style"]
+    assert style.color == "#FF0000"
+    assert style.fontSize == 20
+
+
+def test_explicit_child_style_wins_over_inheritance() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            style=Style(color="#FF0000"),
+            children=[Text(style=Style(color="#00FF00"), children=["hi"])],
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#00FF00"
+
+
+def test_inheritance_crosses_component_boundaries() -> None:
+    @component
+    def Label() -> Element:
+        return Text(children=["hi"])
+
+    root, container = makeRoot()
+    root.render(View(style=Style(color="#ABCDEF"), children=[Label()]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#ABCDEF"
+
+
+def test_host_scheduler_defers_updates_until_flush() -> None:
+    renders = 0
+    setters: list[Callable[[int], None]] = []
+
+    @component
+    def Counter() -> Element:
+        nonlocal renders
+        renders += 1
+        value, setValue = useState(0)
+        setters.append(setValue)
+        return Text(children=[str(value)])
+
+    root, container = makeRoot()
+    root.render(Counter())
+    scheduled: list[int] = []
+    root.onUpdate = lambda: scheduled.append(1)
+
+    setters[0](1)
+    setters[0](2)
+
+    assert scheduled == [1]
+    assert toDict(container)["children"][0]["children"] == ["0"]
+
+    root.flush()
+    assert toDict(container)["children"][0]["children"] == ["2"]
+    assert renders == 2
