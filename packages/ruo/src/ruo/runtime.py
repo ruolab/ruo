@@ -546,13 +546,14 @@ def _hostProps(
     element: Element,
     parentNode: Any = None,
     styles: StyleSheet | None = None,
+    viewport: Size | None = None,
 ) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
     kind = element.type if isinstance(element.type, str) else None
     rawId = props.get("id")
     elementId = rawId if isinstance(rawId, str) else None
     style = (
-        _elementStyle(props, styles, kind, elementId)
+        _elementStyle(props, styles, kind, elementId, viewport)
         if styles is not None
         else styleFromMapping(props)
     )
@@ -642,7 +643,7 @@ def _reconcile(
         return _mountComponent(parentNode, parentKind, element, root)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
-        props = _hostProps(element, parentNode, root.styles)
+        props = _hostProps(element, parentNode, root.styles, root.size)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
         instance.mounted = _reconcileChildren(
@@ -658,7 +659,7 @@ def _reconcile(
 def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
-    props = _hostProps(element, parentNode, root.styles)
+    props = _hostProps(element, parentNode, root.styles, root.size)
     node = root.host.createInstance(element.type, props)
     root.host.appendChild(parentNode, node)
     instance = HostInstance(element.type, node, props, parentNode, element.key)
@@ -786,6 +787,7 @@ def _elementStyle(
     styles: StyleSheet,
     kind: str | None = None,
     elementId: str | None = None,
+    viewport: Size | None = None,
 ) -> Style | None:
     className = props.get("className")
     resolved = resolveStyleSheet(
@@ -793,6 +795,7 @@ def _elementStyle(
         className if isinstance(className, str) else None,
         kind,
         elementId,
+        viewport,
     )
     style = styleFromMapping(props)
     if style is not None:

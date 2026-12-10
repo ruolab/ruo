@@ -5,11 +5,13 @@ from __future__ import annotations
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
     parseCss,
+    parseMediaQuery,
     parseSelector,
     resolveStyleSheet,
     styleFromMapping,
     stylesheetFromCss,
 )
+from ruo.layout import Size
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
 
@@ -51,11 +53,12 @@ def test_parse_css_rules() -> None:
         """
     )
 
-    assert len(rules) == 3
+    assert len(rules) == 4
     assert rules[0].selector.classes == frozenset({"card"})
     assert rules[1].selector.tag == "View"
     assert rules[1].declarations["margin"] == "4px"
-    assert rules[2].important == frozenset({"color"})
+    assert rules[2].media is not None
+    assert rules[3].important == frozenset({"color"})
 
 
 def test_specificity_decides_the_cascade() -> None:
@@ -149,3 +152,117 @@ def test_legacy_class_map_and_css_rules_merge() -> None:
     style = resolveStyleSheet(sheet, "label")
     assert style.color == "#111111"
     assert style.fontSize == 20
+
+
+def test_parse_media_query_condition() -> None:
+    condition = parseMediaQuery("screen and (min-width: 600px)")
+    assert condition is not None
+    assert condition.test(Size(800, 600))
+    assert not condition.test(Size(400, 600))
+
+
+def test_media_queries_match_the_viewport() -> None:
+    sheet = stylesheetFromCss(
+        """
+        .card { color: red; }
+        @media (min-width: 600px) { .card { color: blue; } }
+        @media (max-width: 400px) { .card { color: green; } }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card", viewport=Size(800, 600)).color == "blue"
+    assert resolveStyleSheet(sheet, "card", viewport=Size(300, 600)).color == "green"
+
+
+def test_media_type_and_orientation() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @media print { .card { color: red; } }
+        @media screen and (orientation: landscape) { .card { color: blue; } }
+        @media screen and (orientation: portrait) { .card { color: green; } }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card", viewport=Size(800, 600)).color == "blue"
+    assert resolveStyleSheet(sheet, "card", viewport=Size(400, 600)).color == "green"
+
+
+def test_media_requires_a_viewport() -> None:
+    sheet = stylesheetFromCss("@media (min-width: 600px) { .card { color: blue; } }")
+
+    assert resolveStyleSheet(sheet, "card").color is None
+
+
+def test_unknown_media_features_are_skipped() -> None:
+    rules = parseCss("@media (prefers-color-scheme: dark) { .card { color: red; } }")
+
+    assert rules == []
+
+
+def test_supports_conditions() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @supports (display: grid) { .card { color: blue; } }
+        @supports (not-a-property: 1) { .card { color: red; } }
+        @supports not (not-a-property: 1) { .card { font-size: 12px; } }
+        """
+    )
+
+    style = resolveStyleSheet(sheet, "card", viewport=Size(800, 600))
+    assert style.color == "blue"
+    assert style.fontSize == 12
+
+
+def test_nested_media_blocks() -> None:
+    sheet = stylesheetFromCss(
+        """
+        .card { color: green; }
+        @media (min-width: 600px) {
+            .card { color: red; }
+            @media (orientation: landscape) { .card { color: blue; } }
+        }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card", viewport=Size(800, 600)).color == "blue"
+    assert resolveStyleSheet(sheet, "card", viewport=Size(400, 600)).color == "green"
+    assert resolveStyleSheet(sheet, "card", viewport=Size(800, 300)).color == "blue"
+    assert resolveStyleSheet(sheet, "card", viewport=Size(400, 300)).color == "green"
+
+
+def test_media_query_follows_the_root_size() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        size=Size(800, 600),
+        styles=stylesheetFromCss(
+            """
+            @media (min-width: 600px) { .label { color: #111111; } }
+            @media (max-width: 599px) { .label { color: #222222; } }
+            """
+        ),
+    )
+    root.render(View(children=[Text(className="label", children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#111111"
+
+    root.setSize(Size(400, 600))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#222222"
+
+
+def test_media_not() -> None:
+    condition = parseMediaQuery("not (min-width: 600px)")
+    assert condition is not None
+    assert condition.test(Size(400, 600))
+    assert not condition.test(Size(800, 600))
