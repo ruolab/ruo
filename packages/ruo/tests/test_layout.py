@@ -263,3 +263,19 @@ def test_grid_place_content_centers_tracks() -> None:
 
     assert frameOf(root.children[0]) == Frame(50, 45, 50, 10)
     assert frameOf(root.children[1]) == Frame(100, 45, 50, 10)
+
+
+def test_flex_item_keeps_its_min_content_width() -> None:
+    root = Box(
+        Style(width=100, flexDirection="row"),
+        children=[
+            Box(Style(flex=1), children=[Box(text="unbreakableword")]),
+            Box(Style(flex=1), children=[Box(text="x")]),
+        ],
+    )
+    run(root)
+
+    first, _second = root.children
+    # "unbreakableword" is 150px: the item cannot shrink below its content,
+    # even though flex:1 alone would give it 50px (CSS min-width:auto).
+    assert frameOf(first).width == 150.0

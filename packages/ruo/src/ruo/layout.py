@@ -391,6 +391,16 @@ class _Engine:
         if dx or dy:
             self._translateBox(box, dx, dy, updateOrigin=False)
 
+    def _automaticMinWidth(self, box: Box, available: float) -> float:
+        """CSS automatic minimum size of a flex item (min-width: auto)."""
+        if box.style.overflow not in (None, "visible"):
+            return 0.0
+        content = self._minContentWidth(box, available)
+        specified = self._resolveBoxSize(box.style.width, box, available)
+        if specified is not None:
+            return min(specified, content)
+        return content
+
     def _placeMeasured(self, box: Box, x: float, y: float, forcedH: float | None = None) -> Size:
         """Move an already laid out box instead of laying it out again.
 
@@ -707,14 +717,14 @@ class _Engine:
             factors = sum(weights)
             if factors:
                 widths = [
-                    max(
-                        value + free * weight / factors,
-                        min(base, self._minContentWidth(child, contentW)),
-                    )
-                    for value, weight, base, child in zip(
-                        bases, weights, bases, items, strict=False
-                    )
+                    value + free * weight / factors
+                    for value, weight in zip(widths, weights, strict=False)
                 ]
+        # The automatic minimum size applies after flexing, like min-width:auto.
+        widths = [
+            max(value, self._automaticMinWidth(child, contentW))
+            for value, child in zip(widths, items, strict=False)
+        ]
         widths = [
             self._clamp(value, child.style, contentW, "w")
             for value, child in zip(widths, items, strict=False)
