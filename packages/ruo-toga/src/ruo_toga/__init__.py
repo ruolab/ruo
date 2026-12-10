@@ -270,13 +270,17 @@ class TogaBackend:
         return color
 
     def _image(self, source: str, style: Style | None) -> Any:
+        size = 18
+        if style is not None:
+            width = self._px(style.width)
+            height = self._px(style.height)
+            if width is not None and height is not None:
+                size = int(min(width, height))
+        if source.lstrip().startswith("<svg"):
+            pixbuf = _svgMarkupPixbuf(source, size)
+            if pixbuf is not None:
+                return toga.Image(pixbuf)
         if source.lower().endswith(".svg"):
-            size = 18
-            if style is not None:
-                width = self._px(style.width)
-                height = self._px(style.height)
-                if width is not None and height is not None:
-                    size = int(min(width, height))
             pixbuf = _svgPixbuf(Path(source), size)
             if pixbuf is not None:
                 return toga.Image(pixbuf)
@@ -346,17 +350,26 @@ def _gdk() -> Any:
         return None
 
 
-def _svgPixbuf(path: Path, size: int) -> Any:
-    """Rasterize an SVG icon with Rsvg when the platform provides it."""
+def _svgHandle(data: bytes) -> Any:
     try:
         gi = importlib.import_module("gi")
         gi.require_version("Rsvg", "2.0")
         rsvg = importlib.import_module("gi.repository.Rsvg")
-        gdk = importlib.import_module("gi.repository.Gdk")
-        cairo = importlib.import_module("cairo")
     except (ImportError, ValueError):
         return None
-    handle = rsvg.Handle.new_from_file(str(path))
+    try:
+        return rsvg.Handle.new_from_data(data)
+    except Exception:
+        return None
+
+
+def _renderSvg(handle: Any, size: int) -> Any:
+    try:
+        rsvg = importlib.import_module("gi.repository.Rsvg")
+        gdk = importlib.import_module("gi.repository.Gdk")
+        cairo = importlib.import_module("cairo")
+    except ImportError:
+        return None
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     context = cairo.Context(surface)
     viewport = rsvg.Rectangle()
@@ -367,6 +380,22 @@ def _svgPixbuf(path: Path, size: int) -> Any:
     handle.render_document(context, viewport)
     surface.flush()
     return gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
+
+
+def _svgPixbuf(path: Path, size: int) -> Any:
+    """Rasterize an SVG icon with Rsvg when the platform provides it."""
+    handle = _svgHandle(path.read_bytes())
+    if handle is None:
+        return None
+    return _renderSvg(handle, size)
+
+
+def _svgMarkupPixbuf(markup: str, size: int) -> Any:
+    """Rasterize inline SVG markup with Rsvg."""
+    handle = _svgHandle(markup.encode("utf-8"))
+    if handle is None:
+        return None
+    return _renderSvg(handle, size)
 
 
 def _removeDefaultCommands(app: toga.App) -> None:
