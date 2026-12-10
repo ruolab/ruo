@@ -239,27 +239,34 @@ class _LengthParser:
         value = self._term()
         while True:
             token = self._peek()
-            if token is None or token[0] != "op" or token[1] not in "+-":
+            if token is None or token[0] != "op":
+                return value
+            symbol = token[1]
+            if not isinstance(symbol, str) or symbol not in "+-":
                 return value
             self._take()
             right = self._term()
-            value = value + right if token[1] == "+" else value - right
+            value = value + right if symbol == "+" else value - right
 
     def _term(self) -> float:
         value = self._factor()
         while True:
             token = self._peek()
-            if token is None or token[0] != "op" or token[1] not in "*/":
+            if token is None or token[0] != "op":
+                return value
+            symbol = token[1]
+            if not isinstance(symbol, str) or symbol not in "*/":
                 return value
             self._take()
             right = self._factor()
-            value = value * right if token[1] == "*" else value / right
+            value = value * right if symbol == "*" else value / right
 
     def _factor(self) -> float:
         kind, payload = self._take()
         if kind == "value":
-            number, unit = payload  # type: ignore[misc]
-            return _unitToPx(number, unit, self.base, self.viewport)
+            assert isinstance(payload, tuple)
+            number, unit = payload
+            return _unitToPx(float(number), str(unit), self.base, self.viewport)
         if kind == "op" and payload == "-":
             return -self._factor()
         if kind == "op" and payload == "(":
