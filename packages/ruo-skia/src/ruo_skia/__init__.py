@@ -351,6 +351,7 @@ class SkiaBackend:
         self._scrollY = 0.0
         self._animations: dict[int, dict[str, _Animation]] = {}
         self._animated: dict[int, dict[str, Any]] = {}
+        self._filterStack: list[list[Filter]] = []
         self._imageCache: dict[tuple[str, int, int], Any] = {}
         self._textCache: dict[tuple[Any, ...], list[str]] = {}
         self._measureCtx: Any = None
@@ -860,9 +861,16 @@ class SkiaBackend:
         clipValues = {"hidden", "scroll", "auto", "clip"}
         clipsX = clipX in clipValues
         clipsY = clipY in clipValues
-        needsLayer = opacity < 1.0 or clipsX or clipsY
+        filters = _parseFilters(style.filter) + _parseFilters(style.backdropFilter)
+        colorMatrix = _filterMatrix(filters)
+        blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
+        needsLayer = opacity < 1.0 or clipsX or clipsY or colorMatrix is not None or blur > 0
         if needsLayer:
             paint = skia.Paint(Alphaf=opacity)
+            if colorMatrix is not None:
+                paint.setColorFilter(skia.ColorFilters.Matrix(list(colorMatrix)))
+            if blur > 0 and hasattr(skia.ImageFilters, "Blur"):
+                paint.setImageFilter(skia.ImageFilters.Blur(blur / 2, blur / 2))
             canvas.saveLayer(rect, paint)
         else:
             canvas.save()
@@ -899,6 +907,28 @@ class SkiaBackend:
                 frame.height + 2 * shadow.spread,
             )
             canvas.drawRRect(skia.RRect.MakeRectXY(shadowRect, radius, radius), paint)
+        for entry in filters:
+            if entry.kind != "drop-shadow" or entry.shadow is None:
+                continue
+            shadow = entry.shadow
+            shadowPaint = skia.Paint(AntiAlias=True, Color=self._skColor(shadow.color))
+            if shadow.blur > 0:
+                shadowPaint.setMaskFilter(
+                    skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow.blur / 2)
+                )
+            canvas.drawRRect(
+                skia.RRect.MakeRectXY(
+                    skia.Rect.MakeXYWH(
+                        frame.x + shadow.offsetX,
+                        frame.y + shadow.offsetY,
+                        frame.width,
+                        frame.height,
+                    ),
+                    radius,
+                    radius,
+                ),
+                shadowPaint,
+            )
 
         if style.backgroundColor:
             paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
@@ -1186,7 +1216,12 @@ class SkiaBackend:
         if parsed is None:
             return (0.0, 0.0, 0.0, alpha)
         red, green, blue, colorAlpha = parsed
-        return (red, green, blue, colorAlpha * alpha)
+        color = (red, green, blue, colorAlpha * alpha)
+        if self._filterStack:
+            matrix = _filterMatrix([entry for group in self._filterStack for entry in group])
+            if matrix is not None:
+                color = _applyColorMatrix(matrix, color)
+        return color
 
     def _roundedRect(self, ctx: Any, x: float, y: float, w: float, h: float, r: float) -> None:
         r = max(0.0, min(r, min(w, h) / 2))
@@ -1266,9 +1301,18 @@ class SkiaBackend:
                         matrix = cairo.Matrix(1, math.tan(math.radians(transform.x)), 0, 1, 0, 0)
                     ctx.transform(matrix)
             ctx.translate(-centerX, -centerY)
+        filters = _parseFilters(style.filter)
+        blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
+        if filters:
+            self._filterStack.append(filters)
+        if blur > 0:
+            ctx.push_group()
         for shadow in _parseShadows(style.boxShadow):
             if not shadow.inset:
                 self._drawShadowCairo(ctx, frame, radius, shadow)
+        for entry in filters:
+            if entry.kind == "drop-shadow" and entry.shadow is not None:
+                self._drawShadowCairo(ctx, frame, radius, entry.shadow)
         clipX = style.overflowX if style.overflowX is not None else style.overflow
         clipY = style.overflowY if style.overflowY is not None else style.overflow
         clipValues = {"hidden", "scroll", "auto", "clip"}
@@ -1371,6 +1415,18 @@ class SkiaBackend:
 
         for child in _stacked(node.children, self._style):
             self._drawNodeCairo(ctx, child)
+        if blur > 0:
+            group = ctx.pop_group()
+            steps = max(1, min(int(blur), 6))
+            for step in range(steps):
+                angle = 2 * math.pi * step / steps
+                ctx.save()
+                ctx.translate(math.cos(angle) * blur / 2, math.sin(angle) * blur / 2)
+                ctx.set_source(group)
+                ctx.paint_with_alpha(1.0 / steps)
+                ctx.restore()
+        if filters:
+            self._filterStack.pop()
         self._paintClip = previousClip
         ctx.restore()
 
@@ -1655,6 +1711,213 @@ class Transform:
     kind: str
     x: float = 0.0
     y: float = 0.0
+
+
+@dataclass(frozen=True)
+class Filter:
+    """One parsed filter function."""
+
+    kind: str
+    value: float = 1.0
+    shadow: Shadow | None = None
+
+
+_FILTER_CALL = re.compile(r"([a-zA-Z-]+)\(([^)]*)\)")
+
+
+def _numberOrPercent(token: str) -> float | None:
+    text = token.strip().lower()
+    try:
+        if text.endswith("%"):
+            return float(text[:-1]) / 100
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _parseFilters(value: Any) -> list[Filter]:
+    """Parse a CSS ``filter`` / ``backdrop-filter`` value."""
+    if not isinstance(value, str):
+        return []
+    text = value.strip().lower()
+    if not text or text == "none":
+        return []
+    filters: list[Filter] = []
+    for match in _FILTER_CALL.finditer(text):
+        kind = match.group(1).strip()
+        args = match.group(2).strip()
+        if kind == "blur":
+            length = _lengthValue(args)
+            if length is not None:
+                filters.append(Filter("blur", length))
+        elif kind in {"brightness", "contrast", "saturate"}:
+            number = _numberOrPercent(args)
+            if number is not None:
+                filters.append(Filter(kind, number))
+        elif kind in {"grayscale", "sepia", "invert"}:
+            number = _numberOrPercent(args)
+            if number is not None:
+                filters.append(Filter(kind, min(max(number, 0.0), 1.0)))
+        elif kind == "hue-rotate":
+            angle = _angleValue(args)
+            if angle is not None:
+                filters.append(Filter(kind, angle))
+        elif kind == "drop-shadow":
+            shadows = _parseShadows(args)
+            if shadows:
+                filters.append(Filter("drop-shadow", 0.0, shadows[0]))
+    return filters
+
+
+_ColorMatrix = tuple[float, ...]
+
+
+def _matrix(*rows: tuple[float, ...]) -> _ColorMatrix:
+    return tuple(value for row in rows for value in row)
+
+
+_IDENTITY_MATRIX: _ColorMatrix = _matrix(
+    (1.0, 0.0, 0.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0, 0.0),
+)
+
+
+def _lerpMatrix(target: _ColorMatrix, amount: float) -> _ColorMatrix:
+    return tuple(
+        identity + (value - identity) * amount
+        for identity, value in zip(_IDENTITY_MATRIX, target, strict=True)
+    )
+
+
+def _saturateMatrix(amount: float) -> _ColorMatrix:
+    return _matrix(
+        (0.213 + 0.787 * amount, 0.715 - 0.715 * amount, 0.072 - 0.072 * amount, 0.0, 0.0),
+        (0.213 - 0.213 * amount, 0.715 + 0.285 * amount, 0.072 - 0.072 * amount, 0.0, 0.0),
+        (0.213 - 0.213 * amount, 0.715 - 0.715 * amount, 0.072 + 0.928 * amount, 0.0, 0.0),
+        (0.0, 0.0, 0.0, 1.0, 0.0),
+    )
+
+
+def _hueRotateMatrix(degrees: float) -> _ColorMatrix:
+    radians = math.radians(degrees)
+    cos = math.cos(radians)
+    sin = math.sin(radians)
+    return _matrix(
+        (
+            0.213 + cos * 0.787 - sin * 0.213,
+            0.715 - cos * 0.715 - sin * 0.715,
+            0.072 - cos * 0.072 + sin * 0.928,
+            0.0,
+            0.0,
+        ),
+        (
+            0.213 - cos * 0.213 + sin * 0.143,
+            0.715 + cos * 0.285 + sin * 0.140,
+            0.072 - cos * 0.072 - sin * 0.283,
+            0.0,
+            0.0,
+        ),
+        (
+            0.213 - cos * 0.213 - sin * 0.787,
+            0.715 - cos * 0.715 + sin * 0.715,
+            0.072 + cos * 0.928 + sin * 0.072,
+            0.0,
+            0.0,
+        ),
+        (0.0, 0.0, 0.0, 1.0, 0.0),
+    )
+
+
+def _filterOperation(filter: Filter) -> _ColorMatrix | None:
+    if filter.kind == "brightness":
+        amount = filter.value
+        return _matrix(
+            (amount, 0.0, 0.0, 0.0, 0.0),
+            (0.0, amount, 0.0, 0.0, 0.0),
+            (0.0, 0.0, amount, 0.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0, 0.0),
+        )
+    if filter.kind == "contrast":
+        amount = filter.value
+        offset = 0.5 * (1 - amount)
+        return _matrix(
+            (amount, 0.0, 0.0, 0.0, offset),
+            (0.0, amount, 0.0, 0.0, offset),
+            (0.0, 0.0, amount, 0.0, offset),
+            (0.0, 0.0, 0.0, 1.0, 0.0),
+        )
+    if filter.kind == "saturate":
+        return _saturateMatrix(filter.value)
+    if filter.kind == "hue-rotate":
+        return _hueRotateMatrix(filter.value)
+    if filter.kind == "grayscale":
+        full = _matrix(
+            (0.2126, 0.7152, 0.0722, 0.0, 0.0),
+            (0.2126, 0.7152, 0.0722, 0.0, 0.0),
+            (0.2126, 0.7152, 0.0722, 0.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0, 0.0),
+        )
+        return _lerpMatrix(full, filter.value)
+    if filter.kind == "sepia":
+        full = _matrix(
+            (0.393, 0.769, 0.189, 0.0, 0.0),
+            (0.349, 0.686, 0.168, 0.0, 0.0),
+            (0.272, 0.534, 0.131, 0.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0, 0.0),
+        )
+        return _lerpMatrix(full, filter.value)
+    if filter.kind == "invert":
+        full = _matrix(
+            (-1.0, 0.0, 0.0, 0.0, 1.0),
+            (0.0, -1.0, 0.0, 0.0, 1.0),
+            (0.0, 0.0, -1.0, 0.0, 1.0),
+            (0.0, 0.0, 0.0, 1.0, 0.0),
+        )
+        return _lerpMatrix(full, filter.value)
+    return None
+
+
+def _composeColorMatrices(outer: _ColorMatrix, inner: _ColorMatrix) -> _ColorMatrix:
+    """outer(inner(color)) as a single 4x5 matrix."""
+    result: list[float] = []
+    for row in range(4):
+        for column in range(5):
+            value = sum(outer[row * 5 + index] * inner[index * 5 + column] for index in range(4))
+            if column == 4:
+                value += outer[row * 5 + 4]
+            result.append(value)
+    return tuple(result)
+
+
+def _filterMatrix(filters: list[Filter]) -> _ColorMatrix | None:
+    """The combined color matrix of *filters*, or ``None`` if there is none."""
+    matrix: _ColorMatrix | None = None
+    for filter in filters:
+        operation = _filterOperation(filter)
+        if operation is None:
+            continue
+        matrix = operation if matrix is None else _composeColorMatrices(operation, matrix)
+    return matrix
+
+
+def _applyColorMatrix(
+    matrix: _ColorMatrix, color: tuple[float, float, float, float]
+) -> tuple[float, float, float, float]:
+    red, green, blue, alpha = color
+    result = []
+    for row in range(4):
+        offset = row * 5
+        value = (
+            matrix[offset] * red
+            + matrix[offset + 1] * green
+            + matrix[offset + 2] * blue
+            + matrix[offset + 3] * alpha
+            + matrix[offset + 4]
+        )
+        result.append(max(0.0, min(value, 1.0)))
+    return (result[0], result[1], result[2], result[3])
 
 
 def _splitTokens(value: str) -> list[str]:
