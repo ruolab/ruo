@@ -275,6 +275,9 @@ class SkiaBackend:
             paint.setStrokeWidth(width)
             canvas.drawLine(x1, y1, x2, y2, paint)
 
+    def _family(self, style: Style) -> str:
+        return style.fontFamily or "Adwaita Sans"
+
     def _font(self, style: Style) -> Any:
         assert skia is not None
         size = float(style.fontSize or 14.0)
@@ -284,8 +287,40 @@ class SkiaBackend:
             skWeight = int(weight)
         elif isinstance(weight, str) and weight.lower() in {"bold", "semibold", "700", "600"}:
             skWeight = 700
-        typeface = skia.Typeface(None, skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant))
+        fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
+        typeface = None
+        with contextlib.suppress(Exception):
+            typeface = skia.Typeface.MakeFromName(self._family(style), fontStyle)
+        if typeface is None:
+            with contextlib.suppress(Exception):
+                typeface = skia.Typeface(None, fontStyle)
         return skia.Font(typeface, size)
+
+    def _snap(self, value: float) -> float:
+        """Snap to a device pixel so text and hairlines stay crisp."""
+        scale = self._scale
+        return round(value * scale) / scale
+
+    def _snapLine(self, value: float, width: float) -> tuple[float, float]:
+        """Snap a stroke center and width to whole device pixels."""
+        scale = self._scale
+        widthDev = max(round(width * scale), 1)
+        centerDev = float(round(value * scale))
+        if widthDev % 2 == 1:
+            centerDev += 0.5
+        return centerDev / scale, float(widthDev) / scale
+
+    def _cairoFontOptions(self, cairo: Any) -> Any:
+        options = cairo.FontOptions()
+        options.set_antialias(cairo.ANTIALIAS_GRAY)
+        if self._scale >= 2:
+            # full vector shapes at HiDPI: hinting only distorts
+            options.set_hint_style(cairo.HINT_STYLE_NONE)
+            options.set_hint_metrics(cairo.HINT_METRICS_OFF)
+        else:
+            options.set_hint_style(cairo.HINT_STYLE_SLIGHT)
+            options.set_hint_metrics(cairo.HINT_METRICS_ON)
+        return options
 
     def _contentBox(self, style: Style, frame: Frame) -> tuple[float, float, float, float]:
         def px(v: Any) -> float:
@@ -347,7 +382,8 @@ class SkiaBackend:
         )
         x, y0, maxWidth, _h = self._contentBox(style, frame)
         metrics = font.getMetrics()
-        y = y0 - metrics.fAscent
+        y = self._snap(y0 - metrics.fAscent)
+        x = self._snap(x)
         words = text.split(" ")
         line = ""
         for word in words:
@@ -384,8 +420,8 @@ class SkiaBackend:
         paint = skia.Paint(AntiAlias=True, Color=self._skColor(color, 1.0))
         metrics = font.getMetrics()
         ascent, descent = -metrics.fAscent, metrics.fDescent
-        y = frame.y + frame.height / 2 + (ascent - descent) / 2
-        x = frame.x + 2
+        y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
+        x = self._snap(frame.x + 2)
         if text:
             canvas.drawString(text, x, y, font, paint)
         if node.props.get("_focused"):
@@ -517,6 +553,12 @@ class SkiaBackend:
                 for width, x1, y1, x2, y2 in edges:
                     if width <= 0:
                         continue
+                    if y1 == y2:
+                        y1, width = self._snapLine(y1, width)
+                        y2 = y1
+                    else:
+                        x1, width = self._snapLine(x1, width)
+                        x2 = x1
                     ctx.set_line_width(width)
                     ctx.move_to(x1, y1)
                     ctx.line_to(x2, y2)
@@ -553,15 +595,17 @@ class SkiaBackend:
             if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
             else cairo.FONT_WEIGHT_NORMAL
         )
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
         ctx.set_font_size(size)
+        ctx.set_font_options(self._cairoFontOptions(cairo))
         rawLineHeight = style.lineHeight
         lineHeight = float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else size * 1.4
         r, g, b, a = self._cairoColor(style.color or "#FAFAFA", opacity)
         ctx.set_source_rgba(r, g, b, a)
         x, y0, maxWidth, _h = self._contentBox(style, frame)
         ascent = ctx.font_extents()[0]
-        y = y0 + ascent
+        x = self._snap(x)
+        y = self._snap(y0 + ascent)
         line = ""
         for word in text.split(" "):
             trial = word if not line else f"{line} {word}"
@@ -628,20 +672,21 @@ class SkiaBackend:
         import cairo
 
         size = float(style.fontSize or 14.0)
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         ctx.set_font_size(size)
+        ctx.set_font_options(self._cairoFontOptions(cairo))
         color = style.color or ("#71717A" if not value else "#FAFAFA")
         r, g, b, a = self._cairoColor(color, opacity)
         ctx.set_source_rgba(r, g, b, a)
         ascent, descent = ctx.font_extents()[:2]
-        x = frame.x + 2
-        y = frame.y + frame.height / 2 + (ascent - descent) / 2
+        x = self._snap(frame.x + 2)
+        y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
         if text:
             ctx.move_to(x, y)
             ctx.show_text(text)
         if node.props.get("_focused"):
             ext = ctx.text_extents(value) if value else (0, 0, 0, 0, 0, 0)
-            caret_x = x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1
+            caret_x = self._snap(x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1)
             ctx.set_line_width(1)
             ctx.move_to(caret_x, frame.y + 4)
             ctx.line_to(caret_x, frame.y + frame.height - 4)
@@ -707,6 +752,7 @@ def run(
     import gi
 
     gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
     from gi.repository import Gdk, GLib, Gtk
 
     width, height = size
@@ -731,6 +777,8 @@ def run(
         picture.set_can_shrink(True)
         picture.set_hexpand(True)
         picture.set_vexpand(True)
+        with contextlib.suppress(Exception):
+            picture.set_content_fit(Gtk.ContentFit.FILL)
 
         def redraw() -> bool:
             node = state["node"]
@@ -781,8 +829,12 @@ def run(
             prev = state.get("focused")
             if isinstance(prev, _Node):
                 prev.props["_focused"] = False
+                if callable(prev.props.get("onFocus")):
+                    prev.props["onFocus"](False)
             if isinstance(focused, _Node):
                 focused.props["_focused"] = True
+                if callable(focused.props.get("onFocus")):
+                    focused.props["onFocus"](True)
             state["focused"] = focused
             for item in reversed(hits):
                 handler = item.props.get("onPress")
@@ -819,13 +871,26 @@ def run(
             node = state["node"]
             if node is None:
                 return
+            target = None
             pointer = "default"
             for item in reversed(_hit(node, x, y)):
-                if callable(item.props.get("onPress")) or item.kind in {"TextInput", "Button"}:
-                    pointer = "text" if item.kind == "TextInput" else "pointer"
+                if item.kind == "TextInput":
+                    target, pointer = item, "text"
+                    break
+                if callable(item.props.get("onPress")) or item.kind == "Button":
+                    target, pointer = item, "pointer"
                     break
             with contextlib.suppress(Exception):
                 picture.set_cursor_from_name(pointer)
+            hovered = state.get("hovered")
+            if target is hovered:
+                return
+            if isinstance(hovered, _Node) and callable(hovered.props.get("onHover")):
+                hovered.props["onHover"](False)
+            state["hovered"] = target
+            if isinstance(target, _Node) and callable(target.props.get("onHover")):
+                target.props["onHover"](True)
+                redraw()
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
