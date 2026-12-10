@@ -308,6 +308,8 @@ class _Node:
     frame: Frame = field(default_factory=lambda: Frame(0, 0, 0, 0))
     text: str = ""
     parent: _Node | None = None
+    scrollX: float = 0.0
+    scrollY: float = 0.0
 
 
 @dataclass
@@ -595,6 +597,42 @@ class SkiaBackend:
             self._fullDamage = True
             self._damage.clear()
 
+    def _contentExtent(self, node: _Node) -> Size:
+        """The extent of a container's descendants, relative to its origin."""
+        maxX = 0.0
+        maxY = 0.0
+
+        def walk(item: _Node) -> None:
+            nonlocal maxX, maxY
+            frame = item.frame
+            maxX = max(maxX, frame.x + frame.width)
+            maxY = max(maxY, frame.y + frame.height)
+            for child in item.children:
+                if isinstance(child, _Node):
+                    walk(child)
+
+        for child in node.children:
+            if isinstance(child, _Node):
+                walk(child)
+        return Size(max(maxX - node.frame.x, 0.0), max(maxY - node.frame.y, 0.0))
+
+    def scrollBy(self, node: _Node, dx: float, dy: float) -> bool:
+        """Scroll a container by a delta, clamped to its content.
+
+        Returns whether the offset changed.
+        """
+        content = self._contentExtent(node)
+        maxX = max(content.width - node.frame.width, 0.0)
+        maxY = max(content.height - node.frame.height, 0.0)
+        newX = min(max(node.scrollX + dx, 0.0), maxX)
+        newY = min(max(node.scrollY + dy, 0.0), maxY)
+        if newX == node.scrollX and newY == node.scrollY:
+            return False
+        node.scrollX = newX
+        node.scrollY = newY
+        self._invalidate(node.frame)
+        return True
+
     # -- transitions --------------------------------------------------------
 
     def _startTransitions(self, node: _Node, previous: Any, current: Any) -> None:
@@ -786,6 +824,9 @@ class SkiaBackend:
                 frame.height if clipsY else 2e9,
             )
             canvas.clipRect(band, skia.ClipOp.kIntersect, True)
+
+        if node.scrollX or node.scrollY:
+            canvas.translate(-node.scrollX, -node.scrollY)
 
         if node.kind == "Text":
             self._drawText(canvas, node, style, frame)
@@ -1169,6 +1210,17 @@ class SkiaBackend:
                     ctx.stroke()
         ctx.new_path()
 
+        previousClip = self._paintClip
+        if node.scrollX or node.scrollY:
+            ctx.translate(-node.scrollX, -node.scrollY)
+            if previousClip is not None:
+                self._paintClip = Frame(
+                    previousClip.x + node.scrollX,
+                    previousClip.y + node.scrollY,
+                    previousClip.width,
+                    previousClip.height,
+                )
+
         if node.kind == "Text":
             self._drawTextCairo(ctx, node, style, frame, opacity)
         elif node.kind == "Image":
@@ -1178,6 +1230,7 @@ class SkiaBackend:
 
         for child in _stacked(node.children, self._style):
             self._drawNodeCairo(ctx, child)
+        self._paintClip = previousClip
         ctx.restore()
 
     def _drawTextCairo(
@@ -1588,19 +1641,21 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
     """Hit-test in paint order (bottom to top); callers iterate reversed."""
     hits: list[_Node] = []
 
-    def visit(item: _Node, clip: Frame | None) -> None:
+    def visit(item: _Node, clip: Frame | None, shiftX: float, shiftY: float) -> None:
         if item.kind == "#text":
             return
         style = item.props.get("style")
         if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
             return
+        pointX = x + shiftX
+        pointY = y + shiftY
         frame = _clipped(item.frame, clip)
         if (
             frame is not None
             and frame.width > 0
             and frame.height > 0
-            and frame.x <= x <= frame.x + frame.width
-            and frame.y <= y <= frame.y + frame.height
+            and frame.x <= pointX <= frame.x + frame.width
+            and frame.y <= pointY <= frame.y + frame.height
         ):
             pointer = style.pointerEvents if isinstance(style, Style) else None
             if pointer not in {"none", "box-none"}:
@@ -1624,12 +1679,21 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
                 childClip = _clipped(band, clip)
                 if childClip is None:
                     return
+        scrollX = item.scrollX
+        scrollY = item.scrollY
+        if (scrollX or scrollY) and childClip is not None:
+            childClip = Frame(
+                childClip.x + scrollX,
+                childClip.y + scrollY,
+                childClip.width,
+                childClip.height,
+            )
         children = [child for child in item.children if isinstance(child, _Node)]
         children.sort(key=_zIndex)
         for child in children:
-            visit(child, childClip)
+            visit(child, childClip, shiftX + scrollX, shiftY + scrollY)
 
-    visit(node, None)
+    visit(node, None, 0.0, 0.0)
     return hits
 
 
@@ -1961,12 +2025,32 @@ def run(
             state["pointer"] = (x, y)
             updateHoverAt(x, y)
 
-        def onScroll(controller: Any, _dx: float, dy: float) -> bool:
+        def onScroll(controller: Any, dx: float, dy: float) -> bool:
             unit = Gdk.ScrollUnit.WHEEL
             with contextlib.suppress(Exception):
                 unit = controller.get_unit()
             step = 48.0 if unit == Gdk.ScrollUnit.WHEEL else 1.0
-            setScroll(state["scroll"] + dy * step)
+            deltaX = dx * step
+            deltaY = dy * step
+            pointer = state.get("pointer")
+            node = state["node"]
+            if pointer is not None and node is not None:
+                # Scroll the deepest scrollable container first, then chain up.
+                for item in reversed(_hit(node, pointer[0], pointer[1] + state["scroll"])):
+                    style = item.props.get("style")
+                    if not isinstance(style, Style):
+                        continue
+                    scrollX = style.overflowX if style.overflowX is not None else style.overflow
+                    scrollY = style.overflowY if style.overflowY is not None else style.overflow
+                    stepX = deltaX if scrollX in {"scroll", "auto"} else 0.0
+                    stepY = deltaY if scrollY in {"scroll", "auto"} else 0.0
+                    if not (stepX or stepY):
+                        continue
+                    if backend.scrollBy(item, stepX, stepY):
+                        updateHoverAt(*pointer)
+                        requestRedraw()
+                        return True
+            setScroll(state["scroll"] + deltaY)
             return True
 
         click = Gtk.GestureClick()
@@ -1981,7 +2065,7 @@ def run(
         motion.connect("motion", onMotion)
         picture.add_controller(motion)
 
-        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
         wheel.connect("scroll", onScroll)
         picture.add_controller(wheel)
 
