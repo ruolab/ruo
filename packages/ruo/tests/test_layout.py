@@ -387,3 +387,20 @@ def test_grid_percent_tracks() -> None:
     run(root)
 
     assert frameOf(root.children[0]).width == 200
+
+
+def test_calc_and_viewport_lengths() -> None:
+    root = Box(
+        Style(width=200),
+        children=[
+            Box(Style(width="calc(100% - 20px)", height=10)),
+            Box(Style(width="min(50%, 80px)", height=10)),
+            Box(Style(width="clamp(40px, 50%, 90px)", height=10)),
+            Box(Style(width="50vw", height=10)),
+            Box(Style(width="25vh", height=10)),
+        ],
+    )
+    run(root, 200, 100)
+
+    widths = [frameOf(child).width for child in root.children]
+    assert widths == [180.0, 80.0, 90.0, 100.0, 25.0]

@@ -426,7 +426,7 @@ class Root:
             if node.constraints is None:
                 return False
             previous = node.lastSize
-            size = layoutSubtree(node, measure, self.theme, natural=True)
+            size = layoutSubtree(node, measure, self.theme, natural=True, viewport=self.size)
             if previous == size:
                 return True
             node = node.parent
@@ -593,11 +593,32 @@ _SHORTHAND_FIELDS = {
 }
 
 
+def _splitValues(value: str) -> list[str]:
+    """Split on top-level whitespace, keeping calc(...) expressions whole."""
+    parts: list[str] = []
+    current = ""
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char.isspace() and depth == 0:
+            if current:
+                parts.append(current)
+                current = ""
+            continue
+        current += char
+    if current:
+        parts.append(current)
+    return parts
+
+
 def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
     """Expand CSS-like shorthands such as ``margin: "8px 16px"``."""
     expanded: dict[str, Any] = {}
     for name, value in values.items():
-        parts = value.split() if isinstance(value, str) else []
+        parts = _splitValues(value) if isinstance(value, str) else []
         if name not in _SHORTHAND_FIELDS or not 1 <= len(parts) <= 4:
             expanded[name] = value
             continue

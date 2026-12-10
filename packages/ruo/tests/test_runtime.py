@@ -400,3 +400,14 @@ def test_async_component_reports_a_clear_error() -> None:
     root, _ = makeRoot()
     with pytest.raises(RuntimeError, match="async components"):
         root.render(Async())
+
+
+def test_shorthand_with_calc_expression() -> None:
+    root, container = makeRoot()
+    root.render(View(style={"margin": "calc(10px + 5px) 0px"}))
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame is not None
+    assert view.frame.y == 15
+    assert view.frame.x == 0
