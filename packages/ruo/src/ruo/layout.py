@@ -6,6 +6,7 @@ platforms. Text is measured through a callback provided by the host.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -92,7 +93,12 @@ def layout(root: Box, available: Size, measure: MeasureText, theme: Theme = DEFA
 
 
 def layoutSubtree(
-    box: Box, measure: MeasureText, theme: Theme = DEFAULT_THEME, *, natural: bool = False
+    box: Box,
+    measure: MeasureText,
+    theme: Theme = DEFAULT_THEME,
+    *,
+    natural: bool = False,
+    viewport: Size | None = None,
 ) -> Size:
     """Re-run layout for *box* with the constraints of its previous layout.
 
@@ -104,6 +110,8 @@ def layoutSubtree(
     if constraints is None:
         raise ValueError("box has never been laid out")
     engine = _Engine(measure, theme)
+    if viewport is not None:
+        engine.rootFrame = Frame(0, 0, viewport.width, viewport.height)
     return engine._box(
         box,
         box.origin[0],
@@ -114,6 +122,194 @@ def layoutSubtree(
         constraints.availH,
         constraints.stretch,
     )
+
+
+_LENGTH_UNITS = (
+    "px",
+    "em",
+    "rem",
+    "vw",
+    "vh",
+    "vmin",
+    "vmax",
+    "pt",
+    "pc",
+    "in",
+    "cm",
+    "mm",
+    "q",
+    "%",
+)
+
+
+def _unitToPx(value: float, unit: str, base: float, viewport: Size) -> float:
+    if unit in ("", "px"):
+        return value
+    if unit == "%":
+        return base * value / 100
+    if unit in ("em", "rem"):
+        return value * 16
+    if unit == "vw":
+        return viewport.width * value / 100
+    if unit == "vh":
+        return viewport.height * value / 100
+    if unit == "vmin":
+        return min(viewport.width, viewport.height) * value / 100
+    if unit == "vmax":
+        return max(viewport.width, viewport.height) * value / 100
+    if unit == "pt":
+        return value * 96 / 72
+    if unit == "pc":
+        return value * 16
+    if unit == "in":
+        return value * 96
+    if unit == "cm":
+        return value * 96 / 2.54
+    if unit == "mm":
+        return value * 96 / 25.4
+    if unit == "q":
+        return value * 96 / 101.6
+    raise ValueError(f"unsupported unit {unit}")
+
+
+def _lengthTokens(text: str) -> list[tuple[str, object]] | None:
+    tokens: list[tuple[str, object]] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char.isspace():
+            index += 1
+            continue
+        if char in "+-*/(),":
+            tokens.append(("op", char))
+            index += 1
+            continue
+        if char.isdigit() or char == ".":
+            end = index
+            while end < len(text) and (text[end].isdigit() or text[end] == "."):
+                end += 1
+            number = float(text[index:end])
+            unitStart = end
+            while end < len(text) and (text[end].isalpha() or text[end] == "%"):
+                end += 1
+            tokens.append(("value", (number, text[unitStart:end].lower())))
+            index = end
+            continue
+        if char.isalpha():
+            end = index
+            while end < len(text) and (text[end].isalpha() or text[end] == "-"):
+                end += 1
+            tokens.append(("func", text[index:end].lower()))
+            index = end
+            continue
+        return None
+    return tokens
+
+
+class _LengthParser:
+    """Recursive descent over CSS length math: calc(), min(), max(), clamp()."""
+
+    def __init__(self, tokens: list[tuple[str, object]], base: float, viewport: Size) -> None:
+        self.tokens = tokens
+        self.index = 0
+        self.base = base
+        self.viewport = viewport
+
+    def done(self) -> bool:
+        return self.index == len(self.tokens)
+
+    def parse(self) -> float:
+        return self._expression()
+
+    def _peek(self) -> tuple[str, object] | None:
+        return self.tokens[self.index] if self.index < len(self.tokens) else None
+
+    def _take(self) -> tuple[str, object]:
+        token = self._peek()
+        if token is None:
+            raise ValueError("unexpected end of length")
+        self.index += 1
+        return token
+
+    def _expect(self, symbol: str) -> None:
+        if self._take() != ("op", symbol):
+            raise ValueError(symbol)
+
+    def _expression(self) -> float:
+        value = self._term()
+        while True:
+            token = self._peek()
+            if token is None or token[0] != "op":
+                return value
+            symbol = token[1]
+            if not isinstance(symbol, str) or symbol not in "+-":
+                return value
+            self._take()
+            right = self._term()
+            value = value + right if symbol == "+" else value - right
+
+    def _term(self) -> float:
+        value = self._factor()
+        while True:
+            token = self._peek()
+            if token is None or token[0] != "op":
+                return value
+            symbol = token[1]
+            if not isinstance(symbol, str) or symbol not in "*/":
+                return value
+            self._take()
+            right = self._factor()
+            value = value * right if symbol == "*" else value / right
+
+    def _factor(self) -> float:
+        kind, payload = self._take()
+        if kind == "value":
+            assert isinstance(payload, tuple)
+            number, unit = payload
+            return _unitToPx(float(number), str(unit), self.base, self.viewport)
+        if kind == "op" and payload == "-":
+            return -self._factor()
+        if kind == "op" and payload == "(":
+            value = self._expression()
+            self._expect(")")
+            return value
+        if kind == "func":
+            self._expect("(")
+            args = [self._expression()]
+            while self._peek() == ("op", ","):
+                self._take()
+                args.append(self._expression())
+            self._expect(")")
+            if payload == "calc":
+                if len(args) != 1:
+                    raise ValueError("calc")
+                return args[0]
+            if payload == "min":
+                return min(args)
+            if payload == "max":
+                return max(args)
+            if payload == "clamp":
+                if len(args) != 3:
+                    raise ValueError("clamp")
+                low, value, high = args
+                return max(low, min(value, high))
+            raise ValueError(str(payload))
+        raise ValueError(kind)
+
+
+def _evalLength(text: str, base: float, viewport: Size) -> float | None:
+    """Evaluate a CSS length expression, or ``None`` when unsupported."""
+    tokens = _lengthTokens(text)
+    if not tokens:
+        return None
+    parser = _LengthParser(tokens, base, viewport)
+    try:
+        value = parser.parse()
+    except (ValueError, ZeroDivisionError):
+        return None
+    if not parser.done() or not math.isfinite(value):
+        return None
+    return value
 
 
 def _trackTokens(template: str) -> list[str]:
@@ -204,7 +400,22 @@ class _Engine:
 
     # -- helpers -----------------------------------------------------------
 
+    def _evaluateLength(self, value: object, base: float) -> float | None:
+        """CSS math and viewport units, before the theme's simple values."""
+        if not isinstance(value, str):
+            return None
+        text = value.strip().lower()
+        if not (
+            text.startswith(("calc(", "min(", "max(", "clamp("))
+            or any(unit in text for unit in ("vw", "vh", "vmin", "vmax"))
+        ):
+            return None
+        return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height))
+
     def _len(self, value: LengthInput, base: float) -> float | None:
+        evaluated = self._evaluateLength(value, base)
+        if evaluated is not None:
+            return evaluated
         resolved = self.theme.resolveLength(value)
         if isinstance(resolved, Percent):
             return base * resolved.value / 100
@@ -298,6 +509,9 @@ class _Engine:
         return None
 
     def _resolveBoxSize(self, value: LengthInput, box: Box, available: float) -> float | None:
+        evaluated = self._evaluateLength(value, available)
+        if evaluated is not None:
+            return max(evaluated, 0.0)
         resolved = self.theme.resolveLength(value)
         if isinstance(resolved, Percent):
             return available * resolved.value / 100

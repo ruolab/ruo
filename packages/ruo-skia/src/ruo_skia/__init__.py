@@ -286,9 +286,7 @@ def _parseCssColor(value: str) -> tuple[float, float, float, float] | None:
             return None
     try:
         if kind.startswith("rgb"):
-            red, green, blue = (
-                max(0.0, min(_component(part, 255) / 255.0, 1.0)) for part in parts
-            )
+            red, green, blue = (max(0.0, min(_component(part, 255) / 255.0, 1.0)) for part in parts)
         elif kind.startswith("hsl"):
             red, green, blue = _hslToRgb(
                 _component(parts[0]), _component(parts[1]), _component(parts[2])
