@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -225,11 +226,97 @@ class Root:
 # -- reconciliation ---------------------------------------------------------
 
 
+_STYLE_FIELDS = {f.name for f in dataclasses.fields(Style)}
+_STYLE_ALIASES = {
+    "flex-basis": "flexBasis",
+    "flex-direction": "flexDirection",
+    "flex-grow": "flexGrow",
+    "flex-shrink": "flexShrink",
+    "flex-wrap": "flexWrap",
+    "align-items": "alignItems",
+    "align-content": "alignContent",
+    "align-self": "alignSelf",
+    "justify-content": "justifyContent",
+    "background-color": "backgroundColor",
+    "border-radius": "borderRadius",
+    "border-width": "borderWidth",
+    "border-color": "borderColor",
+    "border-top-width": "borderTopWidth",
+    "border-right-width": "borderRightWidth",
+    "border-bottom-width": "borderBottomWidth",
+    "border-left-width": "borderLeftWidth",
+    "border-style": "borderStyle",
+    "box-shadow": "boxShadow",
+    "font-size": "fontSize",
+    "font-weight": "fontWeight",
+    "font-family": "fontFamily",
+    "line-height": "lineHeight",
+    "text-align": "textAlign",
+    "letter-spacing": "letterSpacing",
+    "text-decoration-line": "textDecorationLine",
+    "text-decoration-color": "textDecorationColor",
+    "text-decoration-style": "textDecorationStyle",
+    "text-transform": "textTransform",
+    "white-space": "whiteSpace",
+    "word-break": "wordBreak",
+    "overflow-wrap": "overflowWrap",
+    "text-overflow": "textOverflow",
+    "object-fit": "objectFit",
+    "object-position": "objectPosition",
+    "min-width": "minWidth",
+    "max-width": "maxWidth",
+    "min-height": "minHeight",
+    "max-height": "maxHeight",
+    "z-index": "zIndex",
+    "aspect-ratio": "aspectRatio",
+    "row-gap": "rowGap",
+    "column-gap": "columnGap",
+    "padding-top": "paddingTop",
+    "padding-right": "paddingRight",
+    "padding-bottom": "paddingBottom",
+    "padding-left": "paddingLeft",
+    "margin-top": "marginTop",
+    "margin-right": "marginRight",
+    "margin-bottom": "marginBottom",
+    "margin-left": "marginLeft",
+    "overflow-x": "overflowX",
+    "overflow-y": "overflowY",
+    "pointer-events": "pointerEvents",
+    "user-select": "userSelect",
+    "box-sizing": "boxSizing",
+    "grid-template-columns": "gridTemplateColumns",
+    "grid-template-rows": "gridTemplateRows",
+    "grid-auto-flow": "gridAutoFlow",
+    "backdrop-filter": "backdropFilter",
+    "transform-origin": "transformOrigin",
+    "transition-property": "transitionProperty",
+    "transition-duration": "transitionDuration",
+    "transition-timing-function": "transitionTimingFunction",
+    "transition-delay": "transitionDelay",
+    "container-type": "containerType",
+    "container-name": "containerName",
+    "content-visibility": "contentVisibility",
+}
+
+
 def _styleProp(props: Mapping[str, Any]) -> Style | None:
     style = props.get("style")
-    if isinstance(style, Mapping):
-        return Style(**style)
-    return style if isinstance(style, Style) else None
+    if isinstance(style, Style):
+        return style
+    if not isinstance(style, Mapping):
+        return None
+    values: dict[str, Any] = {}
+    for key, value in style.items():
+        name = _STYLE_ALIASES.get(key, key)
+        if name in _STYLE_FIELDS:
+            values[name] = value
+    if not values:
+        return Style()
+    try:
+        return Style(**values)
+    except TypeError:
+        filtered = {k: v for k, v in values.items() if k in _STYLE_FIELDS}
+        return Style(**filtered)
 
 
 def _hostProps(element: Element) -> Mapping[str, Any]:

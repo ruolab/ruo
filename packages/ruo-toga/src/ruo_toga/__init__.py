@@ -151,7 +151,10 @@ class TogaBackend:
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         fontSize = style.fontSize or 14.0
         charWidth = fontSize * 0.55
-        lineHeight = style.lineHeight or fontSize * 1.4
+        rawLineHeight = style.lineHeight
+        lineHeight = (
+            float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
+        )
         width = len(text) * charWidth
         lines = 1
         if maxWidth > 0 and width > maxWidth:
