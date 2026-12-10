@@ -5,6 +5,7 @@ from __future__ import annotations
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
     parseCss,
+    parseCssDocument,
     parseMediaQuery,
     parseSelector,
     resolveStyleSheet,
@@ -266,3 +267,30 @@ def test_media_not() -> None:
     assert condition is not None
     assert condition.test(Size(400, 600))
     assert not condition.test(Size(800, 600))
+
+
+def test_keyframes_are_parsed() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @keyframes spin {
+            from { transform: rotate(0deg); opacity: 0; }
+            50% { opacity: 0.5; }
+            to { transform: rotate(360deg); opacity: 1; }
+        }
+        .card { animation: spin 1s linear infinite; }
+        """
+    )
+
+    keyframes = sheet.keyframes["spin"]
+    assert [frame.offset for frame in keyframes.frames] == [0.0, 0.5, 1.0]
+    assert keyframes.frames[0].declarations["opacity"] == "0"
+    assert keyframes.frames[-1].declarations["transform"] == "rotate(360deg)"
+    assert len(sheet.rules) == 1
+
+
+def test_keyframes_accept_multiple_offsets() -> None:
+    _rules, keyframes = parseCssDocument(
+        "@keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.2 } }"
+    )
+
+    assert [frame.offset for frame in keyframes["pulse"].frames] == [0.0, 0.5, 1.0]

@@ -215,6 +215,10 @@ class Root:
         self.container = container
         self.theme = theme
         self.styles = styles or StyleSheet({})
+        for name, keyframes in getattr(self.styles, "keyframes", {}).items():
+            define = getattr(host, "defineKeyframes", None)
+            if callable(define):
+                define(name, keyframes)
         self.size = size or Size(0, 0)
         self.contentSize = Size(0, 0)
         self.pendingEffects: list[tuple[ComponentInstance, _EffectHook]] = []

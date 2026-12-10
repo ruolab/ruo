@@ -8,6 +8,7 @@ are applied; unsupported selectors and at-rules are skipped, never guessed.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 from collections.abc import Mapping
@@ -21,8 +22,11 @@ __all__ = [
     "STYLE_ALIASES",
     "CSSRule",
     "Condition",
+    "Keyframe",
+    "Keyframes",
     "Selector",
     "parseCss",
+    "parseCssDocument",
     "parseMediaQuery",
     "parseSelector",
     "parseSupportsCondition",
@@ -477,6 +481,22 @@ def parseSupportsCondition(text: str) -> Condition | None:
 
 
 @dataclass(frozen=True)
+class Keyframe:
+    """Declarations at one offset of an animation."""
+
+    offset: float
+    declarations: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Keyframes:
+    """A parsed ``@keyframes`` block."""
+
+    name: str
+    frames: tuple[Keyframe, ...]
+
+
+@dataclass(frozen=True)
 class CSSRule:
     selector: Selector
     declarations: Mapping[str, str]
@@ -545,13 +565,52 @@ def parseDeclarations(body: str) -> tuple[dict[str, str], set[str]]:
 
 
 def parseCss(text: str) -> list[CSSRule]:
-    """Parse CSS text into rules, including @media and @supports blocks.
+    """Parse CSS text into rules, including @media and @supports blocks."""
+    return parseCssDocument(text)[0]
 
-    Other at-rules (``@keyframes``, ``@font-face``, ``@layer``...) are skipped.
-    """
+
+def parseCssDocument(text: str) -> tuple[list[CSSRule], dict[str, Keyframes]]:
+    """Parse CSS text into rules and ``@keyframes`` definitions."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     counter = [0]
-    return _parseRules(text, None, None, counter)
+    keyframes: dict[str, Keyframes] = {}
+    rules = _parseRules(text, None, None, counter, keyframes)
+    return rules, keyframes
+
+
+def _keyframeOffset(text: str) -> float | None:
+    value = text.strip().lower()
+    if value == "from":
+        return 0.0
+    if value == "to":
+        return 1.0
+    if value.endswith("%"):
+        with contextlib.suppress(ValueError):
+            return max(0.0, min(float(value[:-1]) / 100, 1.0))
+    return None
+
+
+def _parseKeyframes(name: str, body: str) -> Keyframes | None:
+    frames: list[Keyframe] = []
+    index = 0
+    while index < len(body):
+        brace = body.find("{", index)
+        if brace == -1:
+            break
+        offsetText = body[index:brace].strip()
+        end = _matchingBrace(body, brace)
+        declarations, _important = parseDeclarations(body[brace + 1 : end])
+        index = end + 1
+        if not declarations:
+            continue
+        for part in offsetText.split(","):
+            offset = _keyframeOffset(part)
+            if offset is not None:
+                frames.append(Keyframe(offset, dict(declarations)))
+    if not frames:
+        return None
+    frames.sort(key=lambda frame: frame.offset)
+    return Keyframes(name, tuple(frames))
 
 
 def _parseRules(
@@ -559,6 +618,7 @@ def _parseRules(
     media: Condition | None,
     supports: Condition | None,
     counter: list[int],
+    keyframes: dict[str, Keyframes],
 ) -> list[CSSRule]:
     rules: list[CSSRule] = []
     index = 0
@@ -575,6 +635,11 @@ def _parseRules(
             name = name.strip().lower()
             nestedMedia = media
             nestedSupports = supports
+            if name in ("keyframes", "-webkit-keyframes"):
+                parsed = _parseKeyframes(conditionText.strip(), body)
+                if parsed is not None:
+                    keyframes[parsed.name] = parsed
+                continue
             if name == "media":
                 condition = parseMediaQuery(conditionText)
                 if condition is None:
@@ -587,7 +652,7 @@ def _parseRules(
                 nestedSupports = _combine(supports, condition)
             else:
                 continue
-            rules.extend(_parseRules(body, nestedMedia, nestedSupports, counter))
+            rules.extend(_parseRules(body, nestedMedia, nestedSupports, counter, keyframes))
             continue
         declarations, important = parseDeclarations(body)
         if not declarations:
@@ -611,8 +676,9 @@ def _parseRules(
 
 
 def stylesheetFromCss(text: str) -> StyleSheet:
-    """Build a ``StyleSheet`` holding the parsed rules."""
-    return StyleSheet(classes={}, rules=tuple(parseCss(text)))
+    """Build a ``StyleSheet`` holding the parsed rules and keyframes."""
+    rules, keyframes = parseCssDocument(text)
+    return StyleSheet(classes={}, rules=tuple(rules), keyframes=keyframes)
 
 
 # -- cascade ----------------------------------------------------------------

@@ -8,17 +8,19 @@ clipping and painting are controlled by Ruo.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import os
 import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
 from ruo import DEFAULT_THEME, Element, Root, Style, Theme
+from ruo.css import styleFromMapping
 from ruo.layout import Frame, Size
 
 __all__ = ["SkiaBackend", "run"]
@@ -352,6 +354,9 @@ class SkiaBackend:
         self._animations: dict[int, dict[str, _Animation]] = {}
         self._animated: dict[int, dict[str, Any]] = {}
         self._filterStack: list[list[Filter]] = []
+        self._keyframes: dict[str, Any] = {}
+        self._cssAnimations: dict[int, _CssAnimation] = {}
+        self._cssAnimated: dict[int, dict[str, Any]] = {}
         self._imageCache: dict[tuple[str, int, int], Any] = {}
         self._textCache: dict[tuple[Any, ...], list[str]] = {}
         self._measureCtx: Any = None
@@ -360,7 +365,9 @@ class SkiaBackend:
     # -- tree ---------------------------------------------------------------
 
     def createInstance(self, kind: str, props: Mapping[str, Any]) -> _Node:
-        return _Node(kind=kind, props=dict(props))
+        node = _Node(kind=kind, props=dict(props))
+        self._ensureCssAnimation(node)
+        return node
 
     def updateInstance(
         self, node: _Node, props: Mapping[str, Any], previous: Mapping[str, Any]
@@ -372,6 +379,7 @@ class SkiaBackend:
         # Backend-only state (focus, caret) uses "_" keys and survives updates.
         internal = {key: value for key, value in node.props.items() if key.startswith("_")}
         node.props = {**newProps, **internal}
+        self._ensureCssAnimation(node)
         self._invalidate(self._paintBounds(node))
 
     def appendChild(self, parent: _Node, child: Any) -> None:
@@ -391,6 +399,8 @@ class SkiaBackend:
             self._invalidate(self._paintBounds(child))
             self._animations.pop(id(child), None)
             self._animated.pop(id(child), None)
+            self._cssAnimations.pop(id(child), None)
+            self._cssAnimated.pop(id(child), None)
         if child in parent.children:
             parent.children.remove(child)
         if isinstance(child, _Node):
@@ -733,8 +743,35 @@ class SkiaBackend:
             self._animated.pop(id(node), None)
 
     def hasAnimations(self) -> bool:
-        """Whether transitions are still running."""
-        return bool(self._animations)
+        """Whether transitions or CSS animations are still running."""
+        return bool(self._animations) or any(
+            not animation.finished for animation in self._cssAnimations.values()
+        )
+
+    def defineKeyframes(self, name: str, keyframes: Any) -> None:
+        """Register a parsed ``@keyframes`` block for animations."""
+        self._keyframes[name] = keyframes
+
+    def _ensureCssAnimation(self, node: _Node) -> None:
+        """Start, keep or stop the CSS animation declared by a node's style."""
+        raw = node.props.get("style")
+        style = raw if isinstance(raw, Style) else Style()
+        spec = _parseAnimation(style.animation)
+        current = self._cssAnimations.get(id(node))
+        if spec is None or spec.name not in self._keyframes:
+            if current is not None:
+                self._cssAnimations.pop(id(node), None)
+                self._cssAnimated.pop(id(node), None)
+            return
+        if current is not None and current.key == spec.key:
+            return
+        self._cssAnimations[id(node)] = _CssAnimation(
+            node=node,
+            key=spec.key,
+            spec=spec,
+            keyframes=self._keyframes[spec.name],
+            start=time.monotonic(),
+        )
 
     def advanceAnimations(self, now: float | None = None) -> bool:
         """Step running transitions; return whether any remains active."""
@@ -762,6 +799,27 @@ class SkiaBackend:
                 self._animations.pop(nodeId, None)
                 if not self._animated.get(nodeId):
                     self._animated.pop(nodeId, None)
+        for nodeId, cssAnimation in list(self._cssAnimations.items()):
+            if cssAnimation.finished:
+                continue
+            progress, finished = cssAnimation.progress(now - cssAnimation.start)
+            declarations = _interpolateDeclarations(cssAnimation.keyframes, progress)
+            cssOverlay: dict[str, Any] = {}
+            style = styleFromMapping(declarations) if declarations else None
+            if style is not None:
+                for item in fields(Style):
+                    value = getattr(style, item.name)
+                    if value is not None:
+                        cssOverlay[item.name] = value
+            if cssOverlay:
+                self._cssAnimated[nodeId] = cssOverlay
+            self._invalidate(self._paintBounds(cssAnimation.node))
+            if finished:
+                cssAnimation.finished = True
+                if cssAnimation.spec.fill not in ("forwards", "both"):
+                    self._cssAnimated.pop(nodeId, None)
+            else:
+                active = True
         return active
 
     def _coalesceDamage(self, width: float, height: float) -> list[Frame]:
@@ -836,6 +894,11 @@ class SkiaBackend:
         if not isinstance(style, Style):
             style = Style()
         overlay = self._animated.get(id(node))
+        animated = self._cssAnimated.get(id(node))
+        if overlay and animated:
+            overlay = {**overlay, **animated}
+        elif animated:
+            overlay = animated
         if overlay:
             style = replace(style, **overlay)
         return style
@@ -1722,6 +1785,63 @@ class Filter:
     shadow: Shadow | None = None
 
 
+@dataclass(frozen=True)
+class AnimationSpec:
+    """A parsed CSS ``animation`` shorthand."""
+
+    name: str
+    duration: float
+    delay: float = 0.0
+    timing: str = "ease"
+    iterations: float = 1.0
+    direction: str = "normal"
+    fill: str = "none"
+    playState: str = "running"
+
+    @property
+    def key(self) -> tuple[object, ...]:
+        return (
+            self.name,
+            self.duration,
+            self.delay,
+            self.timing,
+            self.iterations,
+            self.direction,
+            self.fill,
+        )
+
+
+@dataclass
+class _CssAnimation:
+    node: _Node
+    key: tuple[object, ...]
+    spec: AnimationSpec
+    keyframes: Any
+    start: float
+    finished: bool = False
+
+    def progress(self, elapsed: float) -> tuple[float, bool]:
+        """Return (eased progress, finished)."""
+        spec = self.spec
+        time = elapsed - spec.delay
+        index = 0.0 if time <= 0 else time / spec.duration
+        finished = not math.isinf(spec.iterations) and index >= spec.iterations
+        if finished:
+            if spec.fill in ("forwards", "both"):
+                index = max(spec.iterations - 1e-9, 0.0)
+            else:
+                return 1.0, True
+        iteration = int(index)
+        fraction = index - iteration
+        if (
+            spec.direction == "reverse"
+            or (spec.direction == "alternate" and iteration % 2 == 1)
+            or (spec.direction == "alternate-reverse" and iteration % 2 == 0)
+        ):
+            fraction = 1 - fraction
+        return _easing(spec.timing, fraction), finished
+
+
 _FILTER_CALL = re.compile(r"([a-zA-Z-]+)\(([^)]*)\)")
 
 
@@ -1918,6 +2038,125 @@ def _applyColorMatrix(
         )
         result.append(max(0.0, min(value, 1.0)))
     return (result[0], result[1], result[2], result[3])
+
+
+_TIMING_KEYWORDS = {
+    "linear",
+    "ease",
+    "ease-in",
+    "ease-out",
+    "ease-in-out",
+    "step-start",
+    "step-end",
+}
+_DIRECTION_KEYWORDS = {"normal", "reverse", "alternate", "alternate-reverse"}
+_FILL_KEYWORDS = {"none", "forwards", "backwards", "both"}
+_PLAY_KEYWORDS = {"running", "paused"}
+
+
+def _timeValue(token: str) -> float | None:
+    text = token.strip().lower()
+    try:
+        if text.endswith("ms"):
+            return float(text[:-2]) / 1000
+        if text.endswith("s"):
+            return float(text[:-1])
+    except ValueError:
+        return None
+    return None
+
+
+def _parseAnimation(value: Any) -> AnimationSpec | None:
+    """Parse a CSS ``animation`` shorthand."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    name = ""
+    times: list[float] = []
+    timing = "ease"
+    iterations = 1.0
+    direction = "normal"
+    fill = "none"
+    playState = "running"
+    for token in _splitTokens(value):
+        lower = token.lower()
+        time = _timeValue(lower)
+        if time is not None:
+            times.append(time)
+            continue
+        if lower in _TIMING_KEYWORDS or lower.startswith(("cubic-bezier(", "steps(")):
+            timing = lower
+        elif lower in _DIRECTION_KEYWORDS:
+            direction = lower
+        elif lower in _FILL_KEYWORDS:
+            fill = lower
+        elif lower in _PLAY_KEYWORDS:
+            playState = lower
+        elif lower == "infinite":
+            iterations = math.inf
+        else:
+            number = _numberOrPercent(lower)
+            if (
+                number is not None
+                and not lower.endswith("%")
+                and lower.replace(".", "", 1).isdigit()
+            ):
+                iterations = float(number)
+            else:
+                name = token
+    duration = times[0] if times else 0.0
+    delay = times[1] if len(times) > 1 else 0.0
+    if not name or duration <= 0:
+        return None
+    return AnimationSpec(name, duration, delay, timing, iterations, direction, fill, playState)
+
+
+def _easing(name: str, t: float) -> float:
+    t = max(0.0, min(t, 1.0))
+    if name == "linear":
+        return t
+    if name == "ease-in":
+        return t * t
+    if name == "ease-out":
+        return 1 - (1 - t) ** 2
+    if name == "ease-in-out":
+        return t * t * (3 - 2 * t)
+    return t * t * (3 - 2 * t)
+
+
+def _interpolatedValue(start: str, end: str, ratio: float) -> str:
+    first = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", start.lower())
+    second = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", end.lower())
+    if first and second and first.group(2) == second.group(2):
+        value = float(first.group(1)) + (float(second.group(1)) - float(first.group(1))) * ratio
+        return f"{value:g}{first.group(2)}"
+    interpolated = _interpolate(start, end, ratio)
+    if isinstance(interpolated, float):
+        return f"{interpolated:g}"
+    return str(interpolated)
+
+
+def _interpolateDeclarations(keyframes: Any, progress: float) -> dict[str, str]:
+    """The declarations of a keyframes set at *progress* (0..1)."""
+    tracks: dict[str, list[tuple[float, str]]] = {}
+    for frame in keyframes.frames:
+        for name, value in frame.declarations.items():
+            tracks.setdefault(name, []).append((frame.offset, value))
+    result: dict[str, str] = {}
+    for name, track in tracks.items():
+        track.sort()
+        if progress <= track[0][0]:
+            result[name] = track[0][1]
+            continue
+        if progress >= track[-1][0]:
+            result[name] = track[-1][1]
+            continue
+        for (offsetA, valueA), (offsetB, valueB) in itertools.pairwise(track):
+            if offsetA <= progress <= offsetB:
+                span = offsetB - offsetA
+                ratio = 0.0 if span <= 0 else (progress - offsetA) / span
+                result[name] = _interpolatedValue(valueA, valueB, ratio)
+                break
+    return result
 
 
 def _splitTokens(value: str) -> list[str]:
