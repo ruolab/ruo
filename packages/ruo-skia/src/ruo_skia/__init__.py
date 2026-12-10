@@ -371,12 +371,12 @@ class SkiaBackend:
         # Backend-only state (focus, caret) uses "_" keys and survives updates.
         internal = {key: value for key, value in node.props.items() if key.startswith("_")}
         node.props = {**newProps, **internal}
-        self._invalidate(node.frame)
+        self._invalidate(self._paintBounds(node))
 
     def appendChild(self, parent: _Node, child: Any) -> None:
         oldParent = getattr(child, "parent", None)
         if isinstance(child, _Node):
-            self._invalidate(child.frame)
+            self._invalidate(self._paintBounds(child))
         if isinstance(oldParent, _Node) and child in oldParent.children:
             oldParent.children.remove(child)
         if child in parent.children:
@@ -387,7 +387,7 @@ class SkiaBackend:
 
     def removeChild(self, parent: _Node, child: Any) -> None:
         if isinstance(child, _Node):
-            self._invalidate(child.frame)
+            self._invalidate(self._paintBounds(child))
             self._animations.pop(id(child), None)
             self._animated.pop(id(child), None)
         if child in parent.children:
@@ -400,13 +400,14 @@ class SkiaBackend:
 
     def updateText(self, node: _Node, text: str) -> None:
         node.text = text
-        self._invalidate(node.frame)
+        self._invalidate(self._paintBounds(node))
 
     def setFrame(self, node: Any, frame: Frame) -> None:
         if isinstance(node, _Node) and node.frame != frame:
-            self._invalidate(node.frame)
-            self._invalidate(frame)
+            previous = self._paintBounds(node)
             node.frame = frame
+            self._invalidate(previous)
+            self._invalidate(self._paintBounds(node))
 
     def measureImage(self, src: str) -> Size | None:
         """Intrinsic size of an image source, when it can be determined."""
@@ -442,6 +443,52 @@ class SkiaBackend:
             return
         self._damage.append(frame)
 
+    def _paintBounds(self, node: _Node) -> Frame:
+        """The area a node can paint: frame, transformed corners and shadows."""
+        frame = node.frame
+        style = self._style(node)
+        transforms = _parseTransforms(style.transform)
+        if transforms:
+            matrix = _transformMatrix(
+                transforms,
+                frame.x + frame.width / 2,
+                frame.y + frame.height / 2,
+            )
+
+            def mapped(rect: Frame) -> Frame:
+                corners = [
+                    _applyPoint(matrix, rect.x, rect.y),
+                    _applyPoint(matrix, rect.x + rect.width, rect.y),
+                    _applyPoint(matrix, rect.x, rect.y + rect.height),
+                    _applyPoint(matrix, rect.x + rect.width, rect.y + rect.height),
+                ]
+                xs = [point[0] for point in corners]
+                ys = [point[1] for point in corners]
+                return Frame(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+
+        else:
+
+            def mapped(rect: Frame) -> Frame:
+                return rect
+
+        bounds = mapped(frame)
+        for shadow in _parseShadows(style.boxShadow):
+            if shadow.inset:
+                continue
+            reach = shadow.spread + shadow.blur
+            bounds = _union(
+                bounds,
+                mapped(
+                    Frame(
+                        frame.x + shadow.offsetX - reach,
+                        frame.y + shadow.offsetY - reach,
+                        frame.width + 2 * reach,
+                        frame.height + 2 * reach,
+                    )
+                ),
+            )
+        return bounds
+
     def takeDamage(self) -> list[Frame] | None:
         """Return pending damage rects, or ``None`` when everything is dirty."""
         if self._fullDamage:
@@ -457,7 +504,7 @@ class SkiaBackend:
 
     def invalidate(self, node: _Node) -> None:
         """Mark a node's area dirty after a direct prop mutation."""
-        self._invalidate(node.frame)
+        self._invalidate(self._paintBounds(node))
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         fontSize = _fontSize(style)
@@ -642,7 +689,7 @@ class SkiaBackend:
             return False
         node.scrollX = newX
         node.scrollY = newY
-        self._invalidate(node.frame)
+        self._invalidate(self._paintBounds(node))
         return True
 
     # -- transitions --------------------------------------------------------
@@ -819,6 +866,39 @@ class SkiaBackend:
             canvas.saveLayer(rect, paint)
         else:
             canvas.save()
+
+        transforms = _parseTransforms(style.transform)
+        if transforms:
+            centerX = frame.x + frame.width / 2
+            centerY = frame.y + frame.height / 2
+            canvas.translate(centerX, centerY)
+            for transform in transforms:
+                if transform.kind == "translate":
+                    canvas.translate(transform.x, transform.y)
+                elif transform.kind == "scale":
+                    canvas.scale(transform.x, transform.y)
+                elif transform.kind == "rotate":
+                    canvas.rotate(transform.x)
+                elif transform.kind == "skewX":
+                    canvas.skew(math.tan(math.radians(transform.x)), 0)
+                elif transform.kind == "skewY":
+                    canvas.skew(0, math.tan(math.radians(transform.x)))
+            canvas.translate(-centerX, -centerY)
+        for shadow in _parseShadows(style.boxShadow):
+            if shadow.inset:
+                continue
+            paint = skia.Paint(AntiAlias=True, Color=self._skColor(shadow.color))
+            if shadow.blur > 0:
+                paint.setMaskFilter(
+                    skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow.blur / 2)
+                )
+            shadowRect = skia.Rect.MakeXYWH(
+                frame.x + shadow.offsetX - shadow.spread,
+                frame.y + shadow.offsetY - shadow.spread,
+                frame.width + 2 * shadow.spread,
+                frame.height + 2 * shadow.spread,
+            )
+            canvas.drawRRect(skia.RRect.MakeRectXY(shadowRect, radius, radius), paint)
 
         if style.backgroundColor:
             paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
@@ -1119,6 +1199,31 @@ class SkiaBackend:
         ctx.arc(x + r, y + r, r, _math.pi, 3 * _math.pi / 2)
         ctx.close_path()
 
+    def _drawShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
+        """Approximate a blurred rounded rect with stacked translucent rings."""
+        red, green, blue, alpha = self._cairoColor(shadow.color)
+        if alpha <= 0:
+            return
+        spread = shadow.spread
+        x = frame.x + shadow.offsetX - spread
+        y = frame.y + shadow.offsetY - spread
+        width = frame.width + 2 * spread
+        height = frame.height + 2 * spread
+        blur = max(shadow.blur, 0.0)
+        steps = max(1, min(int(blur), 12)) if blur else 1
+        for step in range(steps, 0, -1):
+            grow = blur * step / steps
+            ctx.set_source_rgba(red, green, blue, alpha / steps)
+            self._roundedRect(
+                ctx,
+                x - grow,
+                y - grow,
+                width + 2 * grow,
+                height + 2 * grow,
+                max(radius + grow, 0.0),
+            )
+            ctx.fill()
+
     def _drawNodeCairo(self, ctx: Any, node: _Node) -> None:
         if node.kind == "#text":
             return
@@ -1126,8 +1231,9 @@ class SkiaBackend:
         if style.display == "none" or style.visibility == "hidden":
             return
         frame = self._snapFrame(node.frame)
+        transforms = _parseTransforms(style.transform)
         clip = self._paintClip
-        if clip is not None and not _intersects(frame, clip):
+        if clip is not None and not transforms and not _intersects(frame, clip):
             # Outside the damaged region: skip this node's own painting but
             # keep walking, children may still overlap the clip.
             for child in node.children:
@@ -1140,6 +1246,29 @@ class SkiaBackend:
         rawRadius = style.borderRadius
         radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         ctx.save()
+        if transforms:
+            centerX = frame.x + frame.width / 2
+            centerY = frame.y + frame.height / 2
+            ctx.translate(centerX, centerY)
+            for transform in transforms:
+                if transform.kind == "translate":
+                    ctx.translate(transform.x, transform.y)
+                elif transform.kind == "scale":
+                    ctx.scale(transform.x, transform.y)
+                elif transform.kind == "rotate":
+                    ctx.rotate(math.radians(transform.x))
+                elif transform.kind in ("skewX", "skewY"):
+                    import cairo
+
+                    if transform.kind == "skewX":
+                        matrix = cairo.Matrix(1, 0, math.tan(math.radians(transform.x)), 1, 0, 0)
+                    else:
+                        matrix = cairo.Matrix(1, math.tan(math.radians(transform.x)), 0, 1, 0, 0)
+                    ctx.transform(matrix)
+            ctx.translate(-centerX, -centerY)
+        for shadow in _parseShadows(style.boxShadow):
+            if not shadow.inset:
+                self._drawShadowCairo(ctx, frame, radius, shadow)
         clipX = style.overflowX if style.overflowX is not None else style.overflow
         clipY = style.overflowY if style.overflowY is not None else style.overflow
         clipValues = {"hidden", "scroll", "auto", "clip"}
@@ -1507,6 +1636,256 @@ def _parseColor(value: Any) -> tuple[float, float, float, float] | None:
     return _parseCssColor(value)
 
 
+@dataclass(frozen=True)
+class Shadow:
+    """One parsed ``box-shadow`` entry."""
+
+    offsetX: float
+    offsetY: float
+    blur: float
+    spread: float
+    color: str
+    inset: bool = False
+
+
+@dataclass(frozen=True)
+class Transform:
+    """One parsed transform function."""
+
+    kind: str
+    x: float = 0.0
+    y: float = 0.0
+
+
+def _splitTokens(value: str) -> list[str]:
+    """Split on top-level whitespace, keeping functions such as rgb(...) whole."""
+    parts: list[str] = []
+    current = ""
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char.isspace() and depth == 0:
+            if current:
+                parts.append(current)
+                current = ""
+            continue
+        current += char
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _splitTopLevel(value: str, separator: str) -> list[str]:
+    parts: list[str] = []
+    current = ""
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char == separator and depth == 0:
+            parts.append(current)
+            current = ""
+            continue
+        current += char
+    parts.append(current)
+    return [part for part in parts if part.strip()]
+
+
+def _lengthValue(token: str) -> float | None:
+    text = token.strip().lower()
+    try:
+        if text.endswith("px"):
+            return float(text[:-2])
+        if text.endswith("rem"):
+            return float(text[:-3]) * 16
+        if text.endswith("em"):
+            return float(text[:-2]) * 16
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _angleValue(token: str) -> float | None:
+    text = token.strip().lower()
+    try:
+        if text.endswith("deg"):
+            return float(text[:-3])
+        if text.endswith("rad"):
+            return math.degrees(float(text[:-3]))
+        if text.endswith("turn"):
+            return float(text[:-4]) * 360
+        if text.endswith("grad"):
+            return float(text[:-4]) * 0.9
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _parseShadows(value: Any) -> list[Shadow]:
+    """Parse a CSS ``box-shadow`` value (comma-separated list)."""
+    if not isinstance(value, str) or not value.strip():
+        return []
+    shadows: list[Shadow] = []
+    for part in _splitTopLevel(value, ","):
+        inset = False
+        lengths: list[float] = []
+        color = "#00000080"
+        for token in _splitTokens(part):
+            if token.lower() == "inset":
+                inset = True
+                continue
+            if _parseCssColor(token) is not None:
+                color = token
+                continue
+            number = _lengthValue(token)
+            if number is not None:
+                lengths.append(number)
+        if not lengths:
+            continue
+        shadows.append(
+            Shadow(
+                offsetX=lengths[0],
+                offsetY=lengths[1] if len(lengths) > 1 else 0.0,
+                blur=lengths[2] if len(lengths) > 2 else 0.0,
+                spread=lengths[3] if len(lengths) > 3 else 0.0,
+                color=color,
+                inset=inset,
+            )
+        )
+    return shadows
+
+
+_TRANSFORM_CALL = re.compile(r"([a-zA-Z]+)\(([^)]*)\)")
+
+
+def _parseTransforms(value: Any) -> list[Transform]:
+    """Parse a CSS ``transform`` value or its list form."""
+    if value is None:
+        return []
+    entries: list[tuple[str, str]] = []
+    if isinstance(value, str):
+        entries = [(match.group(1), match.group(2)) for match in _TRANSFORM_CALL.finditer(value)]
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            if isinstance(item, str):
+                match = _TRANSFORM_CALL.fullmatch(item.strip())
+                if match is not None:
+                    entries.append((match.group(1), match.group(2)))
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                entries.append((str(item[0]), str(item[1])))
+    transforms: list[Transform] = []
+    for rawKind, rawArgs in entries:
+        kind = rawKind.strip().lower()
+        tokens = _splitTokens(rawArgs.replace(",", " "))
+        numbers = [
+            number for number in (_lengthValue(token) for token in tokens) if number is not None
+        ]
+        angles = [angle for angle in (_angleValue(token) for token in tokens) if angle is not None]
+        if kind in ("translate", "translatex", "translatey"):
+            axis = numbers[0] if numbers else 0.0
+            if kind == "translatex":
+                transforms.append(Transform("translate", axis, 0.0))
+            elif kind == "translatey":
+                transforms.append(Transform("translate", 0.0, axis))
+            else:
+                transforms.append(
+                    Transform("translate", axis, numbers[1] if len(numbers) > 1 else 0.0)
+                )
+        elif kind in ("scale", "scalex", "scaley"):
+            first = numbers[0] if numbers else 1.0
+            if kind == "scalex":
+                transforms.append(Transform("scale", first, 1.0))
+            elif kind == "scaley":
+                transforms.append(Transform("scale", 1.0, first))
+            else:
+                transforms.append(
+                    Transform("scale", first, numbers[1] if len(numbers) > 1 else first)
+                )
+        elif kind == "rotate":
+            transforms.append(Transform("rotate", angles[0] if angles else 0.0, 0.0))
+        elif kind == "skewx":
+            transforms.append(Transform("skewX", angles[0] if angles else 0.0, 0.0))
+        elif kind == "skewy":
+            transforms.append(Transform("skewY", angles[0] if angles else 0.0, 0.0))
+        elif kind == "skew":
+            transforms.append(
+                Transform(
+                    "skewX",
+                    angles[0] if angles else 0.0,
+                    angles[1] if len(angles) > 1 else 0.0,
+                )
+            )
+    return transforms
+
+
+def _multiply(
+    first: tuple[float, float, float, float, float, float],
+    second: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    a1, b1, c1, d1, e1, f1 = first
+    a2, b2, c2, d2, e2, f2 = second
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _invert(
+    matrix: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    a, b, c, d, e, f = matrix
+    determinant = a * d - b * c
+    if abs(determinant) < 1e-9:
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    return (
+        d / determinant,
+        -b / determinant,
+        -c / determinant,
+        a / determinant,
+        (c * f - d * e) / determinant,
+        (b * e - a * f) / determinant,
+    )
+
+
+def _applyPoint(
+    matrix: tuple[float, float, float, float, float, float], x: float, y: float
+) -> tuple[float, float]:
+    a, b, c, d, e, f = matrix
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def _transformMatrix(
+    transforms: list[Transform], centerX: float, centerY: float
+) -> tuple[float, float, float, float, float, float]:
+    matrix: tuple[float, float, float, float, float, float] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    matrix = _multiply(matrix, (1.0, 0.0, 0.0, 1.0, centerX, centerY))
+    for transform in transforms:
+        if transform.kind == "translate":
+            operation = (1.0, 0.0, 0.0, 1.0, transform.x, transform.y)
+        elif transform.kind == "scale":
+            operation = (transform.x, 0.0, 0.0, transform.y, 0.0, 0.0)
+        elif transform.kind == "rotate":
+            radians = math.radians(transform.x)
+            cos = math.cos(radians)
+            sin = math.sin(radians)
+            operation = (cos, sin, -sin, cos, 0.0, 0.0)
+        elif transform.kind == "skewX":
+            operation = (1.0, 0.0, math.tan(math.radians(transform.x)), 1.0, 0.0, 0.0)
+        else:
+            operation = (1.0, math.tan(math.radians(transform.x)), 0.0, 1.0, 0.0, 0.0)
+        matrix = _multiply(matrix, operation)
+    return _multiply(matrix, (1.0, 0.0, 0.0, 1.0, -centerX, -centerY))
+
+
 def _canAnimate(value: Any) -> bool:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return True
@@ -1653,14 +2032,19 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
     """Hit-test in paint order (bottom to top); callers iterate reversed."""
     hits: list[_Node] = []
 
-    def visit(item: _Node, clip: Frame | None, shiftX: float, shiftY: float) -> None:
+    def visit(item: _Node, clip: Frame | None, pointX: float, pointY: float) -> None:
         if item.kind == "#text":
             return
         style = item.props.get("style")
         if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
             return
-        pointX = x + shiftX
-        pointY = y + shiftY
+        if isinstance(style, Style):
+            transforms = _parseTransforms(style.transform)
+            if transforms:
+                centerX = item.frame.x + item.frame.width / 2
+                centerY = item.frame.y + item.frame.height / 2
+                matrix = _invert(_transformMatrix(transforms, centerX, centerY))
+                pointX, pointY = _applyPoint(matrix, pointX, pointY)
         frame = _clipped(item.frame, clip)
         if (
             frame is not None
@@ -1703,9 +2087,9 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
         children = [child for child in item.children if isinstance(child, _Node)]
         children.sort(key=_zIndex)
         for child in children:
-            visit(child, childClip, shiftX + scrollX, shiftY + scrollY)
+            visit(child, childClip, pointX + scrollX, pointY + scrollY)
 
-    visit(node, None, 0.0, 0.0)
+    visit(node, None, x, y)
     return hits
 
 
