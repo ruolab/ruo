@@ -277,3 +277,29 @@ def test_overflow_axis_clipping() -> None:
 
     clippedY, child = build(False)
     assert _hit(clippedY, 220, 40) == [child]
+
+
+def test_default_transition_applies_without_style() -> None:
+    backend = SkiaBackend(defaultTransition=0.1)
+    node = backend.createInstance("View", {"style": Style(backgroundColor="#000000")})
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(node, {"style": Style(backgroundColor="#FFFFFF")}, node.props)
+
+    assert backend.hasAnimations()
+
+
+def test_explicit_zero_duration_disables_the_default_transition() -> None:
+    backend = SkiaBackend(defaultTransition=0.1)
+    node = backend.createInstance(
+        "View", {"style": Style(backgroundColor="#000000", transitionDuration=0)}
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(
+        node,
+        {"style": Style(backgroundColor="#FFFFFF", transitionDuration=0)},
+        node.props,
+    )
+
+    assert not backend.hasAnimations()

@@ -54,8 +54,9 @@ class SkiaBackend:
 
     name = "skia"
 
-    def __init__(self, theme: Theme = DEFAULT_THEME) -> None:
+    def __init__(self, theme: Theme = DEFAULT_THEME, defaultTransition: float = 0.0) -> None:
         self.theme = theme
+        self.defaultTransition = max(defaultTransition, 0.0)
         self._scale = 1.0
         self._surface: Any = None
         self._surfaceSize: tuple[int, int] = (0, 0)
@@ -306,7 +307,8 @@ class SkiaBackend:
     def _startTransitions(self, node: _Node, previous: Any, current: Any) -> None:
         if not isinstance(current, Style):
             return
-        duration = _transitionDuration(current)
+        declared = _transitionDuration(current)
+        duration = self.defaultTransition if declared is None else declared
         allowed = _transitionProperties(current)
         animations = self._animations.get(id(node))
         overlay = self._animated.get(id(node))
@@ -1142,18 +1144,18 @@ _TRANSITION_ALIASES = {
 }
 
 
-def _transitionDuration(style: Style) -> float:
+def _transitionDuration(style: Style) -> float | None:
     """Duration in seconds, from ``transitionDuration`` or ``transition``."""
     raw: Any = style.transitionDuration
     if raw is None:
         raw = style.transition
     if raw is None:
-        return 0.0
+        return None
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return max(float(raw), 0.0) / 1000.0
     match = re.search(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(raw))
     if match is None:
-        return 0.0
+        return None
     value = float(match.group(1))
     return value / 1000.0 if match.group(2) == "s" else value
 
@@ -1397,7 +1399,7 @@ def run(
     from gi.repository import Gdk, GLib, Gtk
 
     width, height = size
-    backend = SkiaBackend()
+    backend = SkiaBackend(defaultTransition=0.12)
     state: dict[str, Any] = {
         "node": None,
         "root": None,
