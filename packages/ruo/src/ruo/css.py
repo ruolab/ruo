@@ -14,14 +14,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ruo.layout import Size
 from ruo.style import Style, StyleSheet, mergeStyles
 
 __all__ = [
     "STYLE_ALIASES",
     "CSSRule",
+    "Condition",
     "Selector",
     "parseCss",
+    "parseMediaQuery",
     "parseSelector",
+    "parseSupportsCondition",
     "resolveStyleSheet",
     "styleFromMapping",
     "stylesheetFromCss",
@@ -285,11 +289,201 @@ def parseSelector(text: str) -> Selector | None:
 
 
 @dataclass(frozen=True)
+class Condition:
+    """A media or supports condition, evaluated against the viewport."""
+
+    kind: str
+    name: str = ""
+    op: str = ""
+    value: float | str = 0.0
+    left: Condition | None = None
+    right: Condition | None = None
+
+    def test(self, viewport: Size) -> bool:
+        if self.kind == "and":
+            return _test(self.left, viewport) and _test(self.right, viewport)
+        if self.kind == "or":
+            return _test(self.left, viewport) or _test(self.right, viewport)
+        if self.kind == "not":
+            return not _test(self.right, viewport)
+        if self.kind == "type":
+            return self.name in {"all", "screen"}
+        if self.kind == "decl":
+            return _isSupportedProperty(self.name)
+        if self.kind == "orientation":
+            landscape = viewport.width >= viewport.height
+            return (self.name == "landscape") == landscape
+        if self.kind == "feature":
+            actual = viewport.width if self.name == "width" else viewport.height
+            if not isinstance(self.value, (int, float)):
+                return False
+            if self.op == ">=":
+                return actual >= self.value
+            if self.op == "<=":
+                return actual <= self.value
+            if self.op == ">":
+                return actual > self.value
+            if self.op == "<":
+                return actual < self.value
+            return actual == self.value
+        return False
+
+
+def _test(condition: Condition | None, viewport: Size) -> bool:
+    return condition is not None and condition.test(viewport)
+
+
+def _isSupportedProperty(name: str) -> bool:
+    return (
+        name in STYLE_FIELDS
+        or name in STYLE_ALIASES
+        or name in _SHORTHAND_FIELDS
+        or name == "border"
+    )
+
+
+def _combine(outer: Condition | None, inner: Condition | None) -> Condition | None:
+    if outer is None:
+        return inner
+    if inner is None:
+        return outer
+    return Condition("and", left=outer, right=inner)
+
+
+def _mediaFeature(text: str) -> Condition | None:
+    text = text.strip().lower()
+    ranged = re.fullmatch(r"(width|height)\s*(<=|>=|<|>|=)\s*([\d.]+)\s*(px|em|rem)?", text)
+    if ranged:
+        name, op, value, unit = ranged.groups()
+        number = float(value) * (16 if unit in ("em", "rem") else 1)
+        return Condition("feature", name=name, op=op, value=number)
+    if ":" not in text:
+        return None
+    name, _, valueText = text.partition(":")
+    name = name.strip()
+    valueText = valueText.strip()
+    if name in {"width", "height", "min-width", "max-width", "min-height", "max-height"}:
+        match = re.fullmatch(r"([\d.]+)\s*(px|em|rem)?", valueText)
+        if match is None:
+            return None
+        number = float(match.group(1))
+        if match.group(2) in ("em", "rem"):
+            number *= 16
+        axis = "width" if "width" in name else "height"
+        op = ">=" if name.startswith("min-") else "<=" if name.startswith("max-") else "="
+        return Condition("feature", name=axis, op=op, value=number)
+    if name == "orientation" and valueText in {"landscape", "portrait"}:
+        return Condition("orientation", name=valueText)
+    return None
+
+
+def parseMediaQuery(text: str) -> Condition | None:
+    """Parse a media query list into a condition, or ``None`` if unsupported."""
+    alternatives: list[Condition] = []
+    for chunk in text.split(","):
+        chunk = chunk.strip().lower()
+        if not chunk:
+            continue
+        condition: Condition | None = None
+        typeMatch = re.match(r"^(all|screen|print|speech|tv|handheld)\b", chunk)
+        if typeMatch:
+            condition = Condition("type", name=typeMatch.group(1))
+            chunk = chunk[typeMatch.end() :].strip()
+            if chunk.startswith("and"):
+                chunk = chunk[3:].strip()
+        while chunk:
+            notMatch = re.match(r"not\s+\(([^)]*)\)", chunk)
+            if notMatch:
+                inner = _mediaFeature(notMatch.group(1))
+                if inner is None:
+                    return None
+                negated = Condition("not", right=inner)
+                condition = (
+                    negated
+                    if condition is None
+                    else Condition("and", left=condition, right=negated)
+                )
+                chunk = chunk[notMatch.end() :].strip()
+                if chunk.startswith("and"):
+                    chunk = chunk[3:].strip()
+                elif chunk:
+                    return None
+                continue
+            featureMatch = re.match(r"\(([^)]*)\)", chunk)
+            if featureMatch is None:
+                return None
+            feature = _mediaFeature(featureMatch.group(1))
+            if feature is None:
+                return None
+            condition = (
+                feature if condition is None else Condition("and", left=condition, right=feature)
+            )
+            chunk = chunk[featureMatch.end() :].strip()
+            if chunk.startswith("and"):
+                chunk = chunk[3:].strip()
+            elif chunk:
+                return None
+        if condition is not None:
+            alternatives.append(condition)
+    if not alternatives:
+        return None
+    result = alternatives[0]
+    for alternative in alternatives[1:]:
+        result = Condition("or", left=result, right=alternative)
+    return result
+
+
+def _splitLogical(text: str) -> tuple[str, str, str] | None:
+    depth = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            for op in ("and", "or"):
+                word = f" {op} "
+                if text.startswith(word, index):
+                    return text[:index], op, text[index + len(word) :]
+        index += 1
+    return None
+
+
+def parseSupportsCondition(text: str) -> Condition | None:
+    """Parse an @supports condition against the properties Ruo knows."""
+    text = text.strip()
+    if not text:
+        return None
+    if text.lower().startswith("not "):
+        negated = parseSupportsCondition(text[4:])
+        return Condition("not", right=negated) if negated is not None else None
+    split = _splitLogical(text)
+    if split is not None:
+        leftText, op, rightText = split
+        left = parseSupportsCondition(leftText)
+        right = parseSupportsCondition(rightText)
+        if left is None or right is None:
+            return None
+        return Condition(op, left=left, right=right)
+    if text.startswith("(") and text.endswith(")"):
+        inside = text[1:-1].strip()
+        if ":" in inside:
+            name, _, _value = inside.partition(":")
+            return Condition("decl", name=name.strip().lower())
+        return parseSupportsCondition(inside)
+    return None
+
+
+@dataclass(frozen=True)
 class CSSRule:
     selector: Selector
     declarations: Mapping[str, str]
     order: int
     important: frozenset[str] = frozenset()
+    media: Condition | None = None
+    supports: Condition | None = None
 
     @property
     def specificity(self) -> tuple[int, int, int]:
@@ -351,14 +545,22 @@ def parseDeclarations(body: str) -> tuple[dict[str, str], set[str]]:
 
 
 def parseCss(text: str) -> list[CSSRule]:
-    """Parse CSS text into rules.
+    """Parse CSS text into rules, including @media and @supports blocks.
 
-    At-rules (``@media``, ``@supports``, ``@keyframes``...) are skipped: their
-    condition cannot be evaluated without a document context.
+    Other at-rules (``@keyframes``, ``@font-face``, ``@layer``...) are skipped.
     """
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    counter = [0]
+    return _parseRules(text, None, None, counter)
+
+
+def _parseRules(
+    text: str,
+    media: Condition | None,
+    supports: Condition | None,
+    counter: list[int],
+) -> list[CSSRule]:
     rules: list[CSSRule] = []
-    order = 0
     index = 0
     while index < len(text):
         brace = text.find("{", index)
@@ -369,6 +571,23 @@ def parseCss(text: str) -> list[CSSRule]:
         body = text[brace + 1 : end]
         index = end + 1
         if prelude.startswith("@"):
+            name, _, conditionText = prelude[1:].partition(" ")
+            name = name.strip().lower()
+            nestedMedia = media
+            nestedSupports = supports
+            if name == "media":
+                condition = parseMediaQuery(conditionText)
+                if condition is None:
+                    continue
+                nestedMedia = _combine(media, condition)
+            elif name == "supports":
+                condition = parseSupportsCondition(conditionText)
+                if condition is None:
+                    continue
+                nestedSupports = _combine(supports, condition)
+            else:
+                continue
+            rules.extend(_parseRules(body, nestedMedia, nestedSupports, counter))
             continue
         declarations, important = parseDeclarations(body)
         if not declarations:
@@ -381,11 +600,13 @@ def parseCss(text: str) -> list[CSSRule]:
                 CSSRule(
                     selector=selector,
                     declarations=dict(declarations),
-                    order=order,
+                    order=counter[0],
                     important=frozenset(important),
+                    media=media,
+                    supports=supports,
                 )
             )
-            order += 1
+            counter[0] += 1
     return rules
 
 
@@ -415,6 +636,7 @@ def resolveStyleSheet(
     className: str | None = None,
     kind: str | None = None,
     elementId: str | None = None,
+    viewport: Size | None = None,
 ) -> Style:
     """Apply the cascade of *sheet* for an element, then its inline classes."""
     classes = frozenset((className or "").split())
@@ -423,7 +645,15 @@ def resolveStyleSheet(
         known = [name for name in (className or "").split() if name in sheet.classes]
         if known:
             base = sheet.resolve(" ".join(known))
-    rules = [rule for rule in getattr(sheet, "rules", ()) if rule.matches(kind, elementId, classes)]
+    rules = []
+    for rule in getattr(sheet, "rules", ()):
+        if not rule.matches(kind, elementId, classes):
+            continue
+        if rule.media is not None and (viewport is None or not rule.media.test(viewport)):
+            continue
+        if rule.supports is not None and not rule.supports.test(Size(0, 0)):
+            continue
+        rules.append(rule)
     if not rules:
         return base
     rules.sort(key=lambda rule: (rule.specificity, rule.order))
