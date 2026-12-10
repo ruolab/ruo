@@ -21,30 +21,17 @@ __all__ = ["run"]
 def _rgba(value: str | None, opacity: float = 1.0) -> Any:
     from gi.repository import Gdk
 
-    color = Gdk.RGBA()
-    text = (value or "").strip()
-    alpha = max(0.0, min(1.0, opacity))
-    if text.startswith("#"):
-        hexv = text[1:]
-        if len(hexv) in (6, 8):
-            color.red = int(hexv[0:2], 16) / 255
-            color.green = int(hexv[2:4], 16) / 255
-            color.blue = int(hexv[4:6], 16) / 255
-            if len(hexv) == 8:
-                alpha *= int(hexv[6:8], 16) / 255
-            color.alpha = alpha
-            return color
-    from ruo_skia import _NAMED_COLORS
+    from ruo_skia import _parseCssColor
 
-    rgba = _NAMED_COLORS.get(text.lower())
-    if rgba is not None:
-        color.red = rgba[0] / 255
-        color.green = rgba[1] / 255
-        color.blue = rgba[2] / 255
-        color.alpha = rgba[3] / 255 * alpha
+    color = Gdk.RGBA()
+    parsed = _parseCssColor(value or "")
+    alpha = max(0.0, min(1.0, opacity))
+    if parsed is None:
+        color.red = color.green = color.blue = 0.0
+        color.alpha = alpha
         return color
-    color.red = color.green = color.blue = 0.0
-    color.alpha = alpha
+    color.red, color.green, color.blue, colorAlpha = parsed
+    color.alpha = colorAlpha * alpha
     return color
 
 

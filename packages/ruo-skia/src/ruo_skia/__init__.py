@@ -191,6 +191,117 @@ def _colorText(value: str, theme: Theme) -> tuple[str, float]:
     return name.strip(), multiplier
 
 
+def _component(token: str, scale: float = 1.0) -> float:
+    token = token.strip().lower()
+    if token.endswith("%"):
+        return float(token[:-1]) / 100.0 * scale
+    if token.endswith("deg"):
+        token = token[:-3]
+    return float(token)
+
+
+def _colorArgs(body: str) -> tuple[list[str], str | None]:
+    """Split color function arguments, legacy (commas) or modern (spaces)."""
+    if "/" in body:
+        main, _, alpha = body.partition("/")
+        return main.replace(",", " ").split(), alpha.strip()
+    if "," in body:
+        items = [item.strip() for item in body.split(",")]
+        if len(items) == 4:
+            return items[:3], items[3]
+        return items, None
+    return body.split(), None
+
+
+def _hslToRgb(hue: float, saturation: float, lightness: float) -> tuple[float, float, float]:
+    hue = (hue % 360.0) / 360.0
+    saturation = max(0.0, min(saturation, 1.0))
+    lightness = max(0.0, min(lightness, 1.0))
+    if saturation == 0:
+        return lightness, lightness, lightness
+    q = (
+        lightness * (1 + saturation)
+        if lightness < 0.5
+        else lightness + saturation - lightness * saturation
+    )
+    p = 2 * lightness - q
+
+    def channel(t: float) -> float:
+        t = t % 1.0
+        if t < 1 / 6:
+            return p + (q - p) * 6 * t
+        if t < 1 / 2:
+            return q
+        if t < 2 / 3:
+            return p + (q - p) * (2 / 3 - t) * 6
+        return p
+
+    return channel(hue + 1 / 3), channel(hue), channel(hue - 1 / 3)
+
+
+def _hwbToRgb(hue: float, white: float, black: float) -> tuple[float, float, float]:
+    white = max(0.0, min(white, 1.0))
+    black = max(0.0, min(black, 1.0))
+    if white + black >= 1:
+        gray = white / (white + black)
+        return gray, gray, gray
+    red, green, blue = _hslToRgb(hue, 1.0, 0.5)
+    factor = 1 - white - black
+    return red * factor + white, green * factor + white, blue * factor + white
+
+
+def _parseCssColor(value: str) -> tuple[float, float, float, float] | None:
+    """Parse a CSS color: hex, named, rgb(), hsl() or hwb()."""
+    text = value.strip().lower()
+    if text.startswith("#"):
+        digits = text[1:]
+        if len(digits) in (3, 4):
+            digits = "".join(char * 2 for char in digits)
+        if len(digits) == 6:
+            digits += "ff"
+        if len(digits) != 8:
+            return None
+        try:
+            red, green, blue, alpha = (
+                int(digits[index : index + 2], 16) / 255.0 for index in (0, 2, 4, 6)
+            )
+        except ValueError:
+            return None
+        return red, green, blue, alpha
+    named = _NAMED_COLORS.get(text)
+    if named is not None:
+        return named[0] / 255, named[1] / 255, named[2] / 255, named[3] / 255
+    match = re.fullmatch(r"(rgba?|hsla?|hwb)\((.*)\)", text)
+    if match is None:
+        return None
+    kind, body = match.group(1), match.group(2)
+    parts, alphaToken = _colorArgs(body)
+    if len(parts) != 3:
+        return None
+    alpha = 1.0
+    if alphaToken is not None:
+        try:
+            alpha = max(0.0, min(_component(alphaToken), 1.0))
+        except ValueError:
+            return None
+    try:
+        if kind.startswith("rgb"):
+            red, green, blue = (
+                max(0.0, min(_component(part, 255) / 255.0, 1.0)) for part in parts
+            )
+        elif kind.startswith("hsl"):
+            red, green, blue = _hslToRgb(
+                _component(parts[0]), _component(parts[1]), _component(parts[2])
+            )
+        else:
+            red, green, blue = _hwbToRgb(
+                _component(parts[0]), _component(parts[1]), _component(parts[2])
+            )
+    except ValueError:
+        return None
+    return red, green, blue, alpha
+
+
 @dataclass
 class _Node:
     kind: str
@@ -616,22 +727,13 @@ class SkiaBackend:
             return skia.Color4f(0, 0, 0, 0)
         base, multiplier = _colorText(value, self.theme)
         alpha = max(0.0, min(1.0, opacity)) * multiplier
-        if base.startswith("#"):
-            hexv = base[1:]
-            if len(hexv) == 6:
-                r = int(hexv[0:2], 16)
-                g = int(hexv[2:4], 16)
-                b = int(hexv[4:6], 16)
-                return skia.Color(r, g, b, int(255 * alpha))
-            if len(hexv) == 8:
-                r = int(hexv[0:2], 16)
-                g = int(hexv[2:4], 16)
-                b = int(hexv[4:6], 16)
-                return skia.Color(r, g, b, int(int(hexv[6:8], 16) * alpha))
-        rgba = _NAMED_COLORS.get(base.lower())
-        if rgba is not None:
-            return skia.Color(rgba[0], rgba[1], rgba[2], int(rgba[3] * alpha))
-        return skia.Color(0, 0, 0, int(255 * alpha))
+        parsed = _parseCssColor(base)
+        if parsed is None:
+            return skia.Color(0, 0, 0, int(255 * alpha))
+        red, green, blue, colorAlpha = parsed
+        return skia.Color(
+            int(red * 255), int(green * 255), int(blue * 255), int(colorAlpha * alpha * 255)
+        )
 
     def _style(self, node: _Node) -> Style:
         style = node.props.get("style")
@@ -949,23 +1051,11 @@ class SkiaBackend:
             return (0.0, 0.0, 0.0, 0.0)
         base, multiplier = _colorText(value, self.theme)
         alpha = max(0.0, min(1.0, opacity)) * multiplier
-        if base.startswith("#"):
-            hexv = base[1:]
-            if len(hexv) == 6:
-                r = int(hexv[0:2], 16) / 255
-                g = int(hexv[2:4], 16) / 255
-                b = int(hexv[4:6], 16) / 255
-                return (r, g, b, alpha)
-            if len(hexv) == 8:
-                r = int(hexv[0:2], 16) / 255
-                g = int(hexv[2:4], 16) / 255
-                b = int(hexv[4:6], 16) / 255
-                a = int(hexv[6:8], 16) / 255 * alpha
-                return (r, g, b, a)
-        rgba = _NAMED_COLORS.get(base.lower())
-        if rgba is not None:
-            return (rgba[0] / 255, rgba[1] / 255, rgba[2] / 255, rgba[3] / 255 * alpha)
-        return (0.0, 0.0, 0.0, alpha)
+        parsed = _parseCssColor(base)
+        if parsed is None:
+            return (0.0, 0.0, 0.0, alpha)
+        red, green, blue, colorAlpha = parsed
+        return (red, green, blue, colorAlpha * alpha)
 
     def _roundedRect(self, ctx: Any, x: float, y: float, w: float, h: float, r: float) -> None:
         r = max(0.0, min(r, min(w, h) / 2))
@@ -1351,23 +1441,7 @@ def _transitionProperties(style: Style) -> set[str] | None:
 def _parseColor(value: Any) -> tuple[float, float, float, float] | None:
     if not isinstance(value, str):
         return None
-    text = value.strip()
-    if not text.startswith("#"):
-        return None
-    digits = text[1:]
-    if len(digits) == 3:
-        digits = "".join(char * 2 for char in digits)
-    if len(digits) == 6:
-        digits += "ff"
-    if len(digits) != 8:
-        return None
-    try:
-        red, green, blue, alpha = (
-            int(digits[index : index + 2], 16) / 255.0 for index in (0, 2, 4, 6)
-        )
-    except ValueError:
-        return None
-    return (red, green, blue, alpha)
+    return _parseCssColor(value)
 
 
 def _canAnimate(value: Any) -> bool:
