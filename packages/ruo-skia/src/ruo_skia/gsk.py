@@ -119,15 +119,29 @@ class Painter:
             if opacity < 1.0 and hasattr(snapshot, "push_opacity"):
                 snapshot.push_opacity(opacity)
                 pushed.append("opacity")
-            if radius > 0:
-                from gi.repository import Gsk
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            clipValues = {"hidden", "scroll", "auto", "clip"}
+            clipsX = clipX in clipValues
+            clipsY = clipY in clipValues
+            if clipsX and clipsY:
+                if radius > 0:
+                    from gi.repository import Gsk
 
-                rounded = Gsk.RoundedRect()
-                rounded.init_from_rect(rect, radius)
-                snapshot.push_rounded_clip(rounded)
+                    rounded = Gsk.RoundedRect()
+                    rounded.init_from_rect(rect, radius)
+                    snapshot.push_rounded_clip(rounded)
+                else:
+                    snapshot.push_clip(rect)
                 pushed.append("clip")
-            elif style.overflow in {"hidden", "scroll", "auto"}:
-                snapshot.push_clip(rect)
+            elif clipsX or clipsY:
+                band = self._rect(
+                    frame.x if clipsX else -1e9,
+                    frame.y if clipsY else -1e9,
+                    frame.width if clipsX else 2e9,
+                    frame.height if clipsY else 2e9,
+                )
+                snapshot.push_clip(band)
                 pushed.append("clip")
 
             if style.backgroundColor:

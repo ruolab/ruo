@@ -169,8 +169,10 @@ class SkiaBackend:
             ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
             ctx.set_font_size(fontSize)
             ctx.set_font_options(self._cairoFontOptions(cairo))
-            lines = self._wrapText(ctx, text, maxWidth)
+            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
             width = max((ctx.text_extents(line).width for line in lines), default=0.0)
+            if maxWidth > 0:
+                width = min(width, maxWidth)
             return Size(width, max(len(lines), 1) * lineHeight)
         charWidth = fontSize * 0.56
         width = len(text) * charWidth
@@ -192,21 +194,6 @@ class SkiaBackend:
         except Exception:  # pragma: no cover - depends on system libs
             self._measureCtx = None
         return self._measureCtx
-
-    def _wrapText(self, ctx: Any, text: str, maxWidth: float) -> list[str]:
-        lines: list[str] = []
-        line = ""
-        for word in text.split(" "):
-            trial = word if not line else f"{line} {word}"
-            ext = ctx.text_extents(trial)
-            if maxWidth > 0 and ext.width > maxWidth and line:
-                lines.append(line)
-                line = word
-            else:
-                line = trial
-        if line:
-            lines.append(line)
-        return lines
 
     # -- rendering ----------------------------------------------------------
 
@@ -492,7 +479,12 @@ class SkiaBackend:
         radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         rrect = skia.RRect.MakeRectXY(rect, radius, radius)
 
-        needsLayer = opacity < 1.0 or style.overflow in {"hidden", "scroll", "auto"}
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        clipValues = {"hidden", "scroll", "auto", "clip"}
+        clipsX = clipX in clipValues
+        clipsY = clipY in clipValues
+        needsLayer = opacity < 1.0 or clipsX or clipsY
         if needsLayer:
             paint = skia.Paint(Alphaf=opacity)
             canvas.saveLayer(rect, paint)
@@ -505,8 +497,16 @@ class SkiaBackend:
 
         self._drawBorders(canvas, rect, style, radius)
 
-        if style.overflow in {"hidden", "scroll", "auto"}:
+        if clipsX and clipsY:
             canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+        elif clipsX or clipsY:
+            band = skia.Rect.MakeXYWH(
+                frame.x if clipsX else -1e9,
+                frame.y if clipsY else -1e9,
+                frame.width if clipsX else 2e9,
+                frame.height if clipsY else 2e9,
+            )
+            canvas.clipRect(band, skia.ClipOp.kIntersect, True)
 
         if node.kind == "Text":
             self._drawText(canvas, node, style, frame)
@@ -821,9 +821,23 @@ class SkiaBackend:
         rawRadius = style.borderRadius
         radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         ctx.save()
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        clipValues = {"hidden", "scroll", "auto", "clip"}
+        clipsX = clipX in clipValues
+        clipsY = clipY in clipValues
+        if clipsX and clipsY:
+            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+            ctx.clip()
+        elif clipsX or clipsY:
+            ctx.rectangle(
+                frame.x if clipsX else -1e9,
+                frame.y if clipsY else -1e9,
+                frame.width if clipsX else 2e9,
+                frame.height if clipsY else 2e9,
+            )
+            ctx.clip()
         self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
-        if style.overflow in {"hidden", "scroll", "auto"}:
-            ctx.clip_preserve()
         if style.backgroundColor:
             r, g, b, a = self._cairoColor(style.backgroundColor, opacity)
             ctx.set_source_rgba(r, g, b, a)
@@ -930,16 +944,48 @@ class SkiaBackend:
         ascent = ctx.font_extents()[0]
         x = self._snap(x)
         y = self._snap(y0 + ascent)
-        key = (text, self._family(style), size, weight, maxWidth, self._scale)
+        key = (
+            text,
+            self._family(style),
+            size,
+            weight,
+            maxWidth,
+            self._scale,
+            style.whiteSpace,
+            style.textTransform,
+            style.textOverflow,
+        )
         lines = self._textCache.get(key)
         if lines is None:
-            lines = self._wrapText(ctx, text, maxWidth)
+            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
             if len(self._textCache) > 1024:
                 self._textCache.clear()
             self._textCache[key] = lines
+        align = style.textAlign or "start"
+        decoration = style.textDecorationLine or ""
         for index, line in enumerate(lines):
-            ctx.move_to(x, y + index * lineHeight)
+            if not line:
+                continue
+            lineWidth = ctx.text_extents(line).width
+            offset = 0.0
+            if align == "center":
+                offset = (maxWidth - lineWidth) / 2
+            elif align in ("right", "end"):
+                offset = maxWidth - lineWidth
+            lineX = x + offset
+            lineY = y + index * lineHeight
+            ctx.move_to(lineX, lineY)
             ctx.show_text(line)
+            if "underline" in decoration or "line-through" in decoration:
+                ctx.set_line_width(1)
+                if "underline" in decoration:
+                    ctx.move_to(lineX, lineY + 2)
+                    ctx.line_to(lineX + lineWidth, lineY + 2)
+                if "line-through" in decoration:
+                    middle = lineY - ascent / 2
+                    ctx.move_to(lineX, middle)
+                    ctx.line_to(lineX + lineWidth, middle)
+                ctx.stroke()
 
     def _drawImageCairo(self, ctx: Any, node: _Node, frame: Frame) -> None:
         src = node.props.get("src")
@@ -1204,6 +1250,64 @@ def _composeDead(mark: str, char: str) -> str:
     return unicodedata.normalize("NFC", char + mark)
 
 
+def _transformText(text: str, style: Style) -> str:
+    transform = style.textTransform
+    if transform == "uppercase":
+        return text.upper()
+    if transform == "lowercase":
+        return text.lower()
+    if transform == "capitalize":
+        return " ".join(word[:1].upper() + word[1:] for word in text.split(" "))
+    return text
+
+
+def _ellipsize(line: str, maxWidth: float, measure: Callable[[str], float]) -> str:
+    """Cut *line* to fit *maxWidth* with an ellipsis."""
+    if maxWidth <= 0 or measure(line) <= maxWidth:
+        return line
+    ellipsis = "…"
+    if measure(ellipsis) > maxWidth:
+        return ""
+    low, high = 0, len(line)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if measure(line[:middle] + ellipsis) <= maxWidth:
+            low = middle
+        else:
+            high = middle - 1
+    return line[:low] + ellipsis
+
+
+def _textLines(
+    text: str,
+    maxWidth: float,
+    measure: Callable[[str], float],
+    style: Style,
+) -> list[str]:
+    """Break text into lines with HTML-like white-space, wrapping and ellipsis."""
+    text = _transformText(text, style)
+    whiteSpace = (style.whiteSpace or "normal").strip().lower()
+    paragraphs = text.split("\n") if whiteSpace in ("pre", "pre-wrap") else [" ".join(text.split())]
+    wrap = whiteSpace not in ("nowrap", "pre") and maxWidth > 0
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        if not wrap:
+            lines.append(paragraph)
+            continue
+        line = ""
+        for word in paragraph.split(" "):
+            trial = word if not line else f"{line} {word}"
+            if measure(trial) > maxWidth and line:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        lines.append(line)
+    if style.textOverflow == "ellipsis":
+        lines = [_ellipsize(line, maxWidth, measure) for line in lines]
+    return lines
+
+
 def _zIndex(node: _Node) -> int:
     style = node.props.get("style")
     if isinstance(style, Style) and style.zIndex is not None:
@@ -1247,10 +1351,24 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
             if pointer not in {"none", "box-none"}:
                 hits.append(item)
         childClip = clip
-        if isinstance(style, Style) and style.overflow in {"hidden", "scroll", "auto"}:
-            childClip = _clipped(frame, clip)
-            if childClip is None:
-                return
+        if isinstance(style, Style):
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            clipValues = {"hidden", "scroll", "auto", "clip"}
+            clipsX = clipX in clipValues
+            clipsY = clipY in clipValues
+            if clipsX or clipsY:
+                if frame is None:
+                    return
+                band = Frame(
+                    frame.x if clipsX else -1e9,
+                    frame.y if clipsY else -1e9,
+                    frame.width if clipsX else 2e9,
+                    frame.height if clipsY else 2e9,
+                )
+                childClip = _clipped(band, clip)
+                if childClip is None:
+                    return
         children = [child for child in item.children if isinstance(child, _Node)]
         children.sort(key=_zIndex)
         for child in children:

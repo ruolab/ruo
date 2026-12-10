@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from ruo import Style
 from ruo.layout import Frame
-from ruo_skia import SkiaBackend, _composeDead, _editText, _hit
+from ruo_skia import SkiaBackend, _composeDead, _editText, _hit, _textLines
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -204,3 +205,75 @@ def test_dead_key_composition() -> None:
     assert _composeDead("\u0308", "u") == "ü"
     assert _composeDead("\u0327", "c") == "ç"
     assert _composeDead("", "e") == "e"
+
+
+def fakeMeasure(value: str) -> float:
+    return len(value) * 10.0
+
+
+def test_text_lines_wraps_at_max_width() -> None:
+    assert _textLines("aa bb cc", 50, fakeMeasure, Style()) == ["aa bb", "cc"]
+
+
+def test_text_lines_nowrap_keeps_one_line() -> None:
+    assert _textLines("aa bb cc", 50, fakeMeasure, Style(whiteSpace="nowrap")) == ["aa bb cc"]
+
+
+def test_text_lines_pre_keeps_newlines() -> None:
+    assert _textLines("a\nb c", 0, fakeMeasure, Style(whiteSpace="pre")) == ["a", "b c"]
+
+
+def test_text_lines_pre_wrap_keeps_newlines_and_wraps() -> None:
+    assert _textLines("aa bb\ncc", 50, fakeMeasure, Style(whiteSpace="pre-wrap")) == [
+        "aa bb",
+        "cc",
+    ]
+
+
+def test_text_lines_transforms() -> None:
+    assert _textLines("ab cd", 0, fakeMeasure, Style(textTransform="uppercase")) == ["AB CD"]
+    assert _textLines("AB CD", 0, fakeMeasure, Style(textTransform="lowercase")) == ["ab cd"]
+    assert _textLines("ab cd", 0, fakeMeasure, Style(textTransform="capitalize")) == ["Ab Cd"]
+
+
+def test_text_lines_ellipsizes_overflow() -> None:
+    lines = _textLines(
+        "abcdefgh",
+        40,
+        fakeMeasure,
+        Style(whiteSpace="nowrap", textOverflow="ellipsis"),
+    )
+    assert len(lines) == 1
+    assert lines[0].endswith("…")
+    assert fakeMeasure(lines[0]) <= 40
+
+
+def test_text_lines_keeps_fitting_text_with_ellipsis() -> None:
+    assert _textLines("abc", 40, fakeMeasure, Style(textOverflow="ellipsis")) == ["abc"]
+
+
+def test_text_lines_collapses_whitespace_by_default() -> None:
+    assert _textLines("a   b", 0, fakeMeasure, Style()) == ["a b"]
+
+
+def test_overflow_axis_clipping() -> None:
+    def build(clipX: bool) -> tuple[Any, Any]:
+        backend = SkiaBackend()
+        style = Style(
+            width=100,
+            height=100,
+            overflowX="hidden" if clipX else None,
+            overflowY=None if clipX else "hidden",
+        )
+        parent = backend.createInstance("View", {"style": style})
+        child = backend.createInstance("View", {"style": Style(width=50, height=50)})
+        backend.appendChild(parent, child)
+        backend.setFrame(parent, Frame(0, 0, 100, 100))
+        backend.setFrame(child, Frame(200, 20, 50, 50))
+        return parent, child
+
+    clippedX, _ = build(True)
+    assert _hit(clippedX, 220, 40) == []
+
+    clippedY, child = build(False)
+    assert _hit(clippedY, 220, 40) == [child]
