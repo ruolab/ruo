@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from ruo_lang.import_hook import install
-from ruo_skia import run
+from ruo_skia.gsk import run
 
 ROOT = Path(__file__).parent
 install([ROOT])

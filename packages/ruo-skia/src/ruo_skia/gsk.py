@@ -1,0 +1,519 @@
+"""GPU painting for Ruo trees with GtkSnapshot (GTK4 render nodes).
+
+Unlike the bitmap renderer, this path hands every box, border and text run to
+GTK's scene graph, so painting is composited on the GPU by the same engine that
+renders HTML-like CSS widgets, and text is shaped by Pango.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ruo import Element, Root, Style
+from ruo.layout import Frame, Size
+
+__all__ = ["run"]
+
+
+def _rgba(value: str | None, opacity: float = 1.0) -> Any:
+    from gi.repository import Gdk
+
+    color = Gdk.RGBA()
+    text = (value or "").strip()
+    alpha = max(0.0, min(1.0, opacity))
+    if text.startswith("#"):
+        hexv = text[1:]
+        if len(hexv) in (6, 8):
+            color.red = int(hexv[0:2], 16) / 255
+            color.green = int(hexv[2:4], 16) / 255
+            color.blue = int(hexv[4:6], 16) / 255
+            if len(hexv) == 8:
+                alpha *= int(hexv[6:8], 16) / 255
+            color.alpha = alpha
+            return color
+    named = {
+        "white": (1.0, 1.0, 1.0),
+        "black": (0.0, 0.0, 0.0),
+        "transparent": (0.0, 0.0, 0.0),
+    }
+    red, green, blue = named.get(text.lower(), (0.0, 0.0, 0.0))
+    color.red, color.green, color.blue = red, green, blue
+    color.alpha = 0.0 if text.lower() == "transparent" else alpha
+    return color
+
+
+def _px(value: Any) -> float:
+    return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def _side(style: Style, prefix: str, side: str, axis: str) -> float:
+    value = getattr(style, f"{prefix}{side}")
+    if value is None:
+        value = getattr(style, f"{prefix}{axis}", None)
+    if value is None:
+        value = getattr(style, prefix, None)
+    return _px(value)
+
+
+def _borderEdges(style: Style) -> tuple[float, float, float, float]:
+    uniform = _px(style.borderWidth)
+
+    def edge(value: Any) -> float:
+        return float(value) if isinstance(value, (int, float)) else uniform
+
+    return (
+        edge(style.borderTopWidth),
+        edge(style.borderRightWidth),
+        edge(style.borderBottomWidth),
+        edge(style.borderLeftWidth),
+    )
+
+
+class Painter:
+    """Paints a Ruo ``_Node`` tree into a ``Gtk.Snapshot``."""
+
+    def __init__(self, widget: Any) -> None:
+        self.widget = widget
+        self.scale = float(widget.get_scale_factor() or 1)
+
+    # -- helpers ------------------------------------------------------------
+
+    def _snap(self, value: float) -> float:
+        return round(value * self.scale) / self.scale
+
+    def _snapLine(self, value: float, width: float) -> tuple[float, float]:
+        widthDev = max(round(width * self.scale), 1)
+        centerDev = float(round(value * self.scale))
+        if widthDev % 2 == 1:
+            centerDev += 0.5
+        return centerDev / self.scale, widthDev / self.scale
+
+    def _rect(self, x: float, y: float, w: float, h: float) -> Any:
+        from gi.repository import Graphene
+
+        return Graphene.Rect().init(self._snap(x), self._snap(y), max(w, 0.0), max(h, 0.0))
+
+    def _style(self, node: Any) -> Style:
+        style = node.props.get("style")
+        return style if isinstance(style, Style) else Style()
+
+    # -- painting -----------------------------------------------------------
+
+    def paint(self, snapshot: Any, node: Any) -> None:
+        if node.kind == "#text":
+            return
+        style = self._style(node)
+        if style.display == "none" or style.visibility == "hidden":
+            return
+        frame = node.frame
+        if frame.width <= 0 or frame.height <= 0:
+            return
+        opacity = 1.0 if style.opacity is None else float(style.opacity)
+        if opacity <= 0:
+            return
+
+        rect = self._rect(frame.x, frame.y, frame.width, frame.height)
+        radius = _px(style.borderRadius)
+
+        pushed: list[str] = []
+        if opacity < 1.0 and hasattr(snapshot, "push_opacity"):
+            snapshot.push_opacity(opacity)
+            pushed.append("opacity")
+        if radius > 0:
+            from gi.repository import Gsk
+
+            rounded = Gsk.RoundedRect()
+            rounded.init_from_rect(rect, radius)
+            snapshot.push_rounded_clip(rounded)
+            pushed.append("clip")
+        elif style.overflow in {"hidden", "scroll", "auto"}:
+            snapshot.push_clip(rect)
+            pushed.append("clip")
+
+        if style.backgroundColor:
+            snapshot.append_color(_rgba(style.backgroundColor), rect)
+
+        self._borders(snapshot, style, frame)
+
+        if node.kind == "Text":
+            self._text(snapshot, node, style, frame)
+        elif node.kind == "TextInput":
+            self._textInput(snapshot, node, style, frame)
+        elif node.kind == "Image":
+            self._image(snapshot, node, frame)
+
+        for child in node.children:
+            if hasattr(child, "kind"):
+                self.paint(snapshot, child)
+
+        for _ in pushed:
+            snapshot.pop()
+
+    def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
+        if not style.borderColor:
+            return
+        top, right, bottom, left = _borderEdges(style)
+        if max(top, right, bottom, left) <= 0:
+            return
+        color = _rgba(style.borderColor)
+        if top == right == bottom == left and top > 0:
+            width = top
+            snapshot.append_color(
+                color,
+                self._rect(frame.x, frame.y, frame.width, width),
+            )
+            snapshot.append_color(
+                color,
+                self._rect(frame.x, frame.y + frame.height - width, frame.width, width),
+            )
+            snapshot.append_color(color, self._rect(frame.x, frame.y, width, frame.height))
+            snapshot.append_color(
+                color,
+                self._rect(frame.x + frame.width - width, frame.y, width, frame.height),
+            )
+            return
+        if top > 0:
+            snapshot.append_color(color, self._rect(frame.x, frame.y, frame.width, top))
+        if bottom > 0:
+            snapshot.append_color(
+                color,
+                self._rect(frame.x, frame.y + frame.height - bottom, frame.width, bottom),
+            )
+        if left > 0:
+            snapshot.append_color(color, self._rect(frame.x, frame.y, left, frame.height))
+        if right > 0:
+            snapshot.append_color(
+                color,
+                self._rect(frame.x + frame.width - right, frame.y, right, frame.height),
+            )
+
+    def _text(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+        text = "".join(
+            child.text for child in node.children if getattr(child, "kind", "") == "#text"
+        )
+        if not text:
+            return
+        from gi.repository import Graphene, Pango
+
+        padTop = _side(style, "padding", "Top", "Vertical")
+        padLeft = _side(style, "padding", "Left", "Horizontal")
+        padRight = _side(style, "padding", "Right", "Horizontal")
+        borderTop = _borderEdges(style)[0]
+        borderLeft = _borderEdges(style)[3]
+        width = max(frame.width - padLeft - padRight - borderLeft * 2, 0.0)
+
+        layout = self.widget.create_pango_layout(text)
+        desc = layout.get_font_description() or Pango.FontDescription()
+        desc = desc.copy()
+        desc.set_family(style.fontFamily or "Adwaita Sans")
+        desc.set_absolute_size(float(style.fontSize or 14) * Pango.SCALE)
+        bold = str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+        desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+        layout.set_font_description(desc)
+        if width > 0:
+            layout.set_width(int(width * Pango.SCALE))
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+
+        x = self._snap(frame.x + borderLeft + padLeft)
+        y = self._snap(frame.y + borderTop + padTop)
+        snapshot.translate(Graphene.Point().init(x, y))
+        snapshot.append_layout(layout, _rgba(style.color or "#FAFAFA"))
+        snapshot.translate(Graphene.Point().init(-x, -y))
+
+    def _textInput(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+        value = str(node.props.get("value") or "")
+        placeholder = str(node.props.get("placeholder") or "")
+        text = value or placeholder
+        focused = bool(node.props.get("_focused"))
+        if not text and not focused:
+            return
+        from gi.repository import Graphene, Pango
+
+        layout = self.widget.create_pango_layout(text)
+        desc = layout.get_font_description() or Pango.FontDescription()
+        desc = desc.copy()
+        desc.set_family(style.fontFamily or "Adwaita Sans")
+        desc.set_absolute_size(float(style.fontSize or 14) * Pango.SCALE)
+        layout.set_font_description(desc)
+
+        x = self._snap(frame.x + 2)
+        height = layout.get_pixel_size()[1]
+        y = self._snap(frame.y + (frame.height - height) / 2)
+        color = style.color or ("#71717A" if not value else "#FAFAFA")
+        snapshot.translate(Graphene.Point().init(x, y))
+        snapshot.append_layout(layout, _rgba(color))
+        snapshot.translate(Graphene.Point().init(-x, -y))
+        if focused:
+            caretX = self._snap(x + layout.get_pixel_size()[0] + 1)
+            snapshot.append_color(
+                _rgba(style.color or "#FAFAFA"),
+                self._rect(caretX, frame.y + 3, 1, max(frame.height - 6, 0)),
+            )
+
+    def _image(self, snapshot: Any, node: Any, frame: Frame) -> None:
+        src = node.props.get("src")
+        if not src:
+            return
+        texture = self._texture(str(src), frame)
+        if texture is None:
+            return
+        snapshot.append_texture(texture, self._rect(frame.x, frame.y, frame.width, frame.height))
+
+    def _texture(self, src: str, frame: Frame) -> Any:
+        from gi.repository import Gdk
+
+        try:
+            if src.lstrip().startswith("<svg") or (
+                Path(src).is_file() and Path(src).suffix.lower() == ".svg"
+            ):
+                markup = src if src.lstrip().startswith("<svg") else Path(src).read_text()
+                width = max(round(frame.width * self.scale), 1)
+                height = max(round(frame.height * self.scale), 1)
+                import cairo
+                import gi
+
+                gi.require_version("Rsvg", "2.0")
+                from gi.repository import Rsvg
+
+                handle = Rsvg.Handle.new_from_data(markup.encode("utf-8"))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+                ctx = cairo.Context(surface)
+                viewport = Rsvg.Rectangle()
+                viewport.x = 0
+                viewport.y = 0
+                viewport.width = width
+                viewport.height = height
+                handle.render_document(ctx, viewport)
+                surface.flush()
+                pixbuf = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
+                return Gdk.Texture.new_for_pixbuf(pixbuf)
+            path = Path(src)
+            if path.is_file():
+                return Gdk.Texture.new_from_filename(str(path))
+        except Exception:
+            return None
+        return None
+
+
+def _make_view_class() -> Any:
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    class RuoGskView(Gtk.Widget):  # type: ignore[misc]
+        __gtype_name__ = "RuoGskView"
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.node: Any = None
+
+        def do_snapshot(self, snapshot: Any) -> None:
+            if self.node is not None:
+                Painter(self).paint(snapshot, self.node)
+
+    return RuoGskView
+
+
+def _hit(node: Any, x: float, y: float) -> list[Any]:
+    hits: list[Any] = []
+
+    def walk(item: Any) -> None:
+        frame = item.frame
+        if (
+            frame.width > 0
+            and frame.height > 0
+            and frame.x <= x <= frame.x + frame.width
+            and frame.y <= y <= frame.y + frame.height
+        ):
+            hits.append(item)
+        for child in item.children:
+            if hasattr(child, "kind"):
+                walk(child)
+
+    walk(node)
+    return hits
+
+
+def _texts(node: Any) -> str:
+    if node.kind == "#text":
+        return str(node.text)
+    return "".join(_texts(c) for c in node.children if hasattr(c, "kind"))
+
+
+def run(
+    app: Element | Callable[[], Element],
+    *,
+    title: str = "Ruo",
+    size: tuple[int, int] = (800, 600),
+    watch: Path | None = None,
+) -> None:
+    """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window."""
+    import gi
+
+    from ruo_skia import SkiaBackend
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    ViewClass = _make_view_class()
+    backend = SkiaBackend()
+    width, height = size
+    state: dict[str, Any] = {"node": None, "root": None, "focused": None, "hovered": None}
+
+    def mount() -> None:
+        node = backend.createInstance("View", {"style": Style(width=width, height=height)})
+        root = Root(backend, node, size=Size(width, height))
+        element = app() if callable(app) else app
+        root.render(element)
+        state["node"] = node
+        state["root"] = root
+
+    mount()
+    appGtk = Gtk.Application(application_id="dev.ruo.gsk")
+
+    def onActivate(application: Gtk.Application) -> None:
+        window = Gtk.ApplicationWindow(application=application, title=title)
+        window.set_default_size(width, height)
+        view = ViewClass()
+        view.node = state["node"]
+        view.set_hexpand(True)
+        view.set_vexpand(True)
+
+        def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            hits = _hit(node, x, y)
+            focused = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
+            previous = state.get("focused")
+            if previous is not focused:
+                if previous is not None and callable(previous.props.get("onFocus")):
+                    previous.props["onFocus"](False)
+                if focused is not None and callable(focused.props.get("onFocus")):
+                    focused.props["onFocus"](True)
+                state["focused"] = focused
+            for item in reversed(hits):
+                handler = item.props.get("onPress")
+                if callable(handler):
+                    handler()
+                    break
+            view.queue_draw()
+
+        def onKey(_controller: Any, keyval: int, _keycode: int, _mods: int) -> bool:
+            focused = state.get("focused")
+            if focused is None or focused.kind != "TextInput":
+                return False
+            handler = focused.props.get("onChange")
+            if not callable(handler):
+                return False
+            value = str(focused.props.get("value", ""))
+            if keyval == Gdk.KEY_BackSpace:
+                handler(value[:-1])
+            elif keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
+                return False
+            else:
+                uni = Gdk.keyval_to_unicode(keyval)
+                if not uni or uni < 32:
+                    return False
+                handler(value + chr(uni))
+            view.queue_draw()
+            return True
+
+        def onMotion(_controller: Any, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            target = None
+            cursor = "default"
+            for item in reversed(_hit(node, x, y)):
+                if item.kind == "TextInput":
+                    target, cursor = item, "text"
+                    break
+                if callable(item.props.get("onPress")) or callable(item.props.get("onHover")):
+                    target, cursor = item, "pointer"
+                    break
+            with contextlib.suppress(Exception):
+                view.set_cursor_from_name(cursor)
+            if target is state.get("hovered"):
+                return
+            previous = state.get("hovered")
+            if previous is not None and callable(previous.props.get("onHover")):
+                previous.props["onHover"](False)
+            state["hovered"] = target
+            if target is not None and callable(target.props.get("onHover")):
+                target.props["onHover"](True)
+            view.queue_draw()
+
+        click = Gtk.GestureClick()
+        click.connect("pressed", onClick)
+        view.add_controller(click)
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", onKey)
+        window.add_controller(key)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", onMotion)
+        view.add_controller(motion)
+
+        def syncSize() -> bool:
+            w, h = view.get_width(), view.get_height()
+            root = state["root"]
+            node = state["node"]
+            if w > 1 and h > 1 and root is not None and node is not None:
+                current = root.size
+                if current.width != w or current.height != h:
+                    node.props["style"] = Style(width=w, height=h)
+                    root.setSize(Size(w, h))
+                    view.queue_draw()
+            return True
+
+        GLib.timeout_add(250, syncSize)
+        window.set_child(view)
+        window.present()
+
+        if watch is not None:
+            mtimes: dict[Path, float] = {}
+
+            def snapshotFiles() -> dict[Path, float]:
+                return {
+                    path: path.stat().st_mtime
+                    for path in watch.rglob("*.py")
+                    if "__pycache__" not in path.parts
+                }
+
+            mtimes.update(snapshotFiles())
+
+            def poll() -> bool:
+                current = snapshotFiles()
+                if current == mtimes:
+                    return True
+                mtimes.clear()
+                mtimes.update(current)
+                import sys
+
+                for name, mod in list(sys.modules.items()):
+                    modPath = getattr(mod, "__file__", None)
+                    if not modPath:
+                        continue
+                    try:
+                        p = Path(modPath).resolve()
+                    except Exception:
+                        continue
+                    if watch.resolve() in p.parents or p == watch.resolve():
+                        sys.modules.pop(name, None)
+                try:
+                    mount()
+                    view.node = state["node"]
+                    view.queue_draw()
+                except Exception as exc:
+                    print(f"[ruo] reload error: {exc}")
+                return True
+
+            GLib.timeout_add(400, poll)
+
+    appGtk.connect("activate", onActivate)
+    appGtk.run(None)
