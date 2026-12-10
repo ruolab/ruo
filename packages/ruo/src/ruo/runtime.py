@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -326,7 +327,7 @@ class Root:
     def _applyLayout(self) -> None:
         if self._instance is None:
             return
-        boxes, nodes, boxCache = _collect(self._instance, self.styles, self._boxByInstance)
+        boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance)
         self._boxByInstance = boxCache
         # Like an HTML document, the root element fills the viewport unless it
         # asks for an explicit height. Done before layout so children see it.
@@ -583,6 +584,34 @@ def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
     return key
 
 
+_SHORTHAND_FIELDS = {
+    "margin": ("marginTop", "marginRight", "marginBottom", "marginLeft"),
+    "padding": ("paddingTop", "paddingRight", "paddingBottom", "paddingLeft"),
+    "inset": ("top", "right", "bottom", "left"),
+    "gap": ("rowGap", "columnGap"),
+    "borderWidth": ("borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"),
+}
+
+
+def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Expand CSS-like shorthands such as ``margin: "8px 16px"``."""
+    expanded: dict[str, Any] = {}
+    for name, value in values.items():
+        parts = value.split() if isinstance(value, str) else []
+        if name not in _SHORTHAND_FIELDS or not 1 <= len(parts) <= 4:
+            expanded[name] = value
+            continue
+        top = parts[0]
+        right = parts[1] if len(parts) > 1 else top
+        bottom = parts[2] if len(parts) > 2 else top
+        left = parts[3] if len(parts) > 3 else right
+        for fieldName, part in zip(
+            _SHORTHAND_FIELDS[name], (top, right, bottom, left), strict=True
+        ):
+            expanded.setdefault(fieldName, part)
+    return expanded
+
+
 def _styleProp(props: Mapping[str, Any]) -> Style | None:
     style = props.get("style")
     if isinstance(style, Style):
@@ -594,6 +623,7 @@ def _styleProp(props: Mapping[str, Any]) -> Style | None:
         name = _STYLE_ALIASES.get(key, key)
         if name in _STYLE_FIELDS:
             values[name] = value
+    values = _expandShorthands(values)
     if not values:
         return Style()
     try:
@@ -637,9 +667,13 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
     return dataclasses.replace(style, **values)
 
 
-def _hostProps(element: Element, parentNode: Any = None) -> Mapping[str, Any]:
+def _hostProps(
+    element: Element,
+    parentNode: Any = None,
+    styles: StyleSheet | None = None,
+) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
-    style = _styleProp(props)
+    style = _elementStyle(props, styles) if styles is not None else _styleProp(props)
     parentStyle = None
     parentProps = getattr(parentNode, "props", None)
     if isinstance(parentProps, Mapping):
@@ -720,7 +754,7 @@ def _reconcile(
         return _mountComponent(parentNode, parentKind, element, root)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
-        props = _hostProps(element, parentNode)
+        props = _hostProps(element, parentNode, root.styles)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
         instance.mounted = _reconcileChildren(
@@ -736,7 +770,7 @@ def _reconcile(
 def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
-    props = _hostProps(element, parentNode)
+    props = _hostProps(element, parentNode, root.styles)
     node = root.host.createInstance(element.type, props)
     root.host.appendChild(parentNode, node)
     instance = HostInstance(element.type, node, props, parentNode, element.key)
@@ -775,6 +809,14 @@ def _renderComponent(instance: ComponentInstance) -> None:
         output = instance.component.fn(**props)
     finally:
         _currentComponent = previous
+    if inspect.isawaitable(output):
+        close = getattr(output, "close", None)
+        if callable(close):
+            close()
+        raise RuntimeError(
+            "async components are not supported yet: return a sync element "
+            "or use a data hook (see issue #35)"
+        )
     children = normalizeChildren(output)
     instance.mounted = _reconcileChildren(
         instance.hostParent,
@@ -851,13 +893,15 @@ def _placeChildren(
             root.host.appendChild(parentNode, node)
 
 
-def _elementStyle(props: Mapping[str, Any], styles: StyleSheet) -> Style:
+def _elementStyle(props: Mapping[str, Any], styles: StyleSheet) -> Style | None:
     className = props.get("className")
     resolved = styles.resolve(className if isinstance(className, str) else None)
     style = _styleProp(props)
     if style is not None:
         return mergeStyles(resolved, style)
-    return resolved
+    if className:
+        return resolved
+    return None
 
 
 def _iterBoxes(box: Box) -> Iterable[Box]:
@@ -872,7 +916,6 @@ def _sameBoxes(first: Sequence[Box], second: Sequence[Box]) -> bool:
 
 def _collect(
     instance: Instance,
-    styles: StyleSheet,
     previous: Mapping[int, Box] | None = None,
 ) -> tuple[list[Box], dict[int, Any], dict[int, Box]]:
     nodes: dict[int, Any] = {}
@@ -928,7 +971,11 @@ def _collect(
         if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
             text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
             children = []
-        style = _elementStyle(item.props, styles)
+        elif item.kind == "TextInput":
+            text = str(item.props.get("value") or item.props.get("placeholder") or "")
+        style = item.props.get("style")
+        if not isinstance(style, Style):
+            style = Style()
         if item.kind in ("Text", "Button") and style.width is None:
             # Inline-like elements in HTML: shrink to fit, but never wider
             # than the available space (long text still wraps).

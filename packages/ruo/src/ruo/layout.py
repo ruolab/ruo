@@ -116,6 +116,80 @@ def layoutSubtree(
     )
 
 
+def _trackTokens(template: str) -> list[str]:
+    """Split a grid template, expanding ``repeat(n, ...)``."""
+    tokens: list[str] = []
+    index = 0
+    while index < len(template):
+        char = template[index]
+        if char.isspace():
+            index += 1
+            continue
+        if template.startswith("repeat(", index):
+            depth = 1
+            end = index + 7
+            while end < len(template) and depth:
+                if template[end] == "(":
+                    depth += 1
+                elif template[end] == ")":
+                    depth -= 1
+                end += 1
+            inner = template[index + 7 : end - 1]
+            countText, _, rest = inner.partition(",")
+            try:
+                count = int(countText.strip())
+            except ValueError:
+                count = 1
+            tokens.extend(_trackTokens(rest) * max(count, 0))
+            index = end
+            continue
+        end = index
+        while end < len(template) and not template[end].isspace():
+            end += 1
+        tokens.append(template[index:end])
+        index = end
+    return tokens
+
+
+def _trackLength(token: str, available: float) -> float:
+    token = token.strip().lower()
+    try:
+        if token.endswith("%"):
+            return available * float(token[:-1]) / 100
+        if token.endswith("px"):
+            return float(token[:-2])
+        return float(token)
+    except ValueError:
+        return 0.0
+
+
+def _parseTrack(token: str, available: float) -> tuple[str, float, float]:
+    """(kind, value, minimum) for one grid track token."""
+    token = token.strip().lower()
+    if token.startswith("minmax(") and token.endswith(")"):
+        parts = [part.strip() for part in token[7:-1].split(",", 1)]
+        minimum = _trackLength(parts[0], available) if parts else 0.0
+        kind, value, _ = _parseTrack(parts[1] if len(parts) > 1 else "auto", available)
+        if kind == "fr":
+            return "fr", value, minimum
+        return "px", max(value, minimum), 0.0
+    if token.endswith("fr"):
+        try:
+            return "fr", float(token[:-2]), 0.0
+        except ValueError:
+            return "fr", 1.0, 0.0
+    if token.endswith("%"):
+        return "px", _trackLength(token, available), 0.0
+    if token.endswith("px"):
+        return "px", _trackLength(token, available), 0.0
+    if token in {"auto", "min-content", "max-content", "fit-content"}:
+        return "fr", 1.0, 0.0
+    try:
+        return "px", float(token), 0.0
+    except ValueError:
+        return "fr", 1.0, 0.0
+
+
 class _Engine:
     def __init__(self, measure: MeasureText, theme: Theme) -> None:
         self.measure = measure
@@ -905,25 +979,18 @@ class _Engine:
     def _tracks(self, template: str | None, available: float) -> list[float]:
         if not template:
             return [available]
-        specs: list[tuple[str, float]] = []
-        fixed = 0.0
-        fractions = 0.0
-        for entry in template.split():
-            if entry.endswith("fr"):
-                value = float(entry[:-2])
-                specs.append(("fr", value))
-                fractions += value
-            elif entry == "auto":
-                specs.append(("fr", 1.0))
-                fractions += 1.0
-            else:
-                value = float(entry[:-2] if entry.endswith("px") else entry)
-                specs.append(("px", value))
-                fixed += value
+        specs = [_parseTrack(token, available) for token in _trackTokens(template)]
+        if not specs:
+            return [available]
+        fixed = sum(value for kind, value, _minimum in specs if kind == "px")
+        fractions = sum(value for kind, value, _minimum in specs if kind == "fr")
         remaining = max(available - fixed, 0.0)
         return [
-            value if kind == "px" else (remaining * value / fractions if fractions else 0.0)
-            for kind, value in specs
+            max(
+                minimum,
+                value if kind == "px" else (remaining * value / fractions if fractions else 0.0),
+            )
+            for kind, value, minimum in specs
         ]
 
     def _itemsAlignment(self, style: Style) -> tuple[str, str]:

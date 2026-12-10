@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Root, Text, View, component, useState
+from ruo import Button, Element, Root, Text, TextInput, View, component, useState
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -387,3 +387,15 @@ def test_button_shrinks_to_fit_by_default() -> None:
     assert isinstance(button, Node)
     assert button.frame is not None
     assert button.frame.width == 16
+
+
+def test_text_input_has_an_intrinsic_height() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[TextInput()]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    field = page.children[0]
+    assert isinstance(field, Node)
+    assert field.frame is not None
+    assert field.frame.height > 0

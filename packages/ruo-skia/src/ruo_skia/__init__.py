@@ -28,6 +28,43 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     skia = None
 
+_NAMED_COLORS: dict[str, tuple[int, int, int, int]] = {
+    "transparent": (0, 0, 0, 0),
+    "black": (0, 0, 0, 255),
+    "white": (255, 255, 255, 255),
+    "silver": (192, 192, 192, 255),
+    "gray": (128, 128, 128, 255),
+    "grey": (128, 128, 128, 255),
+    "red": (255, 0, 0, 255),
+    "maroon": (128, 0, 0, 255),
+    "orange": (255, 165, 0, 255),
+    "yellow": (255, 255, 0, 255),
+    "olive": (128, 128, 0, 255),
+    "lime": (0, 255, 0, 255),
+    "green": (0, 128, 0, 255),
+    "aqua": (0, 255, 255, 255),
+    "cyan": (0, 255, 255, 255),
+    "teal": (0, 128, 128, 255),
+    "blue": (0, 0, 255, 255),
+    "navy": (0, 0, 128, 255),
+    "fuchsia": (255, 0, 255, 255),
+    "magenta": (255, 0, 255, 255),
+    "purple": (128, 0, 128, 255),
+    "pink": (255, 192, 203, 255),
+    "brown": (165, 42, 42, 255),
+}
+
+
+def _colorText(value: str, theme: Theme) -> tuple[str, float]:
+    """Resolve theme tokens and the ``/alpha`` suffix of a color."""
+    resolved = theme.resolveColor(value) or value
+    name, _, alpha = resolved.partition("/")
+    multiplier = 1.0
+    if alpha:
+        with contextlib.suppress(ValueError):
+            multiplier = float(alpha[:-1]) / 100 if alpha.endswith("%") else float(alpha) / 100
+    return name.strip(), multiplier
+
 
 @dataclass
 class _Node:
@@ -430,31 +467,24 @@ class SkiaBackend:
             return 0
         if value is None:
             return skia.Color4f(0, 0, 0, 0)
-        text = value.strip()
-        if text.startswith("#"):
-            hexv = text[1:]
+        base, multiplier = _colorText(value, self.theme)
+        alpha = max(0.0, min(1.0, opacity)) * multiplier
+        if base.startswith("#"):
+            hexv = base[1:]
             if len(hexv) == 6:
                 r = int(hexv[0:2], 16)
                 g = int(hexv[2:4], 16)
                 b = int(hexv[4:6], 16)
-                a = int(255 * max(0.0, min(1.0, opacity)))
-                return skia.Color(r, g, b, a)
+                return skia.Color(r, g, b, int(255 * alpha))
             if len(hexv) == 8:
                 r = int(hexv[0:2], 16)
                 g = int(hexv[2:4], 16)
                 b = int(hexv[4:6], 16)
-                a = int(int(hexv[6:8], 16) * max(0.0, min(1.0, opacity)))
-                return skia.Color(r, g, b, a)
-        named = {
-            "white": (255, 255, 255, 255),
-            "black": (0, 0, 0, 255),
-            "transparent": (0, 0, 0, 0),
-        }
-        rgba = named.get(text.lower())
+                return skia.Color(r, g, b, int(int(hexv[6:8], 16) * alpha))
+        rgba = _NAMED_COLORS.get(base.lower())
         if rgba is not None:
-            a = int(rgba[3] * max(0.0, min(1.0, opacity)))
-            return skia.Color(rgba[0], rgba[1], rgba[2], a)
-        return skia.Color(0, 0, 0, int(255 * max(0.0, min(1.0, opacity))))
+            return skia.Color(rgba[0], rgba[1], rgba[2], int(rgba[3] * alpha))
+        return skia.Color(0, 0, 0, int(255 * alpha))
 
     def _style(self, node: _Node) -> Style:
         style = node.props.get("style")
@@ -770,25 +800,25 @@ class SkiaBackend:
     ) -> tuple[float, float, float, float]:
         if value is None:
             return (0.0, 0.0, 0.0, 0.0)
-        text = value.strip()
-        if text.startswith("#"):
-            hexv = text[1:]
+        base, multiplier = _colorText(value, self.theme)
+        alpha = max(0.0, min(1.0, opacity)) * multiplier
+        if base.startswith("#"):
+            hexv = base[1:]
             if len(hexv) == 6:
                 r = int(hexv[0:2], 16) / 255
                 g = int(hexv[2:4], 16) / 255
                 b = int(hexv[4:6], 16) / 255
-                return (r, g, b, max(0.0, min(1.0, opacity)))
+                return (r, g, b, alpha)
             if len(hexv) == 8:
                 r = int(hexv[0:2], 16) / 255
                 g = int(hexv[2:4], 16) / 255
                 b = int(hexv[4:6], 16) / 255
-                a = int(hexv[6:8], 16) / 255 * max(0.0, min(1.0, opacity))
+                a = int(hexv[6:8], 16) / 255 * alpha
                 return (r, g, b, a)
-        named = {"white": (1, 1, 1, 1), "black": (0, 0, 0, 1), "transparent": (0, 0, 0, 0)}
-        rgba = named.get(text.lower())
+        rgba = _NAMED_COLORS.get(base.lower())
         if rgba is not None:
-            return (rgba[0], rgba[1], rgba[2], rgba[3] * max(0.0, min(1.0, opacity)))
-        return (0.0, 0.0, 0.0, max(0.0, min(1.0, opacity)))
+            return (rgba[0] / 255, rgba[1] / 255, rgba[2] / 255, rgba[3] / 255 * alpha)
+        return (0.0, 0.0, 0.0, alpha)
 
     def _roundedRect(self, ctx: Any, x: float, y: float, w: float, h: float, r: float) -> None:
         r = max(0.0, min(r, min(w, h) / 2))

@@ -18,7 +18,7 @@ from ruo import (
     useSignal,
     useState,
 )
-from ruo.style import Style
+from ruo.style import Style, StyleSheet
 from ruo_test import HeadlessBackend, Node, toDict
 
 
@@ -334,3 +334,69 @@ def test_host_scheduler_defers_updates_until_flush() -> None:
     root.flush()
     assert toDict(container)["children"][0]["children"] == ["2"]
     assert renders == 2
+
+
+def test_inheritance_uses_the_class_name_style() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, styles=StyleSheet({"page": Style(color="#123456")}))
+    root.render(View(className="page", children=[Text(children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#123456"
+
+
+def test_child_class_wins_over_inherited_color() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        styles=StyleSheet({"page": Style(color="#111111"), "label": Style(color="#222222")}),
+    )
+    root.render(View(className="page", children=[Text(className="label", children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#222222"
+
+
+def test_css_shorthand_strings_expand() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            style={"margin": "8px 16px", "padding": "2px 4px 6px 8px"},
+            children=[Text(children=["x"])],
+        )
+    )
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    style = view.props["style"]
+    assert (style.marginTop, style.marginRight, style.marginBottom, style.marginLeft) == (
+        "8px",
+        "16px",
+        "8px",
+        "16px",
+    )
+    assert (style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft) == (
+        "2px",
+        "4px",
+        "6px",
+        "8px",
+    )
+
+
+def test_async_component_reports_a_clear_error() -> None:
+    @component
+    async def Async() -> Element:
+        return Text(children=["x"])
+
+    root, _ = makeRoot()
+    with pytest.raises(RuntimeError, match="async components"):
+        root.render(Async())
