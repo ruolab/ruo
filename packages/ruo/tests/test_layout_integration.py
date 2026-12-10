@@ -83,3 +83,27 @@ def test_style_mapping_from_jsx_is_applied() -> None:
     assert isinstance(view, Node)
     assert view.frame == Frame(0, 0, 200, 40)
     assert view.props["style"] == Style(padding=10, height=40)
+
+
+def test_page_fills_the_viewport() -> None:
+    root, container = makeRoot()
+    root.render(View())
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 100)
+
+
+def test_page_keeps_an_explicit_height() -> None:
+    root, container = makeRoot()
+    root.render(View(style=Style(height=30)))
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert view.frame == Frame(0, 0, 200, 30)
+
+
+def test_content_size_reports_overflow() -> None:
+    root, _ = makeRoot()
+    root.render(View(children=[View(style=Style(height=300))]))
+
+    assert root.contentSize.width <= 200
+    assert root.contentSize.height == 300

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,7 +14,7 @@ from ruo.host import HostConfig
 from ruo.layout import Box, Size, layout
 from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, mergeStyles
 
-__all__ = ["Root", "useEffect", "useState"]
+__all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
 
 _MAX_PASSES = 50
 
@@ -33,7 +34,12 @@ class _EffectHook:
     cleanup: Callable[[], None] | None = None
 
 
-_Hook = _StateHook | _EffectHook
+@dataclass
+class _SignalHook:
+    signal: Signal[Any]
+
+
+_Hook = _StateHook | _EffectHook | _SignalHook
 
 
 # -- instances --------------------------------------------------------------
@@ -53,6 +59,7 @@ class ComponentInstance:
     hooks: list[_Hook] = field(default_factory=list)
     hookIndex: int = 0
     mounted: list[Instance] = field(default_factory=list)
+    alive: bool = True
 
 
 @dataclass
@@ -84,6 +91,36 @@ Instance = HostInstance | ComponentInstance | TextInstance
 _currentComponent: ComponentInstance | None = None
 
 
+class Signal[T]:
+    """A fine-grained value: components that read it re-render when it changes."""
+
+    def __init__(self, value: T) -> None:
+        self._value = value
+        self._subscribers: dict[int, ComponentInstance] = {}
+
+    @property
+    def value(self) -> T:
+        instance = _currentComponent
+        if instance is not None:
+            self._subscribers[id(instance)] = instance
+        return self._value
+
+    def set(self, value: T) -> None:
+        if value == self._value:
+            return
+        self._value = value
+        for key, instance in list(self._subscribers.items()):
+            if instance.alive:
+                instance.root.scheduleUpdate(instance)
+            else:
+                self._subscribers.pop(key, None)
+
+
+def createSignal[T](value: T) -> Signal[T]:
+    """Create a signal that any component can read and update."""
+    return Signal(value)
+
+
 def _requireComponent() -> ComponentInstance:
     if _currentComponent is None:
         raise RuntimeError("hooks can only be called inside a component")
@@ -108,7 +145,20 @@ def _setState(instance: ComponentInstance, index: int, value: Any) -> None:
     if not isinstance(hook, _StateHook):
         raise RuntimeError("hook order changed between renders")
     hook.value = value
-    instance.root.scheduleUpdate()
+    instance.root.scheduleUpdate(instance)
+
+
+def useSignal(initial: Any) -> Signal[Any]:
+    """Return a component-scoped signal, kept across renders."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        instance.hooks.append(_SignalHook(Signal(initial)))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _SignalHook):
+        raise RuntimeError("hook order changed between renders")
+    return hook.signal
 
 
 def useEffect(
@@ -157,11 +207,15 @@ class Root:
         self.theme = theme
         self.styles = styles or StyleSheet({})
         self.size = size or Size(0, 0)
+        self.contentSize = Size(0, 0)
         self.pendingEffects: list[tuple[ComponentInstance, _EffectHook]] = []
         self._element: Element | str | None = None
         self._instance: Instance | None = None
         self._rendering = False
         self._dirty = False
+        self._rootDirty = True
+        self._dirtyComponents: dict[int, ComponentInstance] = {}
+        self._batchDepth = 0
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
@@ -172,13 +226,36 @@ class Root:
     def render(self, element: Element | str) -> None:
         """Mount or update the root element."""
         self._element = element
+        self._rootDirty = True
         self._flush()
 
-    def scheduleUpdate(self) -> None:
-        """Request a new render pass."""
-        self._dirty = True
-        if not self._rendering:
-            self._flush()
+    def batch(self) -> AbstractContextManager[Root]:
+        """Coalesce state updates made inside the block into one render pass."""
+
+        @contextmanager
+        def scope() -> Iterator[Root]:
+            self._batchDepth += 1
+            try:
+                yield self
+            finally:
+                self._batchDepth -= 1
+                if self._batchDepth == 0:
+                    self._flush()
+
+        return scope()
+
+    def scheduleUpdate(self, instance: ComponentInstance | None = None) -> None:
+        """Request a render pass for *instance*, or for the whole tree."""
+        if instance is None:
+            self._rootDirty = True
+        elif instance.alive:
+            self._dirtyComponents[id(instance)] = instance
+        else:
+            return
+        if self._rendering or self._batchDepth:
+            self._dirty = True
+            return
+        self._flush()
 
     def _flush(self) -> None:
         if self._rendering or self._element is None:
@@ -187,14 +264,25 @@ class Root:
         self._rendering = True
         try:
             for _ in range(_MAX_PASSES):
-                self._instance = _reconcile(
-                    self.container, None, self._instance, self._element, self
-                )
+                self._dirty = False
+                if self._rootDirty:
+                    self._instance = _reconcile(
+                        self.container, None, self._instance, self._element, self
+                    )
+                    self._rootDirty = False
+                    self._dirtyComponents.clear()
+                elif self._dirtyComponents:
+                    pending = list(self._dirtyComponents.values())
+                    for component in pending:
+                        if not component.alive or component.root is not self:
+                            continue
+                        _renderComponent(component)
+                else:
+                    return
                 self._applyLayout()
                 self._runEffects()
                 if not self._dirty:
                     return
-                self._dirty = False
             raise RuntimeError("too many re-renders: a component keeps updating state")
         finally:
             self._rendering = False
@@ -212,15 +300,25 @@ class Root:
         if self._instance is None:
             return
         boxes, nodes = _collect(self._instance, self.styles)
+        # Like an HTML document, the root element fills the viewport unless it
+        # asks for an explicit height. Done before layout so children see it.
+        if len(boxes) == 1 and boxes[0].style.height is None:
+            boxes[0].style = dataclasses.replace(boxes[0].style, height=self.size.height)
         rootBox = Box(
             style=Style(width=self.size.width, height=self.size.height),
             children=boxes,
         )
         layout(rootBox, self.size, self.host.measureText, self.theme)
+        contentWidth = 0.0
+        contentHeight = 0.0
         for box in _iterBoxes(rootBox):
             node = nodes.get(id(box))
             if node is not None and box.frame is not None:
                 self.host.setFrame(node, box.frame)
+            if box.frame is not None:
+                contentWidth = max(contentWidth, box.frame.x + box.frame.width)
+                contentHeight = max(contentHeight, box.frame.y + box.frame.height)
+        self.contentSize = Size(contentWidth, contentHeight)
 
 
 # -- reconciliation ---------------------------------------------------------
@@ -341,6 +439,8 @@ def _nodes(instance: Instance) -> list[Any]:
 
 def _unmount(instance: Instance, root: Root) -> None:
     if isinstance(instance, ComponentInstance):
+        instance.alive = False
+        root._dirtyComponents.pop(id(instance), None)
         for child in instance.mounted:
             _unmount(child, root)
         for hook in instance.hooks:
@@ -436,6 +536,7 @@ def _mountComponent(
 
 def _renderComponent(instance: ComponentInstance) -> None:
     global _currentComponent
+    instance.root._dirtyComponents.pop(id(instance), None)
     instance.hookIndex = 0
     previous = _currentComponent
     _currentComponent = instance
