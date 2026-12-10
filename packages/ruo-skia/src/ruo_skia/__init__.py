@@ -12,6 +12,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -78,7 +79,9 @@ class SkiaBackend:
         if newProps == dict(previous):
             return
         self._startTransitions(node, previous.get("style"), newProps.get("style"))
-        node.props = newProps
+        # Backend-only state (focus, caret) uses "_" keys and survives updates.
+        internal = {key: value for key, value in node.props.items() if key.startswith("_")}
+        node.props = {**newProps, **internal}
         self._invalidate(node.frame)
 
     def appendChild(self, parent: _Node, child: Any) -> None:
@@ -690,7 +693,9 @@ class SkiaBackend:
         if text:
             canvas.drawString(text, x, y, font, paint)
         if node.props.get("_focused") and node.props.get("_caret", True):
-            caret_x = x + (font.measureText(value) if value else 0) + 1
+            index = int(node.props.get("_caretIndex", len(value)))
+            prefix = value[: max(0, min(index, len(value)))]
+            caret_x = x + (font.measureText(prefix) if prefix else 0) + 1
             caret = skia.Paint(
                 AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0), StrokeWidth=1
             )
@@ -986,7 +991,9 @@ class SkiaBackend:
             ctx.move_to(x, y)
             ctx.show_text(text)
         if node.props.get("_focused") and node.props.get("_caret", True):
-            ext = ctx.text_extents(value) if value else (0, 0, 0, 0, 0, 0)
+            index = int(node.props.get("_caretIndex", len(value)))
+            prefix = value[: max(0, min(index, len(value)))]
+            ext = ctx.text_extents(prefix) if prefix else (0, 0, 0, 0, 0, 0)
             caret_x = self._snap(x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1)
             ctx.set_line_width(1)
             ctx.move_to(caret_x, frame.y + 4)
@@ -1122,6 +1129,37 @@ def _interpolate(start: Any, end: Any, t: float) -> Any:
             return f"#{red:02X}{green:02X}{blue:02X}"
         return f"#{red:02X}{green:02X}{blue:02X}{alpha:02X}"
     return end
+
+
+def _editText(value: str, index: int, operation: str, char: str = "") -> tuple[str, int]:
+    """Apply a text-editing *operation* at *index*; return (value, caret)."""
+    index = max(0, min(index, len(value)))
+    if operation == "backspace":
+        if index == 0:
+            return value, 0
+        return value[: index - 1] + value[index:], index - 1
+    if operation == "delete":
+        if index >= len(value):
+            return value, index
+        return value[:index] + value[index + 1 :], index
+    if operation == "left":
+        return value, max(index - 1, 0)
+    if operation == "right":
+        return value, min(index + 1, len(value))
+    if operation == "home":
+        return value, 0
+    if operation == "end":
+        return value, len(value)
+    if operation == "insert":
+        return value[:index] + char + value[index:], index + len(char)
+    return value, index
+
+
+def _composeDead(mark: str, char: str) -> str:
+    """Combine a dead-key mark with the next typed character."""
+    if not mark:
+        return char
+    return unicodedata.normalize("NFC", char + mark)
 
 
 def _zIndex(node: _Node) -> int:
@@ -1372,6 +1410,7 @@ def run(
                     prev.props["onFocus"](False)
             if isinstance(focused, _Node):
                 focused.props["_focused"] = True
+                focused.props["_caretIndex"] = len(str(focused.props.get("value", "")))
                 backend.invalidate(focused)
                 if callable(focused.props.get("onFocus")):
                     focused.props["onFocus"](True)
@@ -1385,7 +1424,7 @@ def run(
                     return
             requestRedraw()
 
-        def onKey(_controller: Any, keyval: int, _keycode: int, _state: int) -> bool:
+        def onKey(_controller: Any, keyval: int, _keycode: int, modifiers: int) -> bool:
             focused = state["focused"]
             if not isinstance(focused, _Node) or focused.kind != "TextInput":
                 page = max(state["h"] * 0.9, 1)
@@ -1412,19 +1451,54 @@ def run(
             if not callable(handler):
                 return False
             value = str(focused.props.get("value", ""))
+            index = int(focused.props.get("_caretIndex", len(value)))
             focused.props["_caret"] = True
             caret["on"] = True
-            # Backspace
-            if keyval == Gdk.KEY_BackSpace:
-                dispatch(lambda: handler(value[:-1]))
+
+            operations = {
+                Gdk.KEY_BackSpace: "backspace",
+                Gdk.KEY_Delete: "delete",
+                Gdk.KEY_Left: "left",
+                Gdk.KEY_Right: "right",
+                Gdk.KEY_Home: "home",
+                Gdk.KEY_End: "end",
+            }
+            operation = operations.get(keyval)
+            if operation is not None:
+                newValue, newIndex = _editText(value, index, operation)
+                focused.props["_caretIndex"] = newIndex
+                if newValue != value:
+                    dispatch(lambda: handler(newValue))
+                backend.invalidate(focused)
                 requestRedraw()
                 return True
             # Return/Escape ignore for now
             if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
+                if keyval == Gdk.KEY_Escape:
+                    state["deadMark"] = ""
                 return False
+            # Shortcuts (copy, paste, select all) are not implemented: never
+            # turn Ctrl/Alt combinations into typed characters.
+            if modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+                return False
+            deadMarks = {
+                Gdk.KEY_dead_grave: "\u0300",
+                Gdk.KEY_dead_acute: "\u0301",
+                Gdk.KEY_dead_circumflex: "\u0302",
+                Gdk.KEY_dead_tilde: "\u0303",
+                Gdk.KEY_dead_diaeresis: "\u0308",
+                Gdk.KEY_dead_cedilla: "\u0327",
+            }
+            if keyval in deadMarks:
+                state["deadMark"] = deadMarks[keyval]
+                return True
             uni = Gdk.keyval_to_unicode(keyval)
             if uni and uni >= 32:
-                dispatch(lambda: handler(value + chr(uni)))
+                char = _composeDead(str(state.get("deadMark") or ""), chr(uni))
+                state["deadMark"] = ""
+                newValue, newIndex = _editText(value, index, "insert", char)
+                focused.props["_caretIndex"] = newIndex
+                dispatch(lambda: handler(newValue))
                 requestRedraw()
                 return True
             return False

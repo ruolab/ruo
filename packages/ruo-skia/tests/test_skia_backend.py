@@ -4,7 +4,7 @@ import time
 
 from ruo import Style
 from ruo.layout import Frame
-from ruo_skia import SkiaBackend, _hit
+from ruo_skia import SkiaBackend, _composeDead, _editText, _hit
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -169,3 +169,38 @@ def test_transition_reads_the_shorthand_property() -> None:
     )
 
     assert backend.hasAnimations()
+
+
+def test_edit_text_operations() -> None:
+    assert _editText("hello", 5, "backspace") == ("hell", 4)
+    assert _editText("hello", 0, "backspace") == ("hello", 0)
+    assert _editText("hello", 1, "delete") == ("hllo", 1)
+    assert _editText("hello", 5, "delete") == ("hello", 5)
+    assert _editText("hello", 2, "insert", "X") == ("heXllo", 3)
+    assert _editText("hello", 2, "left") == ("hello", 1)
+    assert _editText("hello", 2, "right") == ("hello", 3)
+    assert _editText("hello", 2, "home") == ("hello", 0)
+    assert _editText("hello", 2, "end") == ("hello", 5)
+    assert _editText("hello", 99, "backspace") == ("hell", 4)
+
+
+def test_backend_state_survives_prop_updates() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance("View", {"style": Style(width=10)})
+    node.props["_focused"] = True
+    node.props["_caretIndex"] = 3
+
+    backend.updateInstance(node, {"style": Style(width=20)}, {"style": Style(width=10)})
+
+    assert node.props["style"] == Style(width=20)
+    assert node.props["_focused"] is True
+    assert node.props["_caretIndex"] == 3
+
+
+def test_dead_key_composition() -> None:
+    assert _composeDead("\u0301", "e") == "é"
+    assert _composeDead("\u0300", "e") == "è"
+    assert _composeDead("\u0302", "a") == "â"
+    assert _composeDead("\u0308", "u") == "ü"
+    assert _composeDead("\u0327", "c") == "ç"
+    assert _composeDead("", "e") == "e"
