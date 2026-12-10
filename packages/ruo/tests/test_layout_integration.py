@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Root, Text, TextInput, View, component, useState
+from ruo import Button, Element, Image, Root, Text, TextInput, View, component, useState
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -399,3 +399,34 @@ def test_text_input_has_an_intrinsic_height() -> None:
     assert isinstance(field, Node)
     assert field.frame is not None
     assert field.frame.height > 0
+
+
+class ImageBackend(HeadlessBackend):
+    def measureImage(self, src: str) -> Size | None:
+        return Size(30, 20) if src == "logo" else None
+
+
+def test_image_gets_its_intrinsic_size() -> None:
+    backend = ImageBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(200, 100))
+    root.render(View(children=[Image(src="logo")]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    image = page.children[0]
+    assert isinstance(image, Node)
+    assert image.frame == Frame(0, 0, 30, 20)
+
+
+def test_explicit_image_size_wins_over_the_intrinsic_one() -> None:
+    backend = ImageBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(200, 100))
+    root.render(View(children=[Image(src="logo", style=Style(width=10, height=10))]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    image = page.children[0]
+    assert isinstance(image, Node)
+    assert image.frame == Frame(0, 0, 10, 10)

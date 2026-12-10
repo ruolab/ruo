@@ -327,7 +327,7 @@ class Root:
     def _applyLayout(self) -> None:
         if self._instance is None:
             return
-        boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance)
+        boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance, self.host)
         self._boxByInstance = boxCache
         # Like an HTML document, the root element fills the viewport unless it
         # asks for an explicit height. Done before layout so children see it.
@@ -923,6 +923,7 @@ def _sameBoxes(first: Sequence[Box], second: Sequence[Box]) -> bool:
 def _collect(
     instance: Instance,
     previous: Mapping[int, Box] | None = None,
+    host: Any = None,
 ) -> tuple[list[Box], dict[int, Any], dict[int, Box]]:
     nodes: dict[int, Any] = {}
     current: dict[int, Box] = {}
@@ -982,6 +983,16 @@ def _collect(
         style = item.props.get("style")
         if not isinstance(style, Style):
             style = Style()
+        if item.kind == "Image" and host is not None:
+            measurer = getattr(host, "measureImage", None)
+            if callable(measurer) and style.width is None and style.height is None:
+                src = item.props.get("src")
+                if isinstance(src, str):
+                    intrinsic = measurer(src)
+                    if intrinsic is not None:
+                        style = dataclasses.replace(
+                            style, width=intrinsic.width, height=intrinsic.height
+                        )
         if item.kind in ("Text", "Button") and style.width is None:
             # Inline-like elements in HTML: shrink to fit, but never wider
             # than the available space (long text still wraps).

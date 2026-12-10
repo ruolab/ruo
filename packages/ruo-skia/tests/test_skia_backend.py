@@ -4,7 +4,7 @@ import time
 from typing import Any
 
 from ruo import Style
-from ruo.layout import Frame
+from ruo.layout import Frame, Size
 from ruo_skia import SkiaBackend, _composeDead, _editText, _hit, _textLines
 
 
@@ -312,3 +312,11 @@ def test_named_and_theme_colors() -> None:
     assert backend._cairoColor("accent") == (124 / 255, 92 / 255, 1.0, 1.0)
     assert backend._cairoColor("accent/50")[3] == 0.5
     assert backend._cairoColor("not-a-color") == (0.0, 0.0, 0.0, 1.0)
+
+
+def test_measure_image_from_svg_markup() -> None:
+    backend = SkiaBackend()
+
+    assert backend.measureImage('<svg viewBox="0 0 24 12"></svg>') == Size(24, 12)
+    assert backend.measureImage('<svg width="10" height="8"></svg>') == Size(10, 8)
+    assert backend.measureImage("missing.png") is None
