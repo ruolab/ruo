@@ -338,6 +338,7 @@ class StyleSheet:
     """Named styles usable through ``className``."""
 
     classes: Mapping[str, Style]
+    rules: tuple[Any, ...] = ()
 
     def resolve(self, className: str | None) -> Style:
         """Merge the classes of *className* in order."""
