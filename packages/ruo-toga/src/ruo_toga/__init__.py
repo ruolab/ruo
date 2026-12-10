@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -368,28 +369,122 @@ def _svgPixbuf(path: Path, size: int) -> Any:
     return gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
 
 
+def _hideFrameTitle(window: toga.MainWindow) -> None:
+    """Hide the native window title so the app content owns it."""
+    impl = getattr(window, "_impl", None)
+    if impl is not None and hasattr(impl, "set_title"):
+        impl.set_title("")
+    header = getattr(impl, "headerbar", None)
+    if header is not None and hasattr(header, "set_show_title"):
+        header.set_show_title(False)
+        if hasattr(header, "set_title_widget"):
+            header.set_title_widget(None)
+        return
+    native = getattr(impl, "native", None)
+    if native is not None and hasattr(native, "set_title"):
+        native.set_title("")
+
+
+_IGNORED = {".git", ".mypy_cache", ".ruff_cache", ".venv", "__pycache__", "node_modules", "tmp"}
+
+
+def _snapshot(root: Path) -> dict[Path, int]:
+    files: dict[Path, int] = {}
+    for path in sorted(root.rglob("*.py")):
+        if any(part in _IGNORED for part in path.relative_to(root).parts):
+            continue
+        try:
+            files[path] = path.stat().st_mtime_ns
+        except OSError:
+            continue
+    return files
+
+
+def _purgeModules(root: Path) -> None:
+    resolved = root.resolve()
+    for name, module in list(sys.modules.items()):
+        origin = getattr(module, "__file__", None)
+        if origin is None:
+            continue
+        try:
+            path = Path(origin).resolve()
+        except OSError:
+            continue
+        if path.is_relative_to(resolved):
+            del sys.modules[name]
+
+
+def _glib() -> Any:
+    try:
+        return importlib.import_module("gi.repository.GLib")
+    except ImportError:
+        return None
+
+
 def run(
-    element: Element,
+    element: Element | Callable[[], Element],
     *,
     title: str = "Ruo",
     size: tuple[int, int] = (390, 844),
+    watch: Path | None = None,
 ) -> None:
-    """Mount *element* in a Toga window and start the event loop."""
+    """Mount an element in a Toga window and start the event loop.
+
+    When *watch* is a directory, Python files under it are polled and the app
+    is re-rendered on change. Pass a callable *element* so the re-render picks
+    up the updated module.
+    """
     backend = TogaBackend()
 
     def startup(app: toga.App, **kwargs: Any) -> toga.Widget:
+        helpGroup = getattr(toga.Group, "HELP", None)
+        for command in list(app.commands):
+            if not isinstance(command, toga.Command):
+                continue
+            if helpGroup is not None and command.group is helpGroup:
+                app.commands.discard(command)
         window = app.main_window
         if not isinstance(window, toga.MainWindow):
             raise RuntimeError("the main window is not available")
+        _hideFrameTitle(window)
         container = toga.Box(style=Pack(direction="column", flex=1))
         root = Root(backend, container, size=Size(*size))
-        root.render(element)
 
-        def onResize(current: toga.Window, **kwargs: Any) -> None:
-            root.setSize(Size(current.size.width, current.size.height))
+        def current() -> Element:
+            if isinstance(element, Element):
+                return element
+            return element()
+
+        root.render(current())
+
+        def onResize(currentWindow: toga.Window, **kwargs: Any) -> None:
+            root.setSize(Size(currentWindow.size.width, currentWindow.size.height))
 
         window.size = size
         window.on_resize = onResize
+
+        if watch is not None:
+            state = _snapshot(watch)
+
+            def tick() -> bool:
+                nonlocal state
+                currentState = _snapshot(watch)
+                if currentState == state:
+                    return True
+                state = currentState
+                _purgeModules(watch)
+                try:
+                    root.render(current())
+                except Exception:
+                    import traceback
+
+                    traceback.print_exc()
+                return True
+
+            glib = _glib()
+            if glib is not None:
+                glib.timeout_add(400, tick)
+
         return container
 
     toga.App(formal_name=title, app_id="org.ruolab.ruo", startup=startup).main_loop()

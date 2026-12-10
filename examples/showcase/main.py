@@ -5,9 +5,15 @@ from pathlib import Path
 from ruo_lang.import_hook import install
 from ruo_toga import run
 
-install([Path(__file__).parent])
+ROOT = Path(__file__).parent
+install([ROOT])
 
-from dashboard import Dashboard  # noqa: E402
+
+def app():
+    from dashboard import Dashboard
+
+    return Dashboard()
+
 
 if __name__ == "__main__":
-    run(Dashboard(), title="Ruo Showcase", size=(1080, 720))
+    run(app, title="Dashboard", size=(1080, 720), watch=ROOT)
