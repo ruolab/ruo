@@ -339,6 +339,7 @@ class StyleSheet:
 
     classes: Mapping[str, Style]
     rules: tuple[Any, ...] = ()
+    keyframes: Mapping[str, Any] = field(default_factory=dict)
 
     def resolve(self, className: str | None) -> Style:
         """Merge the classes of *className* in order."""

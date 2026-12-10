@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
 import pytest
 
 from ruo import Style
+from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
     SkiaBackend,
@@ -15,7 +17,9 @@ from ruo_skia import (
     _editText,
     _filterMatrix,
     _hit,
+    _interpolateDeclarations,
     _invert,
+    _parseAnimation,
     _parseCssColor,
     _parseFilters,
     _parseShadows,
@@ -508,3 +512,65 @@ def test_filter_identity_and_none() -> None:
     identity = _filterMatrix(_parseFilters("hue-rotate(0deg)"))
     assert identity is not None
     assert _applyColorMatrix(identity, (0.3, 0.6, 0.9, 1.0)) == pytest.approx((0.3, 0.6, 0.9, 1.0))
+
+
+def test_parse_animation_shorthand() -> None:
+    spec = _parseAnimation("spin 2s linear 100ms infinite alternate both")
+
+    assert spec is not None
+    assert spec.name == "spin"
+    assert spec.duration == 2.0
+    assert spec.delay == 0.1
+    assert spec.timing == "linear"
+    assert spec.iterations == math.inf
+    assert spec.direction == "alternate"
+    assert spec.fill == "both"
+
+
+def test_interpolate_declarations() -> None:
+    keyframes = Keyframes(
+        "fade",
+        (
+            Keyframe(0.0, {"opacity": "0", "color": "#000000"}),
+            Keyframe(1.0, {"opacity": "1", "color": "#FFFFFF"}),
+        ),
+    )
+
+    middle = _interpolateDeclarations(keyframes, 0.5)
+    assert middle["opacity"] == "0.5"
+    assert middle["color"] == "#808080"
+
+
+def test_interpolate_carries_missing_properties() -> None:
+    keyframes = Keyframes(
+        "grow",
+        (
+            Keyframe(0.0, {"opacity": "0"}),
+            Keyframe(0.5, {"width": "10px"}),
+            Keyframe(1.0, {"opacity": "1"}),
+        ),
+    )
+
+    middle = _interpolateDeclarations(keyframes, 0.5)
+    assert middle["width"] == "10px"
+    assert middle["opacity"] == "0.5"
+
+
+def test_css_animation_advances() -> None:
+    backend = SkiaBackend()
+    backend.defineKeyframes(
+        "fade",
+        Keyframes("fade", (Keyframe(0.0, {"opacity": "0"}), Keyframe(1.0, {"opacity": "1"}))),
+    )
+    node = backend.createInstance(
+        "View", {"style": Style(width=10, height=10, animation="fade 1s linear")}
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+    start = backend._cssAnimations[id(node)].start
+
+    backend.advanceAnimations(start + 0.5)
+    assert backend._style(node).opacity == pytest.approx(0.5)
+
+    backend.advanceAnimations(start + 2.0)
+    assert backend.hasAnimations() is False
+    assert backend._style(node).opacity is None
