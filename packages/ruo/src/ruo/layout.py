@@ -559,7 +559,15 @@ class _Engine:
         contentH: float | None,
         mainGap: float,
         crossGap: float,
+        wrapped: bool = False,
     ) -> tuple[float, float]:
+        if (
+            not wrapped
+            and items
+            and contentH is not None
+            and box.style.flexWrap in ("wrap", "wrap-reverse")
+        ):
+            return self._columnWrap(box, items, x, y, contentW, contentH, mainGap, crossGap)
         align = (
             "stretch"
             if box.style.display == "block"
@@ -672,6 +680,73 @@ class _Engine:
             maxRight = max(maxRight, marginL + size.width + marginR)
         return maxRight, contentH if contentH is not None else total
 
+    def _columnWrap(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float,
+        mainGap: float,
+        crossGap: float,
+    ) -> tuple[float, float]:
+        """Lay out wrapping columns: break items into columns, then place them."""
+        widths: list[float] = []
+        heights: list[float] = []
+        for child in items:
+            marginT, marginR, marginB, marginL = self._edges(child.style, "margin", contentW)
+            width = self._resolveBoxSize(child.style.width, child, contentW)
+            if width is None:
+                width = self._intrinsicWidth(child, contentW)
+            width = max(self._clamp(width, child.style, contentW, "w"), 0.0)
+            measured = self._box(child, 0, 0, width, None, contentW, contentH).height
+            widths.append(width + marginL + marginR)
+            heights.append(measured + marginT + marginB)
+
+        columns: list[list[int]] = []
+        current: list[int] = []
+        used = 0.0
+        for index in range(len(items)):
+            outer = heights[index]
+            extra = mainGap if current else 0.0
+            if current and used + extra + outer > contentH:
+                columns.append(current)
+                current = []
+                used = 0.0
+                extra = 0.0
+            current.append(index)
+            used += extra + outer
+        if current:
+            columns.append(current)
+        if box.style.flexWrap == "wrap-reverse":
+            columns.reverse()
+
+        columnWidths = [max(widths[index] for index in column) for column in columns]
+        alignContent, _justify = self._contentAlignment(box.style)
+        totalW = sum(columnWidths) + crossGap * max(len(columns) - 1, 0)
+        offsetX, extraGap = self._justify(alignContent, contentW - totalW, len(columns))
+        crossGap += extraGap
+
+        cursor = x + offsetX
+        for column, columnW in zip(columns, columnWidths, strict=True):
+            columnItems = [items[index] for index in column]
+            self._column(
+                box, columnItems, cursor, y, columnW, contentH, mainGap, crossGap, wrapped=True
+            )
+            cursor += columnW + crossGap
+        return contentW, contentH
+
+    def _flexBase(self, child: Box, available: float) -> float:
+        _grow, _shrink, basis = self._flex(child.style)
+        base = self._resolveBoxSize(child.style.width, child, available)
+        basisLen = self._len(basis, available)
+        if base is None:
+            base = basisLen
+        if base is None:
+            base = self._intrinsicWidth(child, available)
+        return max(base, 0.0)
+
     def _row(
         self,
         box: Box,
@@ -682,19 +757,13 @@ class _Engine:
         contentH: float | None,
         mainGap: float,
         crossGap: float,
+        wrapped: bool = False,
     ) -> tuple[float, float]:
+        if not wrapped and items and box.style.flexWrap in ("wrap", "wrap-reverse"):
+            return self._rowWrap(box, items, x, y, contentW, contentH, mainGap, crossGap)
         align = self._alignName(box.style.alignItems)
         margins = [self._edges(child.style, "margin", contentW) for child in items]
-        bases: list[float] = []
-        for child in items:
-            _grow, _shrink, basis = self._flex(child.style)
-            base = self._resolveBoxSize(child.style.width, child, contentW)
-            basisLen = self._len(basis, contentW)
-            if base is None:
-                base = basisLen
-            if base is None:
-                base = self._intrinsicWidth(child, contentW)
-            bases.append(max(base, 0.0))
+        bases = [self._flexBase(child, contentW) for child in items]
 
         total = (
             sum(bases)
@@ -776,6 +845,60 @@ class _Engine:
             elif childAlign == "flex-end":
                 self._placeMeasured(child, childX, y + marginT + (maxH - height), height)
         return contentW, contentH if contentH is not None else maxH
+
+    def _rowWrap(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        mainGap: float,
+        crossGap: float,
+    ) -> tuple[float, float]:
+        """Lay out a wrapping row: break items into lines, then stack lines."""
+        margins = [self._edges(child.style, "margin", contentW) for child in items]
+        bases = [self._flexBase(child, contentW) for child in items]
+        lines: list[list[int]] = []
+        current: list[int] = []
+        used = 0.0
+        for index in range(len(items)):
+            outer = bases[index] + margins[index][1] + margins[index][3]
+            extra = mainGap if current else 0.0
+            if current and used + extra + outer > contentW:
+                lines.append(current)
+                current = []
+                used = 0.0
+                extra = 0.0
+            current.append(index)
+            used += extra + outer
+        if current:
+            lines.append(current)
+        if box.style.flexWrap == "wrap-reverse":
+            lines.reverse()
+
+        heights: list[float] = []
+        for line in lines:
+            lineItems = [items[index] for index in line]
+            _width, lineH = self._row(
+                box, lineItems, 0.0, 0.0, contentW, None, mainGap, crossGap, wrapped=True
+            )
+            heights.append(lineH)
+
+        alignContent, _justify = self._contentAlignment(box.style)
+        totalH = sum(heights) + crossGap * max(len(lines) - 1, 0)
+        offsetY = 0.0
+        if contentH is not None:
+            offsetY, extraGap = self._justify(alignContent, contentH - totalH, len(lines))
+            crossGap += extraGap
+
+        cursor = y + offsetY
+        for line, lineH in zip(lines, heights, strict=True):
+            lineItems = [items[index] for index in line]
+            self._row(box, lineItems, x, cursor, contentW, lineH, mainGap, crossGap, wrapped=True)
+            cursor += lineH + crossGap
+        return contentW, contentH if contentH is not None else totalH
 
     # -- grid --------------------------------------------------------------
 
