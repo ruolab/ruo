@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from ruo.layout import Box, Frame, Size, layout
 from ruo.style import Style
 
@@ -162,3 +164,35 @@ def test_min_max_content_width() -> None:
     max_child, min_child = root.children
     assert frameOf(max_child).width == 110.0
     assert frameOf(min_child).width <= frameOf(max_child).width
+
+
+def test_deep_tree_does_not_blow_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo.layout import _Engine
+
+    calls = 0
+    original = _Engine._computeBox
+
+    def counting(
+        self: _Engine,
+        box: Box,
+        x: float,
+        y: float,
+        forcedW: float | None,
+        forcedH: float | None,
+        availW: float,
+        availH: float,
+        stretch: bool = False,
+    ) -> Size:
+        nonlocal calls
+        calls += 1
+        return original(self, box, x, y, forcedW, forcedH, availW, availH, stretch)
+
+    monkeypatch.setattr(_Engine, "_computeBox", counting)
+
+    node = Box(children=[Box(text="leaf")])
+    for _ in range(10):
+        node = Box(children=[node, Box(text="side")])
+    run(Box(children=[node]))
+
+    # Exponential re-layout would be in the tens of thousands here.
+    assert calls < 200

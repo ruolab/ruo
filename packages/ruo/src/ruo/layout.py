@@ -108,6 +108,8 @@ class _Engine:
         self.measure = measure
         self.theme = theme
         self.rootFrame = Frame(0, 0, 0, 0)
+        self._intrinsicCache: dict[tuple[int, float], float] = {}
+        self._minContentCache: dict[tuple[int, float], float] = {}
 
     def run(self, root: Box, available: Size) -> None:
         self.rootFrame = Frame(0, 0, available.width, available.height)
@@ -129,6 +131,15 @@ class _Engine:
         return padL + padR + 2 * border
 
     def _intrinsicWidth(self, box: Box, available: float) -> float:
+        key = (id(box), available)
+        cached = self._intrinsicCache.get(key)
+        if cached is not None:
+            return cached
+        value = self._computeIntrinsicWidth(box, available)
+        self._intrinsicCache[key] = value
+        return value
+
+    def _computeIntrinsicWidth(self, box: Box, available: float) -> float:
         extra = self._horizontalExtra(box.style, available)
         if box.text is not None and not box.children:
             return self.measure(box.text, box.style, 0).width + extra
@@ -159,6 +170,15 @@ class _Engine:
 
     def _minContentWidth(self, box: Box, available: float) -> float:
         """The narrowest a box can be without overflowing its content."""
+        key = (id(box), available)
+        cached = self._minContentCache.get(key)
+        if cached is not None:
+            return cached
+        value = self._computeMinContentWidth(box, available)
+        self._minContentCache[key] = value
+        return value
+
+    def _computeMinContentWidth(self, box: Box, available: float) -> float:
         extra = self._horizontalExtra(box.style, available)
         if box.text is not None and not box.children:
             words = box.text.split()
@@ -342,6 +362,36 @@ class _Engine:
         size = self._computeBox(box, x, y, forcedW, forcedH, availW, availH, stretch)
         box.lastSize = size
         return size
+
+    def _placeMeasured(self, box: Box, x: float, y: float, forcedH: float | None = None) -> Size:
+        """Move an already laid out box instead of laying it out again.
+
+        Only valid when the new forced height equals the measured height: the
+        only difference with the previous call is then the position.
+        """
+        frame = box.frame
+        dx = x - (frame.x if frame is not None else 0.0)
+        dy = y - (frame.y if frame is not None else 0.0)
+        if dx or dy:
+            self._translateBox(box, dx, dy)
+        size = box.lastSize or Size(0, 0)
+        if forcedH is not None:
+            box.constraints = Constraints(
+                box.constraints.forcedW if box.constraints else None,
+                forcedH,
+                box.constraints.availW if box.constraints else 0.0,
+                box.constraints.availH if box.constraints else 0.0,
+                box.constraints.stretch if box.constraints else False,
+            )
+        return size
+
+    def _translateBox(self, box: Box, dx: float, dy: float) -> None:
+        frame = box.frame
+        if frame is not None:
+            box.frame = Frame(frame.x + dx, frame.y + dy, frame.width, frame.height)
+        box.origin = (box.origin[0] + dx, box.origin[1] + dy)
+        for child in box.children:
+            self._translateBox(child, dx, dy)
 
     def _computeBox(
         self,
@@ -567,15 +617,18 @@ class _Engine:
                 childX = x + contentW - widths[index] - marginR
             else:
                 childX = x + marginL
-            size = self._box(
-                child,
-                childX,
-                cursor + marginT,
-                widths[index],
-                finals[index],
-                contentW,
-                contentH or 0.0,
-            )
+            if finals[index] == heights[index]:
+                size = self._placeMeasured(child, childX, cursor + marginT, finals[index])
+            else:
+                size = self._box(
+                    child,
+                    childX,
+                    cursor + marginT,
+                    widths[index],
+                    finals[index],
+                    contentW,
+                    contentH or 0.0,
+                )
             cursor += marginT + size.height + marginB + mainGap + extra
             maxRight = max(maxRight, marginL + size.width + marginR)
         return maxRight, contentH if contentH is not None else total
@@ -675,27 +728,14 @@ class _Engine:
             childAlign = child.style.alignSelf or align
             if childAlign == "stretch" and contentH is not None:
                 finalH = max(contentH - marginT - marginB, 0.0)
-                self._box(child, childX, y + marginT, childW, finalH, contentW, contentH)
+                if finalH == height:
+                    self._placeMeasured(child, childX, y + marginT, finalH)
+                else:
+                    self._box(child, childX, y + marginT, childW, finalH, contentW, contentH)
             elif childAlign == "center":
-                self._box(
-                    child,
-                    childX,
-                    y + marginT + (maxH - height) / 2,
-                    childW,
-                    height,
-                    contentW,
-                    contentH or 0.0,
-                )
+                self._placeMeasured(child, childX, y + marginT + (maxH - height) / 2, height)
             elif childAlign == "flex-end":
-                self._box(
-                    child,
-                    childX,
-                    y + marginT + (maxH - height),
-                    childW,
-                    height,
-                    contentW,
-                    contentH or 0.0,
-                )
+                self._placeMeasured(child, childX, y + marginT + (maxH - height), height)
         return contentW, contentH if contentH is not None else maxH
 
     # -- grid --------------------------------------------------------------

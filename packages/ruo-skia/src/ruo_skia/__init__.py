@@ -66,6 +66,9 @@ class SkiaBackend:
         self._animations: dict[int, dict[str, _Animation]] = {}
         self._animated: dict[int, dict[str, Any]] = {}
         self._imageCache: dict[tuple[str, int, int], Any] = {}
+        self._textCache: dict[tuple[Any, ...], list[str]] = {}
+        self._measureCtx: Any = None
+        self._measureReady = False
 
     # -- tree ---------------------------------------------------------------
 
@@ -154,13 +157,56 @@ class SkiaBackend:
         lineHeight = (
             float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
         )
+        ctx = self._measureContext()
+        if ctx is not None:
+            import cairo
+
+            weight = (
+                cairo.FONT_WEIGHT_BOLD
+                if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+                else cairo.FONT_WEIGHT_NORMAL
+            )
+            ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
+            ctx.set_font_size(fontSize)
+            ctx.set_font_options(self._cairoFontOptions(cairo))
+            lines = self._wrapText(ctx, text, maxWidth)
+            width = max((ctx.text_extents(line).width for line in lines), default=0.0)
+            return Size(width, max(len(lines), 1) * lineHeight)
         charWidth = fontSize * 0.56
         width = len(text) * charWidth
-        lines = 1
+        lineCount = 1
         if maxWidth > 0 and width > maxWidth:
-            lines = max(1, math.ceil(width / maxWidth))
+            lineCount = max(1, math.ceil(width / maxWidth))
             width = maxWidth
-        return Size(width, lines * lineHeight)
+        return Size(width, lineCount * lineHeight)
+
+    def _measureContext(self) -> Any:
+        if self._measureReady:
+            return self._measureCtx
+        self._measureReady = True
+        try:
+            import cairo
+
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+            self._measureCtx = cairo.Context(surface)
+        except Exception:  # pragma: no cover - depends on system libs
+            self._measureCtx = None
+        return self._measureCtx
+
+    def _wrapText(self, ctx: Any, text: str, maxWidth: float) -> list[str]:
+        lines: list[str] = []
+        line = ""
+        for word in text.split(" "):
+            trial = word if not line else f"{line} {word}"
+            ext = ctx.text_extents(trial)
+            if maxWidth > 0 and ext.width > maxWidth and line:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        if line:
+            lines.append(line)
+        return lines
 
     # -- rendering ----------------------------------------------------------
 
@@ -884,19 +930,15 @@ class SkiaBackend:
         ascent = ctx.font_extents()[0]
         x = self._snap(x)
         y = self._snap(y0 + ascent)
-        line = ""
-        for word in text.split(" "):
-            trial = word if not line else f"{line} {word}"
-            ext = ctx.text_extents(trial)
-            if maxWidth > 0 and ext.width > maxWidth and line:
-                ctx.move_to(x, y)
-                ctx.show_text(line)
-                line = word
-                y += lineHeight
-            else:
-                line = trial
-        if line:
-            ctx.move_to(x, y)
+        key = (text, self._family(style), size, weight, maxWidth, self._scale)
+        lines = self._textCache.get(key)
+        if lines is None:
+            lines = self._wrapText(ctx, text, maxWidth)
+            if len(self._textCache) > 1024:
+                self._textCache.clear()
+            self._textCache[key] = lines
+        for index, line in enumerate(lines):
+            ctx.move_to(x, y + index * lineHeight)
             ctx.show_text(line)
 
     def _drawImageCairo(self, ctx: Any, node: _Node, frame: Frame) -> None:
