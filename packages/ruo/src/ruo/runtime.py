@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from ruo.css import resolveStyleSheet, styleFromMapping
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
@@ -452,83 +453,6 @@ class Root:
 # -- reconciliation ---------------------------------------------------------
 
 
-_STYLE_FIELDS = {f.name for f in dataclasses.fields(Style)}
-_STYLE_ALIASES = {
-    "flex-basis": "flexBasis",
-    "flex-direction": "flexDirection",
-    "flex-grow": "flexGrow",
-    "flex-shrink": "flexShrink",
-    "flex-wrap": "flexWrap",
-    "align-items": "alignItems",
-    "align-content": "alignContent",
-    "align-self": "alignSelf",
-    "justify-content": "justifyContent",
-    "justify-items": "justifyItems",
-    "justify-self": "justifySelf",
-    "place-items": "placeItems",
-    "place-content": "placeContent",
-    "background-color": "backgroundColor",
-    "border-radius": "borderRadius",
-    "border-width": "borderWidth",
-    "border-color": "borderColor",
-    "border-top-width": "borderTopWidth",
-    "border-right-width": "borderRightWidth",
-    "border-bottom-width": "borderBottomWidth",
-    "border-left-width": "borderLeftWidth",
-    "border-style": "borderStyle",
-    "box-shadow": "boxShadow",
-    "font-size": "fontSize",
-    "font-weight": "fontWeight",
-    "font-family": "fontFamily",
-    "line-height": "lineHeight",
-    "text-align": "textAlign",
-    "letter-spacing": "letterSpacing",
-    "text-decoration-line": "textDecorationLine",
-    "text-decoration-color": "textDecorationColor",
-    "text-decoration-style": "textDecorationStyle",
-    "text-transform": "textTransform",
-    "white-space": "whiteSpace",
-    "word-break": "wordBreak",
-    "overflow-wrap": "overflowWrap",
-    "text-overflow": "textOverflow",
-    "object-fit": "objectFit",
-    "object-position": "objectPosition",
-    "min-width": "minWidth",
-    "max-width": "maxWidth",
-    "min-height": "minHeight",
-    "max-height": "maxHeight",
-    "z-index": "zIndex",
-    "aspect-ratio": "aspectRatio",
-    "row-gap": "rowGap",
-    "column-gap": "columnGap",
-    "padding-top": "paddingTop",
-    "padding-right": "paddingRight",
-    "padding-bottom": "paddingBottom",
-    "padding-left": "paddingLeft",
-    "margin-top": "marginTop",
-    "margin-right": "marginRight",
-    "margin-bottom": "marginBottom",
-    "margin-left": "marginLeft",
-    "overflow-x": "overflowX",
-    "overflow-y": "overflowY",
-    "pointer-events": "pointerEvents",
-    "user-select": "userSelect",
-    "box-sizing": "boxSizing",
-    "grid-template-columns": "gridTemplateColumns",
-    "grid-template-rows": "gridTemplateRows",
-    "grid-auto-flow": "gridAutoFlow",
-    "backdrop-filter": "backdropFilter",
-    "transform-origin": "transformOrigin",
-    "transition-property": "transitionProperty",
-    "transition-duration": "transitionDuration",
-    "transition-timing-function": "transitionTimingFunction",
-    "transition-delay": "transitionDelay",
-    "container-type": "containerType",
-    "container-name": "containerName",
-    "content-visibility": "contentVisibility",
-}
-
-
 _PAINT_ONLY_STYLE_FIELDS = frozenset(
     {
         "animation",
@@ -584,76 +508,6 @@ def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
     return key
 
 
-_SHORTHAND_FIELDS = {
-    "margin": ("marginTop", "marginRight", "marginBottom", "marginLeft"),
-    "padding": ("paddingTop", "paddingRight", "paddingBottom", "paddingLeft"),
-    "inset": ("top", "right", "bottom", "left"),
-    "gap": ("rowGap", "columnGap"),
-    "borderWidth": ("borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"),
-}
-
-
-def _splitValues(value: str) -> list[str]:
-    """Split on top-level whitespace, keeping calc(...) expressions whole."""
-    parts: list[str] = []
-    current = ""
-    depth = 0
-    for char in value:
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth = max(depth - 1, 0)
-        if char.isspace() and depth == 0:
-            if current:
-                parts.append(current)
-                current = ""
-            continue
-        current += char
-    if current:
-        parts.append(current)
-    return parts
-
-
-def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Expand CSS-like shorthands such as ``margin: "8px 16px"``."""
-    expanded: dict[str, Any] = {}
-    for name, value in values.items():
-        parts = _splitValues(value) if isinstance(value, str) else []
-        if name not in _SHORTHAND_FIELDS or not 1 <= len(parts) <= 4:
-            expanded[name] = value
-            continue
-        top = parts[0]
-        right = parts[1] if len(parts) > 1 else top
-        bottom = parts[2] if len(parts) > 2 else top
-        left = parts[3] if len(parts) > 3 else right
-        for fieldName, part in zip(
-            _SHORTHAND_FIELDS[name], (top, right, bottom, left), strict=True
-        ):
-            expanded.setdefault(fieldName, part)
-    return expanded
-
-
-def _styleProp(props: Mapping[str, Any]) -> Style | None:
-    style = props.get("style")
-    if isinstance(style, Style):
-        return style
-    if not isinstance(style, Mapping):
-        return None
-    values: dict[str, Any] = {}
-    for key, value in style.items():
-        name = _STYLE_ALIASES.get(key, key)
-        if name in _STYLE_FIELDS:
-            values[name] = value
-    values = _expandShorthands(values)
-    if not values:
-        return Style()
-    try:
-        return Style(**values)
-    except TypeError:
-        filtered = {k: v for k, v in values.items() if k in _STYLE_FIELDS}
-        return Style(**filtered)
-
-
 _INHERITED_STYLE_FIELDS = frozenset(
     {
         "color",
@@ -694,7 +548,14 @@ def _hostProps(
     styles: StyleSheet | None = None,
 ) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
-    style = _elementStyle(props, styles) if styles is not None else _styleProp(props)
+    kind = element.type if isinstance(element.type, str) else None
+    rawId = props.get("id")
+    elementId = rawId if isinstance(rawId, str) else None
+    style = (
+        _elementStyle(props, styles, kind, elementId)
+        if styles is not None
+        else styleFromMapping(props)
+    )
     parentStyle = None
     parentProps = getattr(parentNode, "props", None)
     if isinstance(parentProps, Mapping):
@@ -914,13 +775,23 @@ def _placeChildren(
             root.host.appendChild(parentNode, node)
 
 
-def _elementStyle(props: Mapping[str, Any], styles: StyleSheet) -> Style | None:
+def _elementStyle(
+    props: Mapping[str, Any],
+    styles: StyleSheet,
+    kind: str | None = None,
+    elementId: str | None = None,
+) -> Style | None:
     className = props.get("className")
-    resolved = styles.resolve(className if isinstance(className, str) else None)
-    style = _styleProp(props)
+    resolved = resolveStyleSheet(
+        styles,
+        className if isinstance(className, str) else None,
+        kind,
+        elementId,
+    )
+    style = styleFromMapping(props)
     if style is not None:
         return mergeStyles(resolved, style)
-    if className:
+    if resolved != Style():
         return resolved
     return None
 

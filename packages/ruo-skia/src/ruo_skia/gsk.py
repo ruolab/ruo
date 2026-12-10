@@ -14,6 +14,7 @@ from typing import Any
 
 from ruo import Element, Root, Style
 from ruo.layout import Frame, Size
+from ruo_skia import _fontSize
 
 __all__ = ["run"]
 
@@ -213,7 +214,7 @@ class Painter:
         desc = layout.get_font_description() or Pango.FontDescription()
         desc = desc.copy()
         desc.set_family(style.fontFamily or "Adwaita Sans")
-        desc.set_absolute_size(float(style.fontSize or 14) * Pango.SCALE)
+        desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
         bold = str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
         desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
         layout.set_font_description(desc)
@@ -240,7 +241,7 @@ class Painter:
         desc = layout.get_font_description() or Pango.FontDescription()
         desc = desc.copy()
         desc.set_family(style.fontFamily or "Adwaita Sans")
-        desc.set_absolute_size(float(style.fontSize or 14) * Pango.SCALE)
+        desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
         layout.set_font_description(desc)
 
         x = self._snap(frame.x + 2)

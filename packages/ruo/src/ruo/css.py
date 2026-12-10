@@ -1,0 +1,446 @@
+"""CSS parsing and cascade for Ruo styles.
+
+A ``.css`` text is parsed into rules with a specificity, then resolved against
+an element (host kind, id, classes) into the ``Style`` objects the layout and
+the renderers already understand. Only the parts of CSS that Ruo can express
+are applied; unsupported selectors and at-rules are skipped, never guessed.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ruo.style import Style, StyleSheet, mergeStyles
+
+__all__ = [
+    "STYLE_ALIASES",
+    "CSSRule",
+    "Selector",
+    "parseCss",
+    "parseSelector",
+    "resolveStyleSheet",
+    "styleFromMapping",
+    "stylesheetFromCss",
+]
+
+STYLE_FIELDS = {item.name for item in dataclasses.fields(Style)}
+
+STYLE_ALIASES = {
+    "flex-basis": "flexBasis",
+    "flex-direction": "flexDirection",
+    "flex-grow": "flexGrow",
+    "flex-shrink": "flexShrink",
+    "flex-wrap": "flexWrap",
+    "align-items": "alignItems",
+    "align-content": "alignContent",
+    "align-self": "alignSelf",
+    "justify-content": "justifyContent",
+    "justify-items": "justifyItems",
+    "justify-self": "justifySelf",
+    "place-items": "placeItems",
+    "place-content": "placeContent",
+    "background-color": "backgroundColor",
+    "border-radius": "borderRadius",
+    "border-width": "borderWidth",
+    "border-color": "borderColor",
+    "border-top-width": "borderTopWidth",
+    "border-right-width": "borderRightWidth",
+    "border-bottom-width": "borderBottomWidth",
+    "border-left-width": "borderLeftWidth",
+    "border-style": "borderStyle",
+    "box-shadow": "boxShadow",
+    "font-size": "fontSize",
+    "font-weight": "fontWeight",
+    "font-family": "fontFamily",
+    "line-height": "lineHeight",
+    "text-align": "textAlign",
+    "text-decoration": "textDecorationLine",
+    "letter-spacing": "letterSpacing",
+    "text-decoration-line": "textDecorationLine",
+    "text-decoration-color": "textDecorationColor",
+    "text-decoration-style": "textDecorationStyle",
+    "text-transform": "textTransform",
+    "white-space": "whiteSpace",
+    "word-break": "wordBreak",
+    "overflow-wrap": "overflowWrap",
+    "text-overflow": "textOverflow",
+    "object-fit": "objectFit",
+    "object-position": "objectPosition",
+    "min-width": "minWidth",
+    "max-width": "maxWidth",
+    "min-height": "minHeight",
+    "max-height": "maxHeight",
+    "z-index": "zIndex",
+    "aspect-ratio": "aspectRatio",
+    "row-gap": "rowGap",
+    "column-gap": "columnGap",
+    "padding-top": "paddingTop",
+    "padding-right": "paddingRight",
+    "padding-bottom": "paddingBottom",
+    "padding-left": "paddingLeft",
+    "margin-top": "marginTop",
+    "margin-right": "marginRight",
+    "margin-bottom": "marginBottom",
+    "margin-left": "marginLeft",
+    "overflow-x": "overflowX",
+    "overflow-y": "overflowY",
+    "pointer-events": "pointerEvents",
+    "user-select": "userSelect",
+    "box-sizing": "boxSizing",
+    "grid-template-columns": "gridTemplateColumns",
+    "grid-template-rows": "gridTemplateRows",
+    "grid-auto-flow": "gridAutoFlow",
+    "backdrop-filter": "backdropFilter",
+    "transform-origin": "transformOrigin",
+    "transition-property": "transitionProperty",
+    "transition-duration": "transitionDuration",
+    "transition-timing-function": "transitionTimingFunction",
+    "transition-delay": "transitionDelay",
+    "container-type": "containerType",
+    "container-name": "containerName",
+    "content-visibility": "contentVisibility",
+}
+
+_SHORTHAND_FIELDS = {
+    "margin": ("marginTop", "marginRight", "marginBottom", "marginLeft"),
+    "padding": ("paddingTop", "paddingRight", "paddingBottom", "paddingLeft"),
+    "inset": ("top", "right", "bottom", "left"),
+    "gap": ("rowGap", "columnGap"),
+    "borderWidth": ("borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"),
+}
+
+
+def _splitValues(value: str) -> list[str]:
+    """Split on top-level whitespace, keeping calc(...) expressions whole."""
+    parts: list[str] = []
+    current = ""
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char.isspace() and depth == 0:
+            if current:
+                parts.append(current)
+                current = ""
+            continue
+        current += char
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Expand CSS-like shorthands such as ``margin: "8px 16px"``."""
+    expanded: dict[str, Any] = {}
+    for name, value in values.items():
+        parts = _splitValues(value) if isinstance(value, str) else []
+        if name not in _SHORTHAND_FIELDS or not 1 <= len(parts) <= 4:
+            expanded[name] = value
+            continue
+        top = parts[0]
+        right = parts[1] if len(parts) > 1 else top
+        bottom = parts[2] if len(parts) > 2 else top
+        left = parts[3] if len(parts) > 3 else right
+        for fieldName, part in zip(
+            _SHORTHAND_FIELDS[name], (top, right, bottom, left), strict=True
+        ):
+            expanded.setdefault(fieldName, part)
+
+    border = expanded.pop("border", None)
+    if isinstance(border, str):
+        for token in _splitValues(border):
+            if token.endswith("px") or token.replace(".", "", 1).isdigit():
+                expanded.setdefault("borderWidth", token)
+            elif token in {"solid", "dashed", "dotted", "double", "none", "hidden"}:
+                expanded.setdefault("borderStyle", token)
+            else:
+                expanded.setdefault("borderColor", token)
+    return expanded
+
+
+_NUMERIC_STYLE_FIELDS = {
+    "aspectRatio",
+    "flexGrow",
+    "flexShrink",
+    "fontSize",
+    "letterSpacing",
+    "opacity",
+    "order",
+    "zIndex",
+}
+
+
+def _normalizeValue(name: str, value: Any) -> Any:
+    """Turn CSS lengths into the numbers some Style fields expect."""
+    if not isinstance(value, str) or name not in _NUMERIC_STYLE_FIELDS:
+        return value
+    text = value.strip().lower()
+    if text.endswith("px"):
+        text = text[:-2]
+    try:
+        number = float(text)
+    except ValueError:
+        return value
+    if name in {"order", "zIndex"}:
+        return int(number)
+    return number
+
+
+def styleFromMapping(props: Mapping[str, Any]) -> Style | None:
+    """Convert a mapping of CSS-ish properties into a ``Style``.
+
+    Accepts either a host-props mapping with a ``style`` entry, or a bare
+    mapping of style properties (as produced by the CSS cascade).
+    """
+    style = props.get("style")
+    if isinstance(style, Style):
+        return style
+    source = style if isinstance(style, Mapping) else props
+    values: dict[str, Any] = {}
+    for key, value in source.items():
+        values[STYLE_ALIASES.get(key, key)] = value
+    values = _expandShorthands(values)
+    values = {
+        key: _normalizeValue(key, value) for key, value in values.items() if key in STYLE_FIELDS
+    }
+    if not values:
+        return Style() if isinstance(style, Mapping) else None
+    try:
+        return Style(**values)
+    except TypeError:
+        filtered = {key: value for key, value in values.items() if key in STYLE_FIELDS}
+        return Style(**filtered)
+
+
+# -- selectors --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Selector:
+    """A simple compound selector: ``View.card#main``, ``.card.primary`` or ``*``."""
+
+    tag: str | None = None
+    elementId: str | None = None
+    classes: frozenset[str] = frozenset()
+    root: bool = False
+
+    @property
+    def specificity(self) -> tuple[int, int, int]:
+        return (
+            1 if self.elementId else 0,
+            len(self.classes) + (1 if self.root else 0),
+            1 if self.tag else 0,
+        )
+
+    def matches(
+        self,
+        kind: str | None,
+        elementId: str | None,
+        classes: frozenset[str],
+    ) -> bool:
+        if self.tag is not None and (kind is None or self.tag.lower() != kind.lower()):
+            return False
+        if self.elementId is not None and self.elementId != elementId:
+            return False
+        return self.classes <= classes
+
+
+_SELECTOR_TOKEN = re.compile(r"[.#]?[\w-]+|\*")
+
+
+def parseSelector(text: str) -> Selector | None:
+    """Parse one compound selector, or ``None`` when unsupported."""
+    text = text.strip()
+    if not text:
+        return None
+    if text == ":root":
+        return Selector(root=True)
+    if any(char in text for char in " >+~:[]()"):
+        return None
+    tokens = _SELECTOR_TOKEN.findall(text)
+    if "".join(tokens) != text:
+        return None
+    tag = None
+    elementId = None
+    classes: set[str] = set()
+    for token in tokens:
+        if token == "*":
+            continue
+        if token.startswith("."):
+            classes.add(token[1:])
+        elif token.startswith("#"):
+            elementId = token[1:]
+        else:
+            tag = token
+    return Selector(tag=tag, elementId=elementId, classes=frozenset(classes))
+
+
+# -- rules ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CSSRule:
+    selector: Selector
+    declarations: Mapping[str, str]
+    order: int
+    important: frozenset[str] = frozenset()
+
+    @property
+    def specificity(self) -> tuple[int, int, int]:
+        return self.selector.specificity
+
+    def matches(
+        self,
+        kind: str | None,
+        elementId: str | None,
+        classes: frozenset[str],
+    ) -> bool:
+        return self.selector.matches(kind, elementId, classes)
+
+
+def _matchingBrace(text: str, start: int) -> int:
+    depth = 1
+    index = start + 1
+    while index < len(text) and depth:
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+        index += 1
+    return index - 1
+
+
+def _addDeclaration(declarations: dict[str, str], important: set[str], chunk: str) -> None:
+    if ":" not in chunk:
+        return
+    name, _, value = chunk.partition(":")
+    name = name.strip()
+    value = value.strip()
+    if not name or not value:
+        return
+    if value.lower().endswith("!important"):
+        important.add(name)
+        value = value[: -len("!important")].strip()
+    declarations[name] = value
+
+
+def parseDeclarations(body: str) -> tuple[dict[str, str], set[str]]:
+    """Parse ``a: b; c: d`` into declarations and the important names."""
+    declarations: dict[str, str] = {}
+    important: set[str] = set()
+    depth = 0
+    current = ""
+    for char in body:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char == ";" and depth == 0:
+            _addDeclaration(declarations, important, current)
+            current = ""
+            continue
+        current += char
+    _addDeclaration(declarations, important, current)
+    return declarations, important
+
+
+def parseCss(text: str) -> list[CSSRule]:
+    """Parse CSS text into rules.
+
+    At-rules (``@media``, ``@supports``, ``@keyframes``...) are skipped: their
+    condition cannot be evaluated without a document context.
+    """
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    rules: list[CSSRule] = []
+    order = 0
+    index = 0
+    while index < len(text):
+        brace = text.find("{", index)
+        if brace == -1:
+            break
+        prelude = text[index:brace].strip()
+        end = _matchingBrace(text, brace)
+        body = text[brace + 1 : end]
+        index = end + 1
+        if prelude.startswith("@"):
+            continue
+        declarations, important = parseDeclarations(body)
+        if not declarations:
+            continue
+        for part in prelude.split(","):
+            selector = parseSelector(part)
+            if selector is None:
+                continue
+            rules.append(
+                CSSRule(
+                    selector=selector,
+                    declarations=dict(declarations),
+                    order=order,
+                    important=frozenset(important),
+                )
+            )
+            order += 1
+    return rules
+
+
+def stylesheetFromCss(text: str) -> StyleSheet:
+    """Build a ``StyleSheet`` holding the parsed rules."""
+    return StyleSheet(classes={}, rules=tuple(parseCss(text)))
+
+
+# -- cascade ----------------------------------------------------------------
+
+
+_VARIABLE = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)")
+
+
+def _substituteVariables(value: str, variables: Mapping[str, str], depth: int = 0) -> str:
+    if depth > 8 or "var(" not in value:
+        return value
+
+    def replace(match: re.Match[str]) -> str:
+        return variables.get(match.group(1), match.group(2) or "")
+
+    return _substituteVariables(_VARIABLE.sub(replace, value), variables, depth + 1)
+
+
+def resolveStyleSheet(
+    sheet: StyleSheet,
+    className: str | None = None,
+    kind: str | None = None,
+    elementId: str | None = None,
+) -> Style:
+    """Apply the cascade of *sheet* for an element, then its inline classes."""
+    classes = frozenset((className or "").split())
+    base = Style()
+    if classes:
+        known = [name for name in (className or "").split() if name in sheet.classes]
+        if known:
+            base = sheet.resolve(" ".join(known))
+    rules = [rule for rule in getattr(sheet, "rules", ()) if rule.matches(kind, elementId, classes)]
+    if not rules:
+        return base
+    rules.sort(key=lambda rule: (rule.specificity, rule.order))
+    merged: dict[str, str] = {}
+    # Normal declarations first, then !important ones, each in cascade order.
+    for wantImportant in (False, True):
+        for rule in rules:
+            for name, value in rule.declarations.items():
+                if (name in rule.important) == wantImportant:
+                    merged[name] = value
+    variables = {name: value for name, value in merged.items() if name.startswith("--")}
+    resolved = {
+        name: _substituteVariables(value, variables)
+        for name, value in merged.items()
+        if not name.startswith("--")
+    }
+    style = styleFromMapping(resolved)
+    if style is None:
+        return base
+    return mergeStyles(base, style)

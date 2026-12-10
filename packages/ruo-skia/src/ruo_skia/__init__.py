@@ -191,6 +191,18 @@ def _colorText(value: str, theme: Theme) -> tuple[str, float]:
     return name.strip(), multiplier
 
 
+def _fontSize(style: Style) -> float:
+    """Font size in pixels, accepting numbers or CSS length strings."""
+    value = style.fontSize
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        with contextlib.suppress(ValueError):
+            return float(text[:-2] if text.endswith("px") else text)
+    return 14.0
+
+
 def _component(token: str, scale: float = 1.0) -> float:
     token = token.strip().lower()
     if token.endswith("%"):
@@ -448,7 +460,7 @@ class SkiaBackend:
         self._invalidate(node.frame)
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
-        fontSize = float(style.fontSize or 14.0)
+        fontSize = _fontSize(style)
         rawLineHeight = style.lineHeight
         lineHeight = (
             float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
@@ -907,7 +919,7 @@ class SkiaBackend:
 
     def _font(self, style: Style) -> Any:
         assert skia is not None
-        size = float(style.fontSize or 14.0)
+        size = _fontSize(style)
         weight = style.fontWeight
         skWeight = skia.FontStyle.kNormal_Weight
         if isinstance(weight, (int, float)):
@@ -1011,7 +1023,7 @@ class SkiaBackend:
         lineHeight = (
             float(rawLineHeight)
             if isinstance(rawLineHeight, (int, float))
-            else float(style.fontSize or 14.0) * 1.4
+            else _fontSize(style) * 1.4
         )
         x, y0, maxWidth, _h = self._contentBox(style, frame)
         metrics = font.getMetrics()
@@ -1245,7 +1257,7 @@ class SkiaBackend:
             return
         import cairo
 
-        size = float(style.fontSize or 14.0)
+        size = _fontSize(style)
         weight = (
             cairo.FONT_WEIGHT_BOLD
             if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
@@ -1383,7 +1395,7 @@ class SkiaBackend:
             return
         import cairo
 
-        size = float(style.fontSize or 14.0)
+        size = _fontSize(style)
         ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         ctx.set_font_size(size)
         ctx.set_font_options(self._cairoFontOptions(cairo))
