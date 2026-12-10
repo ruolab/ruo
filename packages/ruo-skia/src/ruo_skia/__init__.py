@@ -115,6 +115,26 @@ class SkiaBackend:
             return bytes(data)
         return self._renderPngCairo(node, width, height, scale)
 
+    def renderPixels(
+        self, node: _Node, width: int, height: int, scale: float = 1.0
+    ) -> tuple[bytes, int, int]:
+        """Render to raw premultiplied BGRA pixels (no PNG encoding).
+
+        Returns ``(pixels, pixelWidth, pixelHeight)`` ready for a
+        ``Gdk.MemoryTexture`` upload, which is much faster than encoding a PNG
+        on every frame. Requires cairo.
+        """
+        import cairo
+
+        scale = max(float(scale), 0.5)
+        self._scale = scale
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
+        ctx = cairo.Context(surface)
+        ctx.scale(scale, scale)
+        self._drawNodeCairo(ctx, node)
+        surface.flush()
+        return bytes(surface.get_data()), surface.get_width(), surface.get_height()
+
     def _renderPngCairo(self, node: _Node, width: int, height: int, scale: float) -> bytes:
         try:
             import cairo
@@ -174,7 +194,7 @@ class SkiaBackend:
         style = self._style(node)
         if style.display == "none" or style.visibility == "hidden":
             return
-        frame = node.frame
+        frame = self._snapFrame(node.frame)
         rect = skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height)
         opacity = 1.0 if style.opacity is None else float(style.opacity)
         if opacity <= 0:
@@ -300,6 +320,12 @@ class SkiaBackend:
         """Snap to a device pixel so text and hairlines stay crisp."""
         scale = self._scale
         return round(value * scale) / scale
+
+    def _snapFrame(self, frame: Frame) -> Frame:
+        """Snap a frame's edges to the device pixel grid for crisp painting."""
+        x0, y0 = self._snap(frame.x), self._snap(frame.y)
+        x1, y1 = self._snap(frame.x + frame.width), self._snap(frame.y + frame.height)
+        return Frame(x0, y0, max(x1 - x0, 0.0), max(y1 - y0, 0.0))
 
     def _snapLine(self, value: float, width: float) -> tuple[float, float]:
         """Snap a stroke center and width to whole device pixels."""
@@ -490,7 +516,7 @@ class SkiaBackend:
         style = self._style(node)
         if style.display == "none" or style.visibility == "hidden":
             return
-        frame = node.frame
+        frame = self._snapFrame(node.frame)
         opacity = 1.0 if style.opacity is None else float(style.opacity)
         if opacity <= 0:
             return
@@ -788,14 +814,42 @@ def run(
             scale = 1.0
             with contextlib.suppress(Exception):
                 scale = float(picture.get_scale_factor())
-            png = backend.renderPng(node, max(state["w"], 1), max(state["h"], 1), scale)
-            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+            width = max(state["w"], 1)
+            height = max(state["h"], 1)
+            texture = None
+            with contextlib.suppress(Exception):
+                pixels, pxWidth, pxHeight = backend.renderPixels(node, width, height, scale)
+                texture = Gdk.MemoryTexture.new(
+                    pxWidth,
+                    pxHeight,
+                    Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
+                    GLib.Bytes.new(pixels),
+                    pxWidth * 4,
+                )
+            if texture is None:
+                png = backend.renderPng(node, width, height, scale)
+                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
             picture.set_paintable(texture)
             capture = os.environ.get("RUO_SCREENSHOT")
             if capture:
                 with contextlib.suppress(OSError):
-                    Path(capture).write_bytes(png)
+                    Path(capture).write_bytes(backend.renderPng(node, width, height, scale))
             return True
+
+        pending = {"scheduled": False}
+
+        def requestRedraw() -> None:
+            """Coalesce redraws so a burst of events encodes a single frame."""
+            if pending["scheduled"]:
+                return
+            pending["scheduled"] = True
+
+            def tick() -> bool:
+                pending["scheduled"] = False
+                redraw()
+                return False
+
+            GLib.idle_add(tick)
 
         def syncSize(*_: Any) -> None:
             # Use the picture allocation; the window size includes decorations.
@@ -813,7 +867,7 @@ def run(
             if root is not None and node is not None:
                 node.props["style"] = Style(width=state["w"], height=state["h"])
                 root.setSize(Size(state["w"], state["h"]))
-                redraw()
+                requestRedraw()
 
         def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
             node = state["node"]
@@ -840,9 +894,9 @@ def run(
                 handler = item.props.get("onPress")
                 if callable(handler):
                     handler()
-                    redraw()
+                    requestRedraw()
                     return
-            redraw()
+            requestRedraw()
 
         def onKey(_controller: Any, keyval: int, _keycode: int, _state: int) -> bool:
             focused = state["focused"]
@@ -855,7 +909,7 @@ def run(
             # Backspace
             if keyval == Gdk.KEY_BackSpace:
                 handler(value[:-1])
-                redraw()
+                requestRedraw()
                 return True
             # Return/Escape ignore for now
             if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
@@ -863,7 +917,7 @@ def run(
             uni = Gdk.keyval_to_unicode(keyval)
             if uni and uni >= 32:
                 handler(value + chr(uni))
-                redraw()
+                requestRedraw()
                 return True
             return False
 
@@ -890,7 +944,7 @@ def run(
             state["hovered"] = target
             if isinstance(target, _Node) and callable(target.props.get("onHover")):
                 target.props["onHover"](True)
-                redraw()
+                requestRedraw()
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
@@ -945,7 +999,7 @@ def run(
                 try:
                     mount()
                     syncSize()
-                    redraw()
+                    requestRedraw()
                 except Exception as exc:
                     print(f"[ruo] reload error: {exc}")
                 return True
