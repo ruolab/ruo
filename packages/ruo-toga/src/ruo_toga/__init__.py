@@ -83,6 +83,8 @@ class TogaBackend:
             node = box
         elif kind == "TextInput":
             node = toga.TextInput()
+        elif kind == "Button":
+            node = toga.Button("")
         elif kind == "Image":
             node = toga.ImageView()
         else:
@@ -104,13 +106,37 @@ class TogaBackend:
 
         press = props.get("onPress")
         if press is not previous.get("onPress"):
-            self._setPress(node, press if callable(press) else None)
+            if isinstance(node, toga.Button):
+                pass
+            else:
+                self._setPress(node, press if callable(press) else None)
 
         if isinstance(node, toga.TextInput):
             if props.get("value") != previous.get("value"):
                 node.value = str(props.get("value", ""))
             if props.get("placeholder") != previous.get("placeholder"):
                 node.placeholder = str(props.get("placeholder", ""))
+            change = props.get("onChange")
+            if change is not previous.get("onChange"):
+                if callable(change):
+
+                    def _on_change(widget: Any, **_: Any) -> None:
+                        change(widget.value)
+
+                    node.on_change = _on_change
+                else:
+                    node.on_change = None
+        if isinstance(node, toga.Button):
+            label = props.get("label", props.get("children"))
+            if label is not None and str(label) != str(
+                previous.get("label", previous.get("children", ""))
+            ):
+                node.text = str(label)
+            if press is not previous.get("onPress"):
+                if callable(press):
+                    node.on_press = lambda *_: press()
+                else:
+                    node.on_press = None
         if isinstance(node, toga.ImageView) and props.get("src") != previous.get("src"):
             source = props.get("src")
             node.image = self._image(str(source), style) if source else None
@@ -364,10 +390,20 @@ class TogaBackend:
             self._press.pop(key, None)
             return
         self._press[key] = handler
+        native = getattr(getattr(node, "_impl", None), "native", None)
+        gtk = _gtk()
+        gdk = _gdk()
+        # best-effort pointer cursor
+        if gdk is not None and native is not None:
+            with contextlib.suppress(Exception):
+                if hasattr(native, "set_cursor_from_name"):
+                    native.set_cursor_from_name("pointer")
+                elif hasattr(gdk, "Cursor") and hasattr(native, "get_window"):
+                    window = native.get_window()
+                    if window is not None:
+                        window.set_cursor(gdk.Cursor.new_from_name(window.get_display(), "pointer"))
         if key in self._gestures:
             return
-        gtk = _gtk()
-        native = getattr(getattr(node, "_impl", None), "native", None)
         if gtk is None or native is None:
             return
 
@@ -380,10 +416,15 @@ class TogaBackend:
             native.add_controller(gesture)
             self._gestures[key] = gesture
         else:  # GTK3
-            gdk = _gdk()
             if gdk is not None:
-                native.add_events(gdk.EventMask.BUTTON_PRESS_MASK)
-            self._gestures[key] = native.connect("button-press-event", callback)
+                with contextlib.suppress(Exception):
+                    native.add_events(gdk.EventMask.BUTTON_PRESS_MASK)
+
+            def _gtk3_press(*_: Any) -> bool:
+                callback()
+                return True
+
+            self._gestures[key] = native.connect("button-press-event", _gtk3_press)
 
 
 def _fontWeight(value: int | str | None) -> str | None:
@@ -540,13 +581,15 @@ def run(
                 return element
             return element()
 
-        root.render(current())
-
         def onResize(currentWindow: toga.Window, **kwargs: Any) -> None:
-            root.setSize(Size(currentWindow.size.width, currentWindow.size.height))
+            width = max(int(currentWindow.size.width), 1)
+            height = max(int(currentWindow.size.height), 1)
+            root.setSize(Size(width, height))
 
         window.size = size
         window.on_resize = onResize
+        root.render(current())
+        window.on_resize(window)
 
         if watch is not None:
             state = _snapshot(watch)

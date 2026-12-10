@@ -9,9 +9,11 @@ View = HostComponent("View")
 Text = HostComponent("Text")
 TextInput = HostComponent("TextInput")
 Image = HostComponent("Image")
+Button = HostComponent("Button")
 
 __all__ = [
     "DEFAULT_THEME",
+    "Button",
     "Component",
     "Element",
     "HostComponent",
