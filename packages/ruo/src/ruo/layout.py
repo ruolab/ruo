@@ -79,9 +79,15 @@ class _Engine:
             return resolved
         return None
 
+    def _horizontalExtra(self, style: Style, available: float) -> float:
+        _padT, padR, _padB, padL = self._edges(style, "padding", available)
+        border = self._len(style.borderWidth, available) or 0.0
+        return padL + padR + 2 * border
+
     def _intrinsicWidth(self, box: Box, available: float) -> float:
+        extra = self._horizontalExtra(box.style, available)
         if box.text is not None and not box.children:
-            return self.measure(box.text, box.style, 0).width
+            return self.measure(box.text, box.style, 0).width + extra
         widths: list[float] = []
         for child in box.children:
             if child.style.display == "none" or child.style.position in ("absolute", "fixed"):
@@ -92,11 +98,11 @@ class _Engine:
             m = self._edges(child.style, "margin", available)
             widths.append(w + m[1] + m[3])
         if not widths:
-            return 0.0
+            return extra
         direction = box.style.flexDirection or "column"
         if box.style.display == "block":
             direction = "column"
-        if direction in ("row", "row-reverse"):
+        if direction in ("row", "row-reverse") and box.style.flexWrap != "wrap":
             gap = (
                 self._len(
                     box.style.columnGap if box.style.columnGap is not None else box.style.gap,
@@ -104,41 +110,39 @@ class _Engine:
                 )
                 or 0.0
             )
-            return sum(widths) + gap * max(len(widths) - 1, 0)
-        return max(widths)
+            return sum(widths) + gap * max(len(widths) - 1, 0) + extra
+        return max(widths) + extra
+
+    def _minContentWidth(self, box: Box, available: float) -> float:
+        """The narrowest a box can be without overflowing its content."""
+        extra = self._horizontalExtra(box.style, available)
+        if box.text is not None and not box.children:
+            words = box.text.split()
+            widest = max((self.measure(word, box.style, 0).width for word in words), default=0.0)
+            return widest + extra
+        widths: list[float] = []
+        for child in box.children:
+            if child.style.display == "none" or child.style.position in ("absolute", "fixed"):
+                continue
+            explicit = self._len(child.style.width, available)
+            minimum = self._minContentWidth(child, available)
+            m = self._edges(child.style, "margin", available)
+            widths.append((minimum if explicit is None else min(explicit, minimum)) + m[1] + m[3])
+        if not widths:
+            return extra
+        direction = box.style.flexDirection or "column"
+        if direction in ("row", "row-reverse") and box.style.flexWrap != "wrap":
+            return sum(widths) + extra
+        return max(widths) + extra
 
     def _contentWidth(self, box: Box, keyword: object, available: float) -> float | None:
         if keyword is MAX_CONTENT:
             return self._intrinsicWidth(box, available)
         if keyword is MIN_CONTENT:
-            # approximate min-content as narrowest wrapped text / smallest child min
-            if box.text is not None and not box.children:
-                # wrap aggressively
-                return self.measure(box.text, box.style, 1).width
-            widths = []
-            for child in box.children:
-                if child.style.display == "none" or child.style.position in ("absolute", "fixed"):
-                    continue
-                widths.append(
-                    self._contentWidth(child, MIN_CONTENT, available)
-                    or self._intrinsicWidth(child, available)
-                )
-            if not widths:
-                return 0.0
-            direction = box.style.flexDirection or "column"
-            if direction in ("row", "row-reverse"):
-                gap = (
-                    self._len(
-                        box.style.columnGap if box.style.columnGap is not None else box.style.gap,
-                        available,
-                    )
-                    or 0.0
-                )
-                return sum(widths) + gap * max(len(widths) - 1, 0)
-            return max(widths)
+            return self._minContentWidth(box, available)
         if keyword is FIT_CONTENT:
-            min_w = self._contentWidth(box, MIN_CONTENT, available) or 0.0
-            max_w = self._contentWidth(box, MAX_CONTENT, available) or 0.0
+            min_w = self._minContentWidth(box, available)
+            max_w = self._intrinsicWidth(box, available)
             return max(min_w, min(max_w, available))
         return None
 
@@ -287,7 +291,18 @@ class _Engine:
         width = forcedW if forcedW is not None else self._resolveBoxSize(style.width, box, availW)
         if width is None and stretch:
             width = availW
-        height = forcedH if forcedH is not None else self._resolveBoxSize(style.height, box, availH)
+        # a percentage height needs a definite containing height; otherwise it
+        # behaves like auto (CSS 2.1 §10.5).
+        if (
+            forcedH is None
+            and availH <= 0
+            and isinstance(self.theme.resolveLength(style.height), Percent)
+        ):
+            height = None
+        else:
+            height = (
+                forcedH if forcedH is not None else self._resolveBoxSize(style.height, box, availH)
+            )
 
         boxSizing = style.boxSizing or "border-box"
 
@@ -398,7 +413,7 @@ class _Engine:
                 width = min(
                     self._intrinsicWidth(child, contentW), max(contentW - marginL - marginR, 0.0)
                 )
-            widths.append(max(width, 0.0))
+            widths.append(max(self._clamp(width, child.style, contentW, "w"), 0.0))
 
         heights = [
             self._box(child, 0, 0, widths[index], None, contentW, contentH or 0.0).height
@@ -409,8 +424,12 @@ class _Engine:
             + sum(margin[0] + margin[2] for margin in margins)
             + mainGap * max(len(items) - 1, 0)
         )
-        grow = [child.style.flexGrow or 0.0 for child in items]
-        shrink = [child.style.flexShrink or 0.0 for child in items]
+        grow = [self._flex(child.style)[0] for child in items]
+        shrink = [self._flex(child.style)[1] for child in items]
+        floors = [
+            0.0 if child.style.overflow not in (None, "visible") else height
+            for child, height in zip(items, heights, strict=False)
+        ]
         finals = list(heights)
         if contentH is not None:
             free = contentH - total
@@ -427,9 +446,13 @@ class _Engine:
                 factors = sum(weights)
                 if factors:
                     finals = [
-                        max(value + free * weight / factors, 0.0)
-                        for value, weight in zip(heights, weights, strict=False)
+                        max(value + free * weight / factors, floor)
+                        for value, weight, floor in zip(heights, weights, floors, strict=False)
                     ]
+            finals = [
+                self._clamp(value, child.style, contentH, "h")
+                for value, child in zip(finals, items, strict=False)
+            ]
             total = (
                 sum(finals)
                 + sum(margin[0] + margin[2] for margin in margins)
@@ -506,9 +529,18 @@ class _Engine:
             factors = sum(weights)
             if factors:
                 widths = [
-                    max(value + free * weight / factors, 0.0)
-                    for value, weight in zip(bases, weights, strict=False)
+                    max(
+                        value + free * weight / factors,
+                        min(base, self._minContentWidth(child, contentW)),
+                    )
+                    for value, weight, base, child in zip(
+                        bases, weights, bases, items, strict=False
+                    )
                 ]
+        widths = [
+            self._clamp(value, child.style, contentW, "w")
+            for value, child in zip(widths, items, strict=False)
+        ]
         total = (
             sum(widths)
             + sum(margin[1] + margin[3] for margin in margins)
