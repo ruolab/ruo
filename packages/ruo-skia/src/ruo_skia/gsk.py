@@ -798,16 +798,20 @@ class Painter:
         snapshot.append_layout(layout, _rgba(style.color or "#FAFAFA"))
         snapshot.translate(Graphene.Point().init(-x, -y))
 
-    def _textInput(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+    def _textInputLayout(
+        self, node: Any, style: Style, frame: Frame
+    ) -> tuple[Any, str, str, bool, float, float]:
+        """(layout, display, value, multiline, x, y) of an input, scrolled to its caret.
+
+        Single-line inputs shift left when the text (or the caret) no longer
+        fits, so the end stays visible like in an HTML input.
+        """
+        from gi.repository import Pango
+
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
         display = _inputDisplayText(node, value)
         text = display or placeholder
-        focused = bool(node.props.get("_focused"))
-        if not text and not focused:
-            return
-        from gi.repository import Graphene, Pango
-
         multiline = _inputMultiline(node)
         layout = self.widget.create_pango_layout(text)
         layout.set_font_description(_pangoDescription(style))
@@ -817,56 +821,87 @@ class Painter:
             layout.set_wrap(Pango.WrapMode.WORD_CHAR)
             layout.set_alignment(_pangoAlignment(style))
 
-        x = self._snap(frame.x + 2)
+        x = frame.x + 2
         height = layout.get_pixel_size()[1]
-        y = self._snap(frame.y + (frame.height - height) / 2 if not multiline else frame.y + 2)
+        y = frame.y + (frame.height - height) / 2 if not multiline else frame.y + 2
+        if not multiline and innerWidth > 0 and text:
+            focused = bool(node.props.get("_focused"))
+            index = max(0, min(int(node.props.get("_caretIndex", len(display))), len(display)))
+            pos = layout.index_to_pos(_charToByte(display, index))
+            target = pos.x / Pango.SCALE if focused else layout.get_pixel_size()[0]
+            x -= max(0.0, target + 2 - innerWidth)
+        return layout, display, value, multiline, x, y
+
+    def _textInput(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+        focused = bool(node.props.get("_focused"))
+        placeholder = str(node.props.get("placeholder") or "")
+        if not placeholder and not str(node.props.get("value") or "") and not focused:
+            return
+        from gi.repository import Graphene, Pango
+
+        layout, display, value, _multiline, originX, originY = self._textInputLayout(
+            node, style, frame
+        )
+        x = self._snap(originX)
+        y = self._snap(originY)
         color = style.color or ("#71717A" if not value else "#FAFAFA")
         clips = _textInputClips(style)
         if clips:
             snapshot.push_clip(self._rect(frame.x, frame.y, frame.width, frame.height))
+        if display:
+            anchor = int(node.props.get("_selectionAnchor", -1))
+            caretIndex = int(node.props.get("_caretIndex", -1))
+            if anchor >= 0 and caretIndex >= 0 and anchor != caretIndex:
+                lower = max(0, min(anchor, caretIndex))
+                upper = min(max(anchor, caretIndex), len(display))
+                for lineIndex in range(layout.get_line_count()):
+                    line = layout.get_line(lineIndex)
+                    lineStart = _byteToChar(display, line.get_start_index())
+                    lineEnd = _byteToChar(display, line.get_start_index() + line.get_length())
+                    start = max(lower, lineStart)
+                    end = min(upper, lineEnd)
+                    if start >= end:
+                        continue
+                    x1 = layout.index_to_x(_charToByte(display, start)) / Pango.SCALE
+                    x2 = layout.index_to_x(_charToByte(display, end)) / Pango.SCALE
+                    _ink, logical = line.get_pixel_extents()
+                    snapshot.append_color(
+                        _rgba("#7C5CFF", 0.35),
+                        self._rect(x + x1, y + logical.y, max(x2 - x1, 1.0), logical.height),
+                    )
         snapshot.translate(Graphene.Point().init(x, y))
         snapshot.append_layout(layout, _rgba(color))
         snapshot.translate(Graphene.Point().init(-x, -y))
         if focused and bool(node.props.get("_caret", True)):
             if display:
-                caretIndex = max(
-                    0, min(int(node.props.get("_caretIndex", len(display))), len(display))
-                )
-                byteIndex = _charToByte(display, caretIndex)
-                pos = layout.index_to_pos(byteIndex)
-                scale = Pango.SCALE
-                caretX = self._snap(x + pos.x / scale)
-                caretY = y + pos.y / scale
-                caretH = pos.height / scale if multiline else max(frame.height - 6, 0)
-                if not multiline:
-                    caretY = frame.y + 3
+                index = max(0, min(int(node.props.get("_caretIndex", len(display))), len(display)))
+                pos = layout.index_to_pos(_charToByte(display, index))
+                caretX = self._snap(x + pos.x / Pango.SCALE)
+                lineHeight = pos.height / Pango.SCALE if pos.height else layout.get_pixel_size()[1]
+                # The caret is the text line height plus 2px, centered on it.
+                caretY = y + pos.y / Pango.SCALE - 1
             else:
                 caretX = self._snap(x + 1)
-                caretY = frame.y + 3
-                caretH = max(frame.height - 6, 0)
+                lineHeight = layout.get_pixel_size()[1]
+                caretY = y - 1
             snapshot.append_color(
                 _rgba(style.color or "#FAFAFA"),
-                self._rect(caretX, caretY, 1, caretH),
+                self._rect(caretX, caretY, 1, lineHeight + 2),
             )
         if clips:
             snapshot.pop()
 
     def _textInputIndexAt(self, node: Any, style: Style, frame: Frame, x: float, y: float) -> int:
         """Character index of *value* under the point, for click-to-place carets."""
-        value = str(node.props.get("value") or "")
-        display = _inputDisplayText(node, value)
-        if not display:
-            return 0
         from gi.repository import Pango
 
-        layout = self.widget.create_pango_layout(display)
-        layout.set_font_description(_pangoDescription(style))
-        innerWidth = max(frame.width - 4, 0.0)
-        if _inputMultiline(node) and innerWidth > 0:
-            layout.set_width(math.ceil(innerWidth * Pango.SCALE))
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout, display, value, _multiline, originX, originY = self._textInputLayout(
+            node, style, frame
+        )
+        if not display:
+            return 0
         _inside, byteIndex, trailing = layout.xy_to_index(
-            (x - frame.x - 2) * Pango.SCALE, (y - frame.y) * Pango.SCALE
+            (x - originX) * Pango.SCALE, (y - originY) * Pango.SCALE
         )
         index = _byteToChar(display, int(byteIndex)) + int(trailing or 0)
         return max(0, min(index, len(value)))
@@ -1198,6 +1233,7 @@ def run(
         "scrollX": 0.0,
         "scrollY": 0.0,
         "pointer": None,
+        "dragging": None,
     }
 
     def currentStyles() -> StyleSheet:
@@ -1288,13 +1324,16 @@ def run(
                 painter = Painter(view, state["scrollY"], state["scrollX"])
                 inputStyle = painter._style(inputNode)
                 if inputNode.frame is not None:
-                    inputNode.props["_caretIndex"] = painter._textInputIndexAt(
+                    index = painter._textInputIndexAt(
                         inputNode,
                         inputStyle,
                         inputNode.frame,
                         x + state["scrollX"],
                         y + state["scrollY"],
                     )
+                    inputNode.props["_caretIndex"] = index
+                    inputNode.props["_selectionAnchor"] = index
+                state["dragging"] = inputNode
             rendered = next((item for item in reversed(hits) if _textSelectable(item)), None)
             shift = False
             with contextlib.suppress(Exception):
@@ -1320,6 +1359,7 @@ def run(
                 rendered.props["_selectionAnchor"] = anchor
                 rendered.props["_selectionFocus"] = index
                 state["selectionNode"] = rendered
+            state["dragging"] = rendered if rendered is not None else inputNode
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
@@ -1430,6 +1470,81 @@ def run(
                 return False
             focused.props["_caret"] = True
             multiline = _inputMultiline(focused)
+            handler = focused.props.get("onChange")
+            value = str(focused.props.get("value", ""))
+            length = len(value)
+            caret = max(0, min(int(focused.props.get("_caretIndex", length)), length))
+            anchor = max(0, min(int(focused.props.get("_selectionAnchor", caret)), length))
+            lower, upper = min(anchor, caret), max(anchor, caret)
+            shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+            shortcut = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+
+            def apply(newValue: str, newCaret: int) -> None:
+                focused.props["_caretIndex"] = newCaret
+                focused.props["_selectionAnchor"] = newCaret
+                focused.props["_caret"] = True
+                if newValue != value and callable(handler):
+                    handler(newValue)
+
+            def board() -> Any:
+                display = Gdk.Display.get_default()
+                return display.get_clipboard() if display is not None else None
+
+            if shortcut and keyval in (Gdk.KEY_a, Gdk.KEY_A):
+                focused.props["_selectionAnchor"] = 0
+                focused.props["_caretIndex"] = length
+                view.queue_draw()
+                return True
+            if shortcut and keyval in (Gdk.KEY_c, Gdk.KEY_C, Gdk.KEY_x, Gdk.KEY_X):
+                selected = value[lower:upper]
+                clipboard = board()
+                if selected and clipboard is not None:
+                    clipboard.set_text(selected)
+                if keyval in (Gdk.KEY_x, Gdk.KEY_X) and selected:
+                    apply(value[:lower] + value[upper:], lower)
+                view.queue_draw()
+                return True
+            if shortcut and keyval in (Gdk.KEY_v, Gdk.KEY_V):
+                clipboard = board()
+                pasteTarget: Any = focused
+
+                def pasted(source: Any, result: Any) -> None:
+                    try:
+                        text = source.read_text_finish(result)
+                    except Exception:
+                        return
+                    if not text or id(state.get("focused")) != id(pasteTarget):
+                        return
+                    if not multiline:
+                        text = " ".join(text.splitlines())
+                    current = str(pasteTarget.props.get("value", ""))
+                    start = min(lower, len(current))
+                    end = min(upper, len(current))
+                    newValue = current[:start] + text + current[end:]
+                    pasteTarget.props["_caretIndex"] = start + len(text)
+                    pasteTarget.props["_selectionAnchor"] = start + len(text)
+                    pasteTarget.props["_caret"] = True
+                    if callable(handler):
+                        handler(newValue)
+                    view.queue_draw()
+
+                if clipboard is not None:
+                    clipboard.read_text_async(None, pasted)
+                return True
+            if keyval in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Home, Gdk.KEY_End):
+                if keyval == Gdk.KEY_Left:
+                    target = lower if (lower != upper and not shift) else max(caret - 1, 0)
+                elif keyval == Gdk.KEY_Right:
+                    target = upper if (lower != upper and not shift) else min(caret + 1, length)
+                elif keyval == Gdk.KEY_Home:
+                    target = 0
+                else:
+                    target = length
+                focused.props["_caretIndex"] = target
+                if not shift:
+                    focused.props["_selectionAnchor"] = target
+                view.queue_draw()
+                return True
             if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not multiline:
                 submit = focused.props.get("onSubmit")
                 if callable(submit):
@@ -1438,30 +1553,65 @@ def run(
                 return False
             if keyval == Gdk.KEY_Escape:
                 return False
-            handler = focused.props.get("onChange")
             if not callable(handler):
                 return False
-            value = str(focused.props.get("value", ""))
             if keyval == Gdk.KEY_BackSpace:
-                handler(value[:-1])
-                focused.props["_caretIndex"] = max(len(value) - 1, 0)
-            elif keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and multiline:
-                handler(f"{value}\n")
-                focused.props["_caretIndex"] = len(value) + 1
-            else:
-                uni = Gdk.keyval_to_unicode(keyval)
-                if not uni or uni < 32:
-                    return False
-                handler(value + chr(uni))
-                focused.props["_caretIndex"] = len(value) + 1
+                if lower != upper:
+                    apply(value[:lower] + value[upper:], lower)
+                elif caret > 0:
+                    apply(value[: caret - 1] + value[caret:], caret - 1)
+                view.queue_draw()
+                return True
+            if keyval == Gdk.KEY_Delete:
+                if lower != upper:
+                    apply(value[:lower] + value[upper:], lower)
+                elif caret < length:
+                    apply(value[:caret] + value[caret + 1 :], caret)
+                view.queue_draw()
+                return True
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and multiline:
+                apply(value[:lower] + "\n" + value[upper:], lower + 1)
+                view.queue_draw()
+                return True
+            if shortcut:
+                return False
+            uni = Gdk.keyval_to_unicode(keyval)
+            if not uni or uni < 32:
+                return False
+            apply(value[:lower] + chr(uni) + value[upper:], lower + 1)
+            view.queue_draw()
+            return True
             view.queue_draw()
             return True
 
-        def onMotion(_controller: Any, x: float, y: float) -> None:
+        def onMotion(controller: Any, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
             state["pointer"] = (x, y)
+            dragging = state.get("dragging")
+            if dragging is not None:
+                pressed = False
+                with contextlib.suppress(Exception):
+                    pressed = bool(
+                        controller.get_current_event_state() & Gdk.ModifierType.BUTTON1_MASK
+                    )
+                if pressed:
+                    painter = Painter(view, state["scrollY"], state["scrollX"])
+                    if dragging.kind == "TextInput" and dragging.frame is not None:
+                        dragging.props["_caretIndex"] = painter._textInputIndexAt(
+                            dragging,
+                            painter._style(dragging),
+                            dragging.frame,
+                            x + state["scrollX"],
+                            y + state["scrollY"],
+                        )
+                    elif _textSelectable(dragging):
+                        dragging.props["_selectionFocus"] = painter._textIndexAt(
+                            dragging, x + state["scrollX"], y + state["scrollY"]
+                        )
+                    view.queue_draw()
+                    return
             target = None
             cursor = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
@@ -1485,6 +1635,7 @@ def run(
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
+        click.connect("released", lambda *_args: state.__setitem__("dragging", None))
         view.add_controller(click)
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", onKey)
