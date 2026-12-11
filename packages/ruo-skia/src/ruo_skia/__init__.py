@@ -892,8 +892,9 @@ class SkiaBackend:
     def _gradientShader(self, gradient: Gradient, frame: Frame) -> Any:
         if skia is None:
             return None
-        colors = [self._skColor(stop.color) for stop in gradient.stops]
-        positions = [stop.offset for stop in gradient.stops]
+        stops = _tiledStops(gradient.stops) if gradient.repeating else gradient.stops
+        colors = [self._skColor(stop.color) for stop in stops]
+        positions = [stop.offset for stop in stops]
         if gradient.kind == "linear":
             radians = math.radians(gradient.angle)
             dx, dy = math.sin(radians), -math.cos(radians)
@@ -910,6 +911,9 @@ class SkiaBackend:
             )
         centerX = frame.x + frame.width * gradient.positionX
         centerY = frame.y + frame.height * gradient.positionY
+        if gradient.kind == "conic":
+            # The `from` angle needs a local matrix; not applied yet.
+            return skia.GradientShader.MakeSweep(centerX, centerY, colors, positions)
         radius = math.hypot(
             max(centerX - frame.x, frame.x + frame.width - centerX),
             max(centerY - frame.y, frame.y + frame.height - centerY),
@@ -1046,6 +1050,34 @@ class SkiaBackend:
                 frame.height if clipsY else 2e9,
             )
             canvas.clipRect(band, skia.ClipOp.kIntersect, True)
+
+        for shadow in _parseShadows(style.boxShadow):
+            if not shadow.inset:
+                continue
+            canvas.save()
+            canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+            blur = max(shadow.blur, 0.0)
+            steps = max(1, min(int(blur), 12)) if blur else 1
+            for step in range(steps, 0, -1):
+                inset = shadow.spread + blur * step / steps
+                inner = skia.Rect.MakeXYWH(
+                    frame.x + inset + shadow.offsetX,
+                    frame.y + inset + shadow.offsetY,
+                    max(frame.width - 2 * inset, 0.0),
+                    max(frame.height - 2 * inset, 0.0),
+                )
+                paint = skia.Paint(
+                    AntiAlias=True,
+                    Color=self._skColor(shadow.color, 1.0 / steps),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=max(blur / steps, 1.0),
+                )
+                innerRadius = max(radius - inset, 0.0)
+                canvas.drawRRect(
+                    skia.RRect.MakeRectXY(inner, innerRadius, innerRadius),
+                    paint,
+                )
+            canvas.restore()
 
         if node.scrollX or node.scrollY:
             canvas.translate(-node.scrollX, -node.scrollY)
@@ -1338,6 +1370,10 @@ class SkiaBackend:
         """Fill the current path with a CSS gradient."""
         import cairo
 
+        stops = _tiledStops(gradient.stops) if gradient.repeating else gradient.stops
+        if gradient.kind == "conic":
+            self._paintConicCairo(ctx, frame, gradient, stops)
+            return
         if gradient.kind == "linear":
             radians = math.radians(gradient.angle)
             dx, dy = math.sin(radians), -math.cos(radians)
@@ -1358,11 +1394,66 @@ class SkiaBackend:
                 max(centerY - frame.y, frame.y + frame.height - centerY),
             )
             pattern = cairo.RadialGradient(centerX, centerY, 0, centerX, centerY, max(radius, 1.0))
-        for stop in gradient.stops:
+        for stop in stops:
             red, green, blue, alpha = self._cairoColor(stop.color)
             pattern.add_color_stop_rgba(stop.offset, red, green, blue, alpha)
         ctx.set_source(pattern)
         ctx.fill()
+
+    def _paintConicCairo(
+        self,
+        ctx: Any,
+        frame: Frame,
+        gradient: Gradient,
+        stops: tuple[GradientStop, ...],
+    ) -> None:
+        """Approximate a conic gradient with filled wedges."""
+        centerX = frame.x + frame.width * gradient.positionX
+        centerY = frame.y + frame.height * gradient.positionY
+        radius = math.hypot(
+            max(centerX - frame.x, frame.x + frame.width - centerX),
+            max(centerY - frame.y, frame.y + frame.height - centerY),
+        )
+        ctx.save()
+        ctx.clip()
+        segments = 72
+        for step in range(segments):
+            start = step / segments
+            end = (step + 1) / segments
+            red, green, blue, alpha = _gradientColorAt(stops, (start + end) / 2)
+            ctx.set_source_rgba(red, green, blue, alpha)
+            angleStart = math.radians(gradient.angle + 360 * start - 90)
+            angleEnd = math.radians(gradient.angle + 360 * end - 90)
+            ctx.move_to(centerX, centerY)
+            ctx.arc(centerX, centerY, radius, angleStart, angleEnd)
+            ctx.close_path()
+            ctx.fill()
+        ctx.restore()
+
+    def _drawInsetShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
+        """Approximate an inset shadow with rings stroked inside the box."""
+        red, green, blue, alpha = self._cairoColor(shadow.color)
+        if alpha <= 0:
+            return
+        ctx.save()
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        ctx.clip()
+        blur = max(shadow.blur, 0.0)
+        steps = max(1, min(int(blur), 12)) if blur else 1
+        for step in range(steps, 0, -1):
+            inset = shadow.spread + blur * step / steps
+            self._roundedRect(
+                ctx,
+                frame.x + inset + shadow.offsetX,
+                frame.y + inset + shadow.offsetY,
+                max(frame.width - 2 * inset, 0.0),
+                max(frame.height - 2 * inset, 0.0),
+                max(radius - inset, 0.0),
+            )
+            ctx.set_source_rgba(red, green, blue, alpha / steps)
+            ctx.set_line_width(max(blur / steps, 1.0))
+            ctx.stroke()
+        ctx.restore()
 
     def _drawShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
         """Approximate a blurred rounded rect with stacked translucent rings."""
@@ -1467,6 +1558,9 @@ class SkiaBackend:
         gradient = _parseGradient(style.backgroundImage)
         if gradient is not None:
             self._paintGradientCairo(ctx, frame, gradient)
+        for shadow in _parseShadows(style.boxShadow):
+            if shadow.inset:
+                self._drawInsetShadowCairo(ctx, frame, radius, shadow)
         top, right, bottom, left = self._borderEdges(style)
         if style.borderColor and max(top, right, bottom, left) > 0:
             r, g, b, a = self._cairoColor(style.borderColor, opacity)
@@ -1938,9 +2032,10 @@ class Gradient:
     angle: float = 180.0
     positionX: float = 0.5
     positionY: float = 0.5
+    repeating: bool = False
 
 
-_GRADIENT_CALL = re.compile(r"(linear|radial)-gradient\(", re.I)
+_GRADIENT_CALL = re.compile(r"((?:repeating-)?(linear|radial|conic))-gradient\(", re.I)
 
 
 def _gradientFraction(token: str, default: float = 0.5) -> float:
@@ -1994,6 +2089,9 @@ def _parseStops(args: list[str]) -> list[GradientStop]:
             elif offset is None and token.endswith("%"):
                 with contextlib.suppress(ValueError):
                     offset = float(token[:-1]) / 100
+            elif offset is None and token.endswith("deg"):
+                with contextlib.suppress(ValueError):
+                    offset = float(token[:-3]) / 360
         if color is not None:
             raw.append((color, offset))
     if len(raw) < 2:
@@ -2054,14 +2152,15 @@ def _parseGradient(value: Any) -> Gradient | None:
     stops = _parseStops(args[firstStop:])
     if len(stops) < 2:
         return None
-    kind = match.group(1).lower()
+    kind = match.group(2).lower()
+    repeating = match.group(1).lower().startswith("repeating")
     if kind == "linear":
         angle = 180.0
         if prelude:
             parsed = _gradientAngle(prelude[0])
             if parsed is not None:
                 angle = parsed
-        return Gradient(kind, tuple(stops), angle=angle)
+        return Gradient(kind, tuple(stops), angle=angle, repeating=repeating)
     positionX = 0.5
     positionY = 0.5
     tokens = _splitTokens(" ".join(prelude))
@@ -2071,7 +2170,29 @@ def _parseGradient(value: Any) -> Gradient | None:
         if len(coordinates) == 2:
             positionX = _gradientFraction(coordinates[0])
             positionY = _gradientFraction(coordinates[1])
-    return Gradient(kind, tuple(stops), positionX=positionX, positionY=positionY)
+    if kind == "conic":
+        angle = 0.0
+        if "from" in tokens:
+            index = tokens.index("from")
+            if index + 1 < len(tokens):
+                parsed = _gradientAngle(tokens[index + 1])
+                if parsed is not None:
+                    angle = parsed
+        return Gradient(
+            kind,
+            tuple(stops),
+            angle=angle,
+            positionX=positionX,
+            positionY=positionY,
+            repeating=repeating,
+        )
+    return Gradient(
+        kind,
+        tuple(stops),
+        positionX=positionX,
+        positionY=positionY,
+        repeating=repeating,
+    )
 
 
 def _gradientColorAt(
@@ -2099,6 +2220,41 @@ def _gradientColorAt(
                 colorA[3] + (colorB[3] - colorA[3]) * ratio,
             )
     return last
+
+
+def _rgbaHex(color: tuple[float, float, float, float]) -> str:
+    red, green, blue, alpha = (round(max(0.0, min(channel, 1.0)) * 255) for channel in color)
+    if alpha >= 255:
+        return f"#{red:02X}{green:02X}{blue:02X}"
+    return f"#{red:02X}{green:02X}{blue:02X}{alpha:02X}"
+
+
+def _tiledStops(stops: tuple[GradientStop, ...]) -> tuple[GradientStop, ...]:
+    """Repeat the stop pattern over 0..1 for CSS repeating gradients."""
+    if len(stops) < 2:
+        return stops
+    start = stops[0].offset
+    period = stops[-1].offset - start
+    if period <= 0:
+        return stops
+    tiled: list[GradientStop] = []
+    shift = math.floor((0.0 - start) / period)
+    while start + shift * period < 1.0:
+        for stop in stops:
+            offset = stop.offset + shift * period
+            if 0.0 <= offset <= 1.0:
+                tiled.append(GradientStop(offset, stop.color))
+        shift += 1
+    if not tiled:
+        return stops
+    tiled.sort(key=lambda stop: stop.offset)
+    if tiled[0].offset > 0:
+        color = _gradientColorAt(stops, start + ((0.0 - start) % period))
+        tiled.insert(0, GradientStop(0.0, _rgbaHex(color)))
+    if tiled[-1].offset < 1:
+        color = _gradientColorAt(stops, start + ((1.0 - start) % period))
+        tiled.append(GradientStop(1.0, _rgbaHex(color)))
+    return tuple(tiled)
 
 
 def _parseFilters(value: Any) -> list[Filter]:
