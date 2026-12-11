@@ -640,3 +640,23 @@ def test_root_min_height_dvh_and_overflow_track_window_resize() -> None:
     root.render(View(children=[View(style=Style(width=100, height=100))]))
     assert root.contentSize.width < 2000
     assert root.contentSize.height < 2000
+
+
+def test_apply_expands_utilities_inside_layers() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer utilities {
+            .flex { display: flex; }
+            .p-4 { padding: 16px; }
+        }
+        @layer components {
+            .button { @apply flex p-4; }
+        }
+        """
+    )
+
+    style = resolveStyleSheet(sheet, "button")
+
+    assert style.display == "flex"
+    assert style.paddingTop == "16px"
+    assert style.paddingLeft == "16px"

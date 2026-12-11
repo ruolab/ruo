@@ -336,15 +336,16 @@ class Root:
             return
         boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance, self.host)
         self._boxByInstance = boxCache
-        # Like an HTML body, the root element has at least a viewport height
+        # Like an HTML body, the root element has at least viewport dimensions
         # and scrolls on either axis when its content is larger. Explicit
-        # height, min-height and overflow settings are preserved.
+        # width, height, min-width, min-height and overflow settings are preserved.
         if len(boxes) == 1:
             top = boxes[0]
             base = top.sourceStyle if top.sourceStyle is not None else top.style
             top.sourceStyle = base
             top.style = dataclasses.replace(
                 base,
+                minWidth=base.minWidth or (None if base.width is not None else "100dvw"),
                 minHeight=base.minHeight or (None if base.height is not None else "100dvh"),
                 overflowX=(
                     base.overflowX if base.overflowX is not None else (base.overflow or "auto")
@@ -356,6 +357,7 @@ class Root:
             top.layoutKey = None
         rootStyle = Style(
             width=self.size.width,
+            minWidth="100dvw",
             minHeight="100dvh",
             overflowX="auto",
             overflowY="auto",
@@ -493,6 +495,11 @@ _PAINT_ONLY_STYLE_FIELDS = frozenset(
         "outlineColor",
         "outlineWidth",
         "pointerEvents",
+        "scrollbarColor",
+        "scrollbarRadius",
+        "scrollbarThumbColor",
+        "scrollbarTrackColor",
+        "scrollbarWidth",
         "transform",
         "transformOrigin",
         "transition",

@@ -57,6 +57,7 @@ STYLE_ALIASES = {
     "background-color": "backgroundColor",
     "background-image": "backgroundImage",
     "border-radius": "borderRadius",
+    "corner-shape": "cornerShape",
     "border-width": "borderWidth",
     "border-color": "borderColor",
     "border-top-width": "borderTopWidth",
@@ -110,6 +111,14 @@ STYLE_ALIASES = {
     "overflow-x": "overflowX",
     "outline-offset": "outlineOffset",
     "overflow-y": "overflowY",
+    "scrollbar-width": "scrollbarWidth",
+    "scrollbar-color": "scrollbarColor",
+    "scrollbar-thumb-color": "scrollbarThumbColor",
+    "scrollbar-track-color": "scrollbarTrackColor",
+    "scrollbar-thumb": "scrollbarThumbColor",
+    "scrollbar-track": "scrollbarTrackColor",
+    "scrollbar-radius": "scrollbarRadius",
+    "scrollbar-gutter": "scrollbarGutter",
     "clip-path": "clipPath",
     "scroll-snap-type": "scrollSnapType",
     "scroll-snap-align": "scrollSnapAlign",
@@ -859,9 +868,26 @@ def _parseRules(
     return rules
 
 
+_UTILITY_RULE = re.compile(r"\.([A-Za-z_][\w-]*)\s*\{([^{}]*)\}")
+_APPLY_RULE = re.compile(r"@apply\s+([^;{}]+);")
+
+
+def _expandApply(text: str) -> str:
+    """Expand simple `@apply` using utilities in the same stylesheet."""
+    utilities = {match.group(1): match.group(2).strip() for match in _UTILITY_RULE.finditer(text)}
+
+    def replace(match: re.Match[str]) -> str:
+        names = match.group(1).split()
+        if not all(name in utilities for name in names):
+            return match.group(0)
+        return "\n".join(utilities[name] for name in names)
+
+    return _APPLY_RULE.sub(replace, text)
+
+
 def stylesheetFromCss(text: str) -> StyleSheet:
     """Build a ``StyleSheet`` holding the parsed rules and keyframes."""
-    rules, keyframes = parseCssDocument(text)
+    rules, keyframes = parseCssDocument(_expandApply(text))
     return StyleSheet(classes={}, rules=tuple(rules), keyframes=keyframes)
 
 
