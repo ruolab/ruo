@@ -3105,8 +3105,14 @@ def run(
                 backend.invalidate(focused)
                 requestRedraw()
                 return True
-            # Return/Escape ignore for now
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                submit = focused.props.get("onSubmit")
+                if callable(submit):
+                    dispatch(submit)
+                    requestRedraw()
+                    return True
+                return False
+            if keyval in (Gdk.KEY_Escape, Gdk.KEY_Tab):
                 if keyval == Gdk.KEY_Escape:
                     state["deadMark"] = ""
                 return False
