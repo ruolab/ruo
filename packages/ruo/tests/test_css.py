@@ -294,3 +294,14 @@ def test_keyframes_accept_multiple_offsets() -> None:
     )
 
     assert [frame.offset for frame in keyframes["pulse"].frames] == [0.0, 0.5, 1.0]
+
+
+def test_background_gradient_maps_to_background_image() -> None:
+    style = styleFromMapping({"style": {"background": "linear-gradient(red, blue)"}})
+    assert style is not None
+    assert style.backgroundImage == "linear-gradient(red, blue)"
+    assert style.backgroundColor is None
+
+    color = styleFromMapping({"style": {"background": "red"}})
+    assert color is not None
+    assert color.backgroundColor == "red"

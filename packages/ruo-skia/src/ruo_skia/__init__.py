@@ -889,6 +889,35 @@ class SkiaBackend:
             int(red * 255), int(green * 255), int(blue * 255), int(colorAlpha * alpha * 255)
         )
 
+    def _gradientShader(self, gradient: Gradient, frame: Frame) -> Any:
+        if skia is None:
+            return None
+        colors = [self._skColor(stop.color) for stop in gradient.stops]
+        positions = [stop.offset for stop in gradient.stops]
+        if gradient.kind == "linear":
+            radians = math.radians(gradient.angle)
+            dx, dy = math.sin(radians), -math.cos(radians)
+            length = abs(frame.width * dx) + abs(frame.height * dy)
+            centerX = frame.x + frame.width / 2
+            centerY = frame.y + frame.height / 2
+            return skia.GradientShader.MakeLinear(
+                [
+                    skia.Point(centerX - dx * length / 2, centerY - dy * length / 2),
+                    skia.Point(centerX + dx * length / 2, centerY + dy * length / 2),
+                ],
+                colors,
+                positions,
+            )
+        centerX = frame.x + frame.width * gradient.positionX
+        centerY = frame.y + frame.height * gradient.positionY
+        radius = math.hypot(
+            max(centerX - frame.x, frame.x + frame.width - centerX),
+            max(centerY - frame.y, frame.y + frame.height - centerY),
+        )
+        return skia.GradientShader.MakeRadial(
+            skia.Point(centerX, centerY), max(radius, 1.0), colors, positions
+        )
+
     def _style(self, node: _Node) -> Style:
         style = node.props.get("style")
         if not isinstance(style, Style):
@@ -996,6 +1025,14 @@ class SkiaBackend:
         if style.backgroundColor:
             paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
             canvas.drawRRect(rrect, paint)
+        gradient = _parseGradient(style.backgroundImage)
+        if gradient is not None:
+            # The shader API differs across skia-python versions: a missing
+            # gradient must never break the frame.
+            with contextlib.suppress(Exception):
+                shader = self._gradientShader(gradient, frame)
+                if shader is not None:
+                    canvas.drawRRect(rrect, skia.Paint(AntiAlias=True, Shader=shader))
 
         self._drawBorders(canvas, rect, style, radius)
 
@@ -1297,6 +1334,36 @@ class SkiaBackend:
         ctx.arc(x + r, y + r, r, _math.pi, 3 * _math.pi / 2)
         ctx.close_path()
 
+    def _paintGradientCairo(self, ctx: Any, frame: Frame, gradient: Gradient) -> None:
+        """Fill the current path with a CSS gradient."""
+        import cairo
+
+        if gradient.kind == "linear":
+            radians = math.radians(gradient.angle)
+            dx, dy = math.sin(radians), -math.cos(radians)
+            length = abs(frame.width * dx) + abs(frame.height * dy)
+            centerX = frame.x + frame.width / 2
+            centerY = frame.y + frame.height / 2
+            pattern = cairo.LinearGradient(
+                centerX - dx * length / 2,
+                centerY - dy * length / 2,
+                centerX + dx * length / 2,
+                centerY + dy * length / 2,
+            )
+        else:
+            centerX = frame.x + frame.width * gradient.positionX
+            centerY = frame.y + frame.height * gradient.positionY
+            radius = math.hypot(
+                max(centerX - frame.x, frame.x + frame.width - centerX),
+                max(centerY - frame.y, frame.y + frame.height - centerY),
+            )
+            pattern = cairo.RadialGradient(centerX, centerY, 0, centerX, centerY, max(radius, 1.0))
+        for stop in gradient.stops:
+            red, green, blue, alpha = self._cairoColor(stop.color)
+            pattern.add_color_stop_rgba(stop.offset, red, green, blue, alpha)
+        ctx.set_source(pattern)
+        ctx.fill()
+
     def _drawShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
         """Approximate a blurred rounded rect with stacked translucent rings."""
         red, green, blue, alpha = self._cairoColor(shadow.color)
@@ -1397,6 +1464,9 @@ class SkiaBackend:
             r, g, b, a = self._cairoColor(style.backgroundColor, opacity)
             ctx.set_source_rgba(r, g, b, a)
             ctx.fill_preserve()
+        gradient = _parseGradient(style.backgroundImage)
+        if gradient is not None:
+            self._paintGradientCairo(ctx, frame, gradient)
         top, right, bottom, left = self._borderEdges(style)
         if style.borderColor and max(top, right, bottom, left) > 0:
             r, g, b, a = self._cairoColor(style.borderColor, opacity)
@@ -1853,6 +1923,182 @@ def _numberOrPercent(token: str) -> float | None:
         return float(text)
     except ValueError:
         return None
+
+
+@dataclass(frozen=True)
+class GradientStop:
+    offset: float
+    color: str
+
+
+@dataclass(frozen=True)
+class Gradient:
+    kind: str
+    stops: tuple[GradientStop, ...]
+    angle: float = 180.0
+    positionX: float = 0.5
+    positionY: float = 0.5
+
+
+_GRADIENT_CALL = re.compile(r"(linear|radial)-gradient\(", re.I)
+
+
+def _gradientFraction(token: str, default: float = 0.5) -> float:
+    text = token.strip().lower()
+    if text in {"left", "top"}:
+        return 0.0
+    if text in {"right", "bottom"}:
+        return 1.0
+    if text == "center":
+        return 0.5
+    if text.endswith("%"):
+        with contextlib.suppress(ValueError):
+            return float(text[:-1]) / 100
+    return default
+
+
+def _gradientAngle(token: str) -> float | None:
+    text = token.strip().lower()
+    if text.startswith("to "):
+        sides = set(text[3:].split())
+        horizontal = 1 if "right" in sides else (-1 if "left" in sides else 0)
+        vertical = 1 if "bottom" in sides else (-1 if "top" in sides else 0)
+        if not horizontal and not vertical:
+            return None
+        return math.degrees(math.atan2(horizontal, -vertical)) % 360
+    try:
+        if text.endswith("deg"):
+            return float(text[:-3]) % 360
+        if text.endswith("turn"):
+            return (float(text[:-4]) * 360) % 360
+        if text.endswith("grad"):
+            return (float(text[:-4]) * 0.9) % 360
+        if text.endswith("rad"):
+            return math.degrees(float(text[:-3])) % 360
+        return float(text) % 360
+    except ValueError:
+        return None
+
+
+def _parseStops(args: list[str]) -> list[GradientStop]:
+    raw: list[tuple[str, float | None]] = []
+    for part in args:
+        tokens = _splitTokens(part)
+        if not tokens:
+            continue
+        color = None
+        offset = None
+        for token in tokens:
+            if color is None and _parseCssColor(token) is not None:
+                color = token
+            elif offset is None and token.endswith("%"):
+                with contextlib.suppress(ValueError):
+                    offset = float(token[:-1]) / 100
+        if color is not None:
+            raw.append((color, offset))
+    if len(raw) < 2:
+        return []
+    if raw[0][1] is None:
+        raw[0] = (raw[0][0], 0.0)
+    if raw[-1][1] is None:
+        raw[-1] = (raw[-1][0], 1.0)
+    index = 0
+    while index < len(raw):
+        if raw[index][1] is not None:
+            index += 1
+            continue
+        start = index - 1
+        end = index
+        while end < len(raw) and raw[end][1] is None:
+            end += 1
+        low = raw[start][1] or 0.0
+        high = raw[end][1] or 1.0
+        count = end - start
+        for step in range(1, count):
+            raw[start + step] = (raw[start + step][0], low + (high - low) * step / count)
+        index = end
+    stops: list[GradientStop] = []
+    last = 0.0
+    for color, offset in raw:
+        last = max(last, min(max(offset or 0.0, 0.0), 1.0))
+        stops.append(GradientStop(last, color))
+    return stops
+
+
+def _parseGradient(value: Any) -> Gradient | None:
+    """Parse a CSS ``linear-gradient()`` or ``radial-gradient()``."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    match = _GRADIENT_CALL.search(text)
+    if match is None:
+        return None
+    depth = 1
+    index = match.end()
+    while index < len(text) and depth:
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+        index += 1
+    body = text[match.end() : index - 1]
+    args = [argument.strip() for argument in _splitTopLevel(body, ",") if argument.strip()]
+    firstStop = 0
+    for position, argument in enumerate(args):
+        if any(_parseCssColor(token) is not None for token in _splitTokens(argument)):
+            firstStop = position
+            break
+    else:
+        return None
+    prelude = args[:firstStop]
+    stops = _parseStops(args[firstStop:])
+    if len(stops) < 2:
+        return None
+    kind = match.group(1).lower()
+    if kind == "linear":
+        angle = 180.0
+        if prelude:
+            parsed = _gradientAngle(prelude[0])
+            if parsed is not None:
+                angle = parsed
+        return Gradient(kind, tuple(stops), angle=angle)
+    positionX = 0.5
+    positionY = 0.5
+    tokens = _splitTokens(" ".join(prelude))
+    if "at" in tokens:
+        at = tokens.index("at")
+        coordinates = tokens[at + 1 : at + 3]
+        if len(coordinates) == 2:
+            positionX = _gradientFraction(coordinates[0])
+            positionY = _gradientFraction(coordinates[1])
+    return Gradient(kind, tuple(stops), positionX=positionX, positionY=positionY)
+
+
+def _gradientColorAt(
+    stops: tuple[GradientStop, ...], position: float
+) -> tuple[float, float, float, float]:
+    """Interpolated RGBA color of *stops* at *position* (0..1)."""
+    if not stops:
+        return (0.0, 0.0, 0.0, 0.0)
+    first = _parseCssColor(stops[0].color) or (0.0, 0.0, 0.0, 1.0)
+    if position <= stops[0].offset:
+        return first
+    last = _parseCssColor(stops[-1].color) or (0.0, 0.0, 0.0, 1.0)
+    if position >= stops[-1].offset:
+        return last
+    for start, end in itertools.pairwise(stops):
+        if start.offset <= position <= end.offset:
+            span = end.offset - start.offset
+            ratio = 0.0 if span <= 0 else (position - start.offset) / span
+            colorA = _parseCssColor(start.color) or (0.0, 0.0, 0.0, 1.0)
+            colorB = _parseCssColor(end.color) or (0.0, 0.0, 0.0, 1.0)
+            return (
+                colorA[0] + (colorB[0] - colorA[0]) * ratio,
+                colorA[1] + (colorB[1] - colorA[1]) * ratio,
+                colorA[2] + (colorB[2] - colorA[2]) * ratio,
+                colorA[3] + (colorB[3] - colorA[3]) * ratio,
+            )
+    return last
 
 
 def _parseFilters(value: Any) -> list[Filter]:

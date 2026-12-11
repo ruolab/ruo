@@ -16,12 +16,14 @@ from ruo_skia import (
     _composeDead,
     _editText,
     _filterMatrix,
+    _gradientColorAt,
     _hit,
     _interpolateDeclarations,
     _invert,
     _parseAnimation,
     _parseCssColor,
     _parseFilters,
+    _parseGradient,
     _parseShadows,
     _parseTransforms,
     _textLines,
@@ -574,3 +576,66 @@ def test_css_animation_advances() -> None:
     backend.advanceAnimations(start + 2.0)
     assert backend.hasAnimations() is False
     assert backend._style(node).opacity is None
+
+
+def test_parse_linear_gradient() -> None:
+    gradient = _parseGradient("linear-gradient(red, blue)")
+
+    assert gradient is not None
+    assert gradient.kind == "linear"
+    assert gradient.angle == 180.0
+    assert [stop.offset for stop in gradient.stops] == [0.0, 1.0]
+    assert [stop.color for stop in gradient.stops] == ["red", "blue"]
+
+
+def test_parse_gradient_direction_and_offsets() -> None:
+    gradient = _parseGradient("linear-gradient(to right, red 10%, blue 60%, lime)")
+    assert gradient is not None
+    assert gradient.angle == 90.0
+    assert [stop.offset for stop in gradient.stops] == [0.1, 0.6, 1.0]
+
+    angle = _parseGradient("linear-gradient(0deg, red, blue)")
+    assert angle is not None
+    assert angle.angle == 0.0
+
+    turn = _parseGradient("linear-gradient(0.5turn, red, blue)")
+    assert turn is not None
+    assert turn.angle == 180.0
+
+
+def test_parse_gradient_distributes_missing_offsets() -> None:
+    gradient = _parseGradient("linear-gradient(red, yellow, blue, lime 90%)")
+
+    assert gradient is not None
+    assert [stop.offset for stop in gradient.stops] == pytest.approx([0.0, 0.3, 0.6, 0.9])
+
+
+def test_parse_gradient_clamps_decreasing_offsets() -> None:
+    gradient = _parseGradient("linear-gradient(red 80%, blue 20%)")
+
+    assert gradient is not None
+    assert [stop.offset for stop in gradient.stops] == [0.8, 0.8]
+
+
+def test_gradient_color_at() -> None:
+    gradient = _parseGradient("linear-gradient(red, blue)")
+
+    assert gradient is not None
+    assert _gradientColorAt(gradient.stops, 0.5) == pytest.approx((0.5, 0.0, 0.5, 1.0))
+    assert _gradientColorAt(gradient.stops, 0.0) == pytest.approx((1.0, 0.0, 0.0, 1.0))
+    assert _gradientColorAt(gradient.stops, 1.0) == pytest.approx((0.0, 0.0, 1.0, 1.0))
+
+
+def test_parse_radial_gradient_position() -> None:
+    gradient = _parseGradient("radial-gradient(circle at 30% 40%, red, blue)")
+
+    assert gradient is not None
+    assert gradient.kind == "radial"
+    assert gradient.positionX == pytest.approx(0.3)
+    assert gradient.positionY == pytest.approx(0.4)
+
+
+def test_invalid_gradients() -> None:
+    assert _parseGradient("linear-gradient(red)") is None
+    assert _parseGradient("#FF0000") is None
+    assert _parseGradient(None) is None
