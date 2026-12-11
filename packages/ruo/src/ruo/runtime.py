@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from ruo.css import resolveStyleSheet, styleFromMapping
+from ruo.css import Environment, resolveStyleSheet, styleFromMapping
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
@@ -210,11 +210,13 @@ class Root:
         theme: Theme = DEFAULT_THEME,
         styles: StyleSheet | None = None,
         size: Size | None = None,
+        environment: Environment | None = None,
     ) -> None:
         self.host = host
         self.container = container
         self.theme = theme
         self.styles = styles or StyleSheet({})
+        self.environment = environment or Environment()
         for name, keyframes in getattr(self.styles, "keyframes", {}).items():
             define = getattr(host, "defineKeyframes", None)
             if callable(define):
@@ -554,13 +556,14 @@ def _hostProps(
     parentNode: Any = None,
     styles: StyleSheet | None = None,
     viewport: Size | None = None,
+    environment: Environment | None = None,
 ) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
     kind = element.type if isinstance(element.type, str) else None
     rawId = props.get("id")
     elementId = rawId if isinstance(rawId, str) else None
     style = (
-        _elementStyle(props, styles, kind, elementId, viewport)
+        _elementStyle(props, styles, kind, elementId, viewport, environment)
         if styles is not None
         else styleFromMapping(props)
     )
@@ -650,7 +653,7 @@ def _reconcile(
         return _mountComponent(parentNode, parentKind, element, root)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
-        props = _hostProps(element, parentNode, root.styles, root.size)
+        props = _hostProps(element, parentNode, root.styles, root.size, root.environment)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
         instance.mounted = _reconcileChildren(
@@ -666,7 +669,7 @@ def _reconcile(
 def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
-    props = _hostProps(element, parentNode, root.styles, root.size)
+    props = _hostProps(element, parentNode, root.styles, root.size, root.environment)
     node = root.host.createInstance(element.type, props)
     root.host.appendChild(parentNode, node)
     instance = HostInstance(element.type, node, props, parentNode, element.key)
@@ -795,6 +798,7 @@ def _elementStyle(
     kind: str | None = None,
     elementId: str | None = None,
     viewport: Size | None = None,
+    environment: Environment | None = None,
 ) -> Style | None:
     className = props.get("className")
     resolved = resolveStyleSheet(
@@ -803,6 +807,7 @@ def _elementStyle(
         kind,
         elementId,
         viewport,
+        environment,
     )
     style = styleFromMapping(props)
     if style is not None:
