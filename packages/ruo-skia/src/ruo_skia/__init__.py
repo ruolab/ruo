@@ -1540,6 +1540,14 @@ class SkiaBackend:
             canvas.drawRRect(skia.RRect.MakeRectXY(inner, innerRadius, innerRadius), paint)
             return
         paint = skia.Paint(AntiAlias=True, Color=color, Style=skia.Paint.kStroke_Style)
+        roundedClip = radius > 0
+        if roundedClip:
+            canvas.save()
+            canvas.clipRRect(
+                skia.RRect.MakeRectXY(rect, radius, radius),
+                skia.ClipOp.kIntersect,
+                True,
+            )
         edges = (
             (top, rect.left(), rect.top() + top / 2, rect.right(), rect.top() + top / 2),
             (
@@ -1564,6 +1572,8 @@ class SkiaBackend:
             paint.setStrokeWidth(width)
             paint.setColor(self._skColor(borderColor, 1.0))
             canvas.drawLine(x1, y1, x2, y2, paint)
+        if roundedClip:
+            canvas.restore()
 
     def _family(self, style: Style) -> str:
         return style.fontFamily or "Adwaita Sans"
@@ -2140,6 +2150,10 @@ class SkiaBackend:
                 ctx.stroke()
                 ctx.restore()
             else:
+                if radius > 0:
+                    ctx.save()
+                    self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+                    ctx.clip()
                 ctx.new_path()
                 edges = (
                     (top, frame.x, frame.y + top / 2, frame.x + frame.width, frame.y + top / 2),
@@ -2180,6 +2194,8 @@ class SkiaBackend:
                     ctx.move_to(x1, y1)
                     ctx.line_to(x2, y2)
                     ctx.stroke()
+                if radius > 0:
+                    ctx.restore()
         ctx.new_path()
 
         outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
