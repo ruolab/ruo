@@ -1280,6 +1280,62 @@ def _editInput(
     return True
 
 
+def _selectableTexts(node: Any) -> list[Any]:
+    """Selectable Text nodes in document order."""
+    found: list[Any] = []
+
+    def walk(item: Any) -> None:
+        style = item.props.get("style")
+        if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
+            return
+        if _textSelectable(item):
+            found.append(item)
+        children = [child for child in item.children if hasattr(child, "kind")]
+        children.sort(key=_zIndex)
+        for child in children:
+            walk(child)
+
+    walk(node)
+    return found
+
+
+def _selectionRanges(
+    nodes: list[Any],
+    start: tuple[Any, int],
+    end: tuple[Any, int],
+) -> list[tuple[Any, int, int]]:
+    """(node, lower, upper) text spans between two (node, index) points.
+
+    The points may come in either order, like a browser selection dragged
+    backwards; every node between them is selected in full.
+    """
+    order = {id(item): position for position, item in enumerate(nodes)}
+    if id(start[0]) not in order or id(end[0]) not in order:
+        return []
+    first, last = start, end
+    if (order[id(first[0])], first[1]) > (order[id(last[0])], last[1]):
+        first, last = last, first
+    spans: list[tuple[Any, int, int]] = []
+    for item in nodes:
+        position = order[id(item)]
+        length = len(_renderedText(item))
+        if item is first[0] and item is last[0]:
+            lower, upper = first[1], last[1]
+        elif item is first[0]:
+            lower, upper = first[1], length
+        elif item is last[0]:
+            lower, upper = 0, last[1]
+        elif order[id(first[0])] < position < order[id(last[0])]:
+            lower, upper = 0, length
+        else:
+            continue
+        lower = max(0, min(lower, length))
+        upper = max(0, min(upper, length))
+        if lower < upper:
+            spans.append((item, lower, upper))
+    return spans
+
+
 def _textSelectable(node: Any | None) -> TypeGuard[Any]:
     if node is None or getattr(node, "kind", "") != "Text":
         return False
@@ -1378,6 +1434,9 @@ def run(
         "scrollY": 0.0,
         "pointer": None,
         "dragging": None,
+        "dragAnchor": None,
+        "selectionStart": None,
+        "selectionEnd": None,
     }
 
     def currentStyles() -> StyleSheet:
@@ -1423,11 +1482,38 @@ def run(
         state["caretTimer"] = GLib.timeout_add(530, blinkCaret)
 
         def clearRenderedSelection() -> None:
-            previous = state.get("selectionNode")
-            if previous is not None:
-                previous.props["_selectionAnchor"] = 0
-                previous.props["_selectionFocus"] = 0
+            applyTextSelection(None, None)
+
+        def applyTextSelection(start: tuple[Any, int] | None, end: tuple[Any, int] | None) -> None:
+            """Select the text between two points, across every Text between them."""
+            node = state.get("node")
+            nodes = _selectableTexts(node) if node is not None else []
+            for item in nodes:
+                item.props["_selectionAnchor"] = 0
+                item.props["_selectionFocus"] = 0
             state["selectionNode"] = None
+            state["selectionStart"] = start
+            state["selectionEnd"] = end
+            if start is None or end is None:
+                return
+            spans = _selectionRanges(nodes, start, end)
+            for item, lower, upper in spans:
+                item.props["_selectionAnchor"] = lower
+                item.props["_selectionFocus"] = upper
+            if spans:
+                state["selectionNode"] = end[0]
+
+        def selectedText() -> str:
+            node = state.get("node")
+            nodes = _selectableTexts(node) if node is not None else []
+            parts: list[str] = []
+            for item in nodes:
+                text = _renderedText(item)
+                lower = max(0, min(int(item.props.get("_selectionAnchor", 0)), len(text)))
+                upper = max(0, min(int(item.props.get("_selectionFocus", lower)), len(text)))
+                if lower < upper:
+                    parts.append(text[lower:upper])
+            return "\n".join(parts)
 
         def setFocus(target: Any, *, visible: bool) -> None:
             """Move focus, updating the internal props the painters read."""
@@ -1482,28 +1568,33 @@ def run(
             shift = False
             with contextlib.suppress(Exception):
                 shift = bool(gesture.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
-            selectionNode = state.get("selectionNode")
-            shiftAnchor = None
-            if shift and rendered is not None and selectionNode is rendered:
-                shiftAnchor = int(getattr(rendered, "props", {}).get("_selectionAnchor", 0))
-            clearRenderedSelection()
+            point = None
             if rendered is not None:
-                renderedText = _renderedText(rendered)
-                painter = Painter(view, state["scrollY"], state["scrollX"])
-                index = painter._textIndexAt(rendered, x + state["scrollX"], y + state["scrollY"])
-                anchor = index if shiftAnchor is None else shiftAnchor
+                point = (
+                    rendered,
+                    Painter(view, state["scrollY"], state["scrollX"])._textIndexAt(
+                        rendered, x + state["scrollX"], y + state["scrollY"]
+                    ),
+                )
+            if rendered is not None and point is not None:
                 style = rendered.props.get("style")
                 userSelect = (
                     style.userSelect if isinstance(style, Style) and style.userSelect else "auto"
                 ).lower()
+                anchor = state.get("selectionStart") if shift else None
                 if userSelect == "all":
-                    anchor, index = 0, len(renderedText)
+                    applyTextSelection((rendered, 0), (rendered, len(_renderedText(rendered))))
                 elif pressCount == 2:
-                    anchor, index = _wordRange(renderedText, index)
-                rendered.props["_selectionAnchor"] = anchor
-                rendered.props["_selectionFocus"] = index
-                state["selectionNode"] = rendered
+                    lower, upper = _wordRange(_renderedText(rendered), point[1])
+                    applyTextSelection((rendered, lower), (rendered, upper))
+                elif anchor is not None:
+                    applyTextSelection(anchor, point)
+                else:
+                    applyTextSelection(point, point)
+            else:
+                applyTextSelection(None, None)
             state["dragging"] = rendered if rendered is not None else inputNode
+            state["dragAnchor"] = state.get("selectionStart")
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
@@ -1559,15 +1650,15 @@ def run(
                 shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
                 shortcut = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
                 if shortcut and keyval in (Gdk.KEY_a, Gdk.KEY_A):
-                    anchor, focus = 0, length
-                    selectionNode.props["_selectionAnchor"] = anchor
-                    selectionNode.props["_selectionFocus"] = focus
+                    node = state.get("node")
+                    every = _selectableTexts(node) if node is not None else []
+                    if every:
+                        lastText = _renderedText(every[-1])
+                        applyTextSelection((every[0], 0), (every[-1], len(lastText)))
                     view.queue_draw()
                     return True
                 if shortcut and keyval in (Gdk.KEY_c, Gdk.KEY_C):
-                    lower = min(anchor, focus)
-                    upper = max(anchor, focus)
-                    selected = text[lower:upper]
+                    selected = selectedText()
                     if selected:
                         display = Gdk.Display.get_default()
                         if display is not None:
@@ -1663,9 +1754,15 @@ def run(
                             y + state["scrollY"],
                         )
                     elif _textSelectable(dragging):
-                        dragging.props["_selectionFocus"] = painter._textIndexAt(
-                            dragging, x + state["scrollX"], y + state["scrollY"]
+                        anchor = state.get("dragAnchor")
+                        point = (
+                            dragging,
+                            painter._textIndexAt(
+                                dragging, x + state["scrollX"], y + state["scrollY"]
+                            ),
                         )
+                        if anchor is not None:
+                            applyTextSelection(anchor, point)
                     view.queue_draw()
                     return
             target = None

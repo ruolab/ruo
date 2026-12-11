@@ -71,6 +71,8 @@ from ruo_skia.gsk import (
     _pangoMeasurer,
     _pangoWrapMode,
     _renderedText,
+    _selectableTexts,
+    _selectionRanges,
     _selectionRects,
     _textSelectable,
     _wordRange,
@@ -1507,3 +1509,31 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout
+
+
+def test_multi_node_selection_spans_between_texts() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    first = backend.createInstance("Text", {})
+    backend.appendChild(first, backend.createText("alpha"))
+    skipped = backend.createInstance("Text", {"style": Style(userSelect="none")})
+    backend.appendChild(skipped, backend.createText("skip"))
+    second = backend.createInstance("Text", {})
+    backend.appendChild(second, backend.createText("beta"))
+    third = backend.createInstance("Text", {})
+    backend.appendChild(third, backend.createText("gamma"))
+    for child in (first, skipped, second, third):
+        backend.appendChild(root, child)
+
+    nodes = _selectableTexts(root)
+    assert nodes == [first, second, third]
+
+    spans = _selectionRanges(nodes, (first, 2), (third, 3))
+    assert spans == [(first, 2, 5), (second, 0, 4), (third, 0, 3)]
+    # Dragging backwards selects the same range.
+    assert _selectionRanges(nodes, (third, 3), (first, 2)) == spans
+    # Within a single node.
+    assert _selectionRanges(nodes, (second, 1), (second, 3)) == [(second, 1, 3)]
+    # Points outside the selectable list are ignored.
+    other = backend.createInstance("Text", {})
+    assert _selectionRanges(nodes, (other, 0), (third, 1)) == []
