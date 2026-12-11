@@ -37,6 +37,7 @@ from ruo_skia import (
     _textInputClips,
     _transformMatrix,
     _transformOrigin,
+    _zIndex,
 )
 
 __all__ = ["run"]
@@ -593,6 +594,10 @@ class Painter:
                     ),
                 ):
                     snapshot.append_color(outline, self._rect(*band))
+            elif bool(node.props.get("_focused")) and bool(node.props.get("_focusVisible")):
+                # Default focus ring for keyboard focus; an explicit outline
+                # (above) replaces it, which is how it gets customized.
+                self._focusRing(snapshot, frame, style)
 
             if node.kind == "Text":
                 self._text(snapshot, node, style, frame)
@@ -621,6 +626,25 @@ class Painter:
             else:
                 snapshot.pop()
         self.paintScroll = previousScroll
+
+    def _focusRing(self, snapshot: Any, frame: Frame, style: Style) -> None:
+        """Default 2px accent ring, offset 2px, following the border radius."""
+        from gi.repository import Gsk
+
+        width = 2.0
+        offset = _px(style.outlineOffset) if style.outlineOffset is not None else 2.0
+        color = _rgba(style.outlineColor or "#7C5CFF")
+        outline = Gsk.RoundedRect()
+        outline.init_from_rect(
+            self._rect(
+                frame.x - offset,
+                frame.y - offset,
+                frame.width + 2 * offset,
+                frame.height + 2 * offset,
+            ),
+            _px(style.borderRadius) + offset,
+        )
+        snapshot.append_border(outline, [width] * 4, [color] * 4)
 
     def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
         sides = ("Top", "Right", "Bottom", "Left")
@@ -777,22 +801,25 @@ class Painter:
     def _textInput(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
-        text = value or placeholder
+        display = _inputDisplayText(node, value)
+        text = display or placeholder
         focused = bool(node.props.get("_focused"))
         if not text and not focused:
             return
         from gi.repository import Graphene, Pango
 
+        multiline = _inputMultiline(node)
         layout = self.widget.create_pango_layout(text)
-        desc = layout.get_font_description() or Pango.FontDescription()
-        desc = desc.copy()
-        desc.set_family(style.fontFamily or "Adwaita Sans")
-        desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
-        layout.set_font_description(desc)
+        layout.set_font_description(_pangoDescription(style))
+        innerWidth = max(frame.width - 4, 0.0)
+        if multiline and innerWidth > 0:
+            layout.set_width(math.ceil(innerWidth * Pango.SCALE))
+            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+            layout.set_alignment(_pangoAlignment(style))
 
         x = self._snap(frame.x + 2)
         height = layout.get_pixel_size()[1]
-        y = self._snap(frame.y + (frame.height - height) / 2)
+        y = self._snap(frame.y + (frame.height - height) / 2 if not multiline else frame.y + 2)
         color = style.color or ("#71717A" if not value else "#FAFAFA")
         clips = _textInputClips(style)
         if clips:
@@ -801,18 +828,48 @@ class Painter:
         snapshot.append_layout(layout, _rgba(color))
         snapshot.translate(Graphene.Point().init(-x, -y))
         if focused and bool(node.props.get("_caret", True)):
-            if value:
-                caretIndex = max(0, min(int(node.props.get("_caretIndex", len(value))), len(value)))
-                byteIndex = _charToByte(value, caretIndex)
-                caretX = self._snap(x + layout.index_to_x(byteIndex) / Pango.SCALE + 1)
+            if display:
+                caretIndex = max(
+                    0, min(int(node.props.get("_caretIndex", len(display))), len(display))
+                )
+                byteIndex = _charToByte(display, caretIndex)
+                pos = layout.index_to_pos(byteIndex)
+                scale = Pango.SCALE
+                caretX = self._snap(x + pos.x / scale)
+                caretY = y + pos.y / scale
+                caretH = pos.height / scale if multiline else max(frame.height - 6, 0)
+                if not multiline:
+                    caretY = frame.y + 3
             else:
                 caretX = self._snap(x + 1)
+                caretY = frame.y + 3
+                caretH = max(frame.height - 6, 0)
             snapshot.append_color(
                 _rgba(style.color or "#FAFAFA"),
-                self._rect(caretX, frame.y + 3, 1, max(frame.height - 6, 0)),
+                self._rect(caretX, caretY, 1, caretH),
             )
         if clips:
             snapshot.pop()
+
+    def _textInputIndexAt(self, node: Any, style: Style, frame: Frame, x: float, y: float) -> int:
+        """Character index of *value* under the point, for click-to-place carets."""
+        value = str(node.props.get("value") or "")
+        display = _inputDisplayText(node, value)
+        if not display:
+            return 0
+        from gi.repository import Pango
+
+        layout = self.widget.create_pango_layout(display)
+        layout.set_font_description(_pangoDescription(style))
+        innerWidth = max(frame.width - 4, 0.0)
+        if _inputMultiline(node) and innerWidth > 0:
+            layout.set_width(math.ceil(innerWidth * Pango.SCALE))
+            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        _inside, byteIndex, trailing = layout.xy_to_index(
+            (x - frame.x - 2) * Pango.SCALE, (y - frame.y) * Pango.SCALE
+        )
+        index = _byteToChar(display, int(byteIndex)) + int(trailing or 0)
+        return max(0, min(index, len(value)))
 
     def _image(self, snapshot: Any, node: Any, frame: Frame) -> None:
         src = node.props.get("src")
@@ -959,6 +1016,89 @@ def _renderedText(node: Any) -> str:
     if getattr(node, "kind", "") == "#text":
         return str(getattr(node, "text", "") or "")
     return "".join(child.text for child in node.children if getattr(child, "kind", "") == "#text")
+
+
+_INPUT_TYPES = {
+    "text",
+    "search",
+    "password",
+    "multiline",
+    "textarea",
+    "email",
+    "number",
+    "tel",
+    "url",
+}
+
+
+def _inputType(node: Any) -> str:
+    """The normalized ``type`` of a TextInput (``text`` by default)."""
+    value = node.props.get("type")
+    name = str(value).strip().lower() if value is not None else "text"
+    return name if name in _INPUT_TYPES else "text"
+
+
+def _inputMultiline(node: Any) -> bool:
+    return _inputType(node) in ("multiline", "textarea")
+
+
+def _inputDisplayText(node: Any, value: str) -> str:
+    """The text painted for an input value: masked for passwords."""
+    if _inputType(node) == "password":
+        return "\u2022" * len(value)
+    return value
+
+
+def _tabIndex(node: Any) -> int | None:
+    """The explicit ``tabIndex`` prop as an int, or ``None`` when absent."""
+    value = node.props.get("tabIndex")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _focusable(node: Any) -> bool:
+    """Whether the node can take keyboard focus, like an HTML control."""
+    if node.props.get("disabled"):
+        return False
+    index = _tabIndex(node)
+    if index is not None:
+        return index >= 0
+    if node.kind == "TextInput":
+        return True
+    if callable(node.props.get("onPress")):
+        return True
+    return node.kind == "Link" and bool(node.props.get("href"))
+
+
+def _focusOrder(node: Any) -> list[Any]:
+    """Focusable nodes in tab order: positive tabIndex first, then document order."""
+    found: list[Any] = []
+
+    def walk(item: Any) -> None:
+        style = item.props.get("style")
+        if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
+            return
+        if _focusable(item):
+            found.append(item)
+        children = [child for child in item.children if hasattr(child, "kind")]
+        children.sort(key=_zIndex)
+        for child in children:
+            walk(child)
+
+    walk(node)
+    positive = sorted(
+        (item for item in found if (_tabIndex(item) or 0) > 0),
+        key=lambda item: _tabIndex(item) or 0,
+    )
+    return [*positive, *(item for item in found if (_tabIndex(item) or 0) <= 0)]
 
 
 def _textSelectable(node: Any | None) -> TypeGuard[Any]:
@@ -1109,21 +1249,52 @@ def run(
                 previous.props["_selectionFocus"] = 0
             state["selectionNode"] = None
 
+        def setFocus(target: Any, *, visible: bool) -> None:
+            """Move focus, updating the internal props the painters read."""
+            previous = state.get("focused")
+            if previous is target and target is not None:
+                if visible:
+                    target.props["_focusVisible"] = True
+                view.queue_draw()
+                return
+            if previous is not None:
+                previous.props["_focused"] = False
+                previous.props["_focusVisible"] = False
+                previous.props["_caret"] = True
+                handler = previous.props.get("onFocus")
+                if callable(handler):
+                    handler(False)
+            state["focused"] = target
+            if target is not None:
+                target.props["_focused"] = True
+                target.props["_focusVisible"] = visible
+                target.props["_caret"] = True
+                handler = target.props.get("onFocus")
+                if callable(handler):
+                    handler(True)
+            view.queue_draw()
+
         def onClick(gesture: Any, pressCount: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
             hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
-            focused = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
-            previous = state.get("focused")
-            if previous is not focused:
-                if previous is not None and callable(previous.props.get("onFocus")):
-                    previous.props["onFocus"](False)
-                if focused is not None and callable(focused.props.get("onFocus")):
-                    focused.props["onFocus"](True)
-                if focused is not None:
-                    focused.props["_caret"] = True
-                state["focused"] = focused
+            # A press focuses the control under the pointer; the ring only
+            # shows for keyboard focus, but a text input still gets its caret.
+            target = next((h for h in reversed(hits) if _focusable(h)), None)
+            setFocus(target, visible=False)
+            inputNode = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
+            if inputNode is not None:
+                painter = Painter(view, state["scrollY"], state["scrollX"])
+                inputStyle = painter._style(inputNode)
+                if inputNode.frame is not None:
+                    inputNode.props["_caretIndex"] = painter._textInputIndexAt(
+                        inputNode,
+                        inputStyle,
+                        inputNode.frame,
+                        x + state["scrollX"],
+                        y + state["scrollY"],
+                    )
             rendered = next((item for item in reversed(hits) if _textSelectable(item)), None)
             shift = False
             with contextlib.suppress(Exception):
@@ -1169,6 +1340,30 @@ def run(
             view.queue_draw()
 
         def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
+            if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+                node = state.get("node")
+                order = _focusOrder(node) if node is not None else []
+                if not order:
+                    return False
+                shift = bool(mods & Gdk.ModifierType.SHIFT_MASK) or keyval == Gdk.KEY_ISO_Left_Tab
+                current = state.get("focused")
+                if current in order:
+                    index = order.index(current)
+                    target = order[(index + (-1 if shift else 1)) % len(order)]
+                else:
+                    target = order[-1] if shift else order[0]
+                setFocus(target, visible=True)
+                return True
+            focused = state.get("focused")
+            if (
+                focused is not None
+                and focused.kind != "TextInput"
+                and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space)
+            ):
+                handler = focused.props.get("onPress")
+                if callable(handler):
+                    handler()
+                    return True
             selectionNode = state.get("selectionNode")
             if _textSelectable(selectionNode):
                 text = _renderedText(selectionNode)
@@ -1234,19 +1429,31 @@ def run(
             if focused is None or focused.kind != "TextInput":
                 return False
             focused.props["_caret"] = True
+            multiline = _inputMultiline(focused)
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not multiline:
+                submit = focused.props.get("onSubmit")
+                if callable(submit):
+                    submit()
+                    return True
+                return False
+            if keyval == Gdk.KEY_Escape:
+                return False
             handler = focused.props.get("onChange")
             if not callable(handler):
                 return False
             value = str(focused.props.get("value", ""))
             if keyval == Gdk.KEY_BackSpace:
                 handler(value[:-1])
-            elif keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Escape, Gdk.KEY_Tab):
-                return False
+                focused.props["_caretIndex"] = max(len(value) - 1, 0)
+            elif keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and multiline:
+                handler(f"{value}\n")
+                focused.props["_caretIndex"] = len(value) + 1
             else:
                 uni = Gdk.keyval_to_unicode(keyval)
                 if not uni or uni < 32:
                     return False
                 handler(value + chr(uni))
+                focused.props["_caretIndex"] = len(value) + 1
             view.queue_draw()
             return True
 

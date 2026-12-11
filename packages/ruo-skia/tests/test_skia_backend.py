@@ -16,6 +16,7 @@ from ruo_skia import (
     _applyPoint,
     _backdropRegion,
     _composeDead,
+    _cornerShapeExponents,
     _editText,
     _filterMatrix,
     _focusables,
@@ -51,11 +52,15 @@ from ruo_skia.gsk import (
     _borderEdges,
     _byteToChar,
     _charToByte,
+    _focusOrder,
     _gskColorMatrix,
     _gskGradientBands,
     _gskMatrix,
     _gskShadows,
     _halfLeading,
+    _inputDisplayText,
+    _inputMultiline,
+    _inputType,
     _pangoAlignment,
     _pangoMeasurer,
     _pangoWrapMode,
@@ -727,6 +732,36 @@ def test_focus_helpers() -> None:
     assert _topScope(root) is panel
 
 
+def test_focus_order_honors_tab_index() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    field = backend.createInstance("TextInput", {})
+    second = backend.createInstance("View", {"tabIndex": 2, "onPress": lambda: None})
+    first = backend.createInstance("View", {"tabIndex": 1, "onPress": lambda: None})
+    disabled = backend.createInstance("View", {"onPress": lambda: None, "disabled": True})
+    skipped = backend.createInstance("View", {"tabIndex": -1, "onPress": lambda: None})
+    link = backend.createInstance("Link", {"href": "https://example.com"})
+    for child in (field, second, disabled, skipped, first, link):
+        backend.appendChild(root, child)
+
+    assert _focusOrder(root) == [first, second, field, link]
+
+
+def test_text_input_types_and_masking() -> None:
+    backend = SkiaBackend()
+    text = backend.createInstance("TextInput", {})
+    password = backend.createInstance("TextInput", {"type": "password"})
+    multiline = backend.createInstance("TextInput", {"type": "multiline"})
+    unknown = backend.createInstance("TextInput", {"type": "wat"})
+
+    assert _inputType(text) == "text"
+    assert _inputType(unknown) == "text"
+    assert _inputMultiline(multiline)
+    assert not _inputMultiline(text)
+    assert _inputDisplayText(password, "abcé") == "\u2022\u2022\u2022\u2022"
+    assert _inputDisplayText(text, "abcé") == "abcé"
+
+
 def test_scrollbar_is_none_when_content_fits() -> None:
     assert _scrollbar(Frame(0, 0, 8, 100), 80, 100, 0) is None
 
@@ -1113,6 +1148,67 @@ def test_per_side_border_widths_and_colors_render() -> None:
     assert pixel(95, 50) == (0, 0, 255, 255)
     assert pixel(50, 95) == (0, 128, 0, 255)
     assert pixel(5, 50) == (255, 255, 0, 255)
+
+
+def test_corner_shape_exponents_expand_shorthand() -> None:
+    assert _cornerShapeExponents("scoop") == (-1.0, -1.0, -1.0, -1.0)
+    assert _cornerShapeExponents("scoop notch") == (-1.0, -math.inf, -1.0, -math.inf)
+    assert _cornerShapeExponents("scoop notch bevel") == (-1.0, -math.inf, 0.0, -math.inf)
+    assert _cornerShapeExponents("scoop notch bevel round") == (-1.0, -math.inf, 0.0, 1.0)
+    assert _cornerShapeExponents("superellipse(0.5)") == (0.5, 0.5, 0.5, 0.5)
+    assert _cornerShapeExponents("unknown-shape") == (1.0, 1.0, 1.0, 1.0)
+
+
+def _cornerShapeRender(shape: str) -> tuple[Any, Any, int, int]:
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(100, 100))
+    root.render(
+        View(
+            style=Style(
+                width=100,
+                height=100,
+                backgroundColor="red",
+                borderRadius=40,
+                cornerShape=shape,
+            )
+        )
+    )
+    return backend, rootNode, 100, 100
+
+
+def test_corner_shape_keywords_fill_distinct_areas() -> None:
+    def cornerArea(shape: str) -> int:
+        backend, rootNode, width, height = _cornerShapeRender(shape)
+        pixels, pixelWidth, _pixelHeight = backend.renderPixels(rootNode, width, height)
+        return sum(
+            1 for y in range(40) for x in range(40) if pixels[(y * pixelWidth + x) * 4 + 3] > 127
+        )
+
+    areas = {
+        shape: cornerArea(shape)
+        for shape in ("square", "squircle", "round", "bevel", "scoop", "notch")
+    }
+
+    assert areas["square"] == 40 * 40
+    assert areas["notch"] == 0
+    assert (
+        areas["square"]
+        > areas["squircle"]
+        > areas["round"]
+        > areas["bevel"]
+        > areas["scoop"]
+        > areas["notch"]
+    )
+
+
+def test_corner_shape_changes_skia_png_output() -> None:
+    def png(shape: str) -> bytes:
+        backend, rootNode, width, height = _cornerShapeRender(shape)
+        return bytes(backend.renderPng(rootNode, width, height))
+
+    assert png("round") != png("scoop")
+    assert png("round") == png("round")
 
 
 def test_gsk_per_side_border_widths() -> None:
