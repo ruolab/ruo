@@ -11,7 +11,7 @@ import contextlib
 import math
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, cast
 
 from ruo import Element, Root, Style, StyleSheet
 from ruo.layout import Frame, Size
@@ -1151,6 +1151,26 @@ _KEY_KP_ENTER = 0xFF8D
 _KEY_ESCAPE = 0xFF1B
 
 
+def _clipboardText(clipboard: Any) -> Callable[[str], None] | None:
+    """A function putting text on *clipboard*, across GTK 4 versions."""
+    if clipboard is None:
+        return None
+    setter = getattr(clipboard, "set_text", None)
+    if setter is not None:
+        return cast(Callable[[str], None], setter)
+
+    def setContent(text: str) -> None:
+        from gi.repository import Gdk, GLib
+
+        # GTK 4.16 removed GdkClipboard.set_text in favor of content providers.
+        provider = Gdk.ContentProvider.new_for_bytes(
+            "text/plain;charset=utf-8", GLib.Bytes.new(text.encode("utf-8"))
+        )
+        clipboard.set_content(provider)
+
+    return setContent
+
+
 def _editInput(
     node: Any,
     keyval: int,
@@ -1551,7 +1571,9 @@ def run(
                     if selected:
                         display = Gdk.Display.get_default()
                         if display is not None:
-                            display.get_clipboard().set_text(selected)
+                            setter = _clipboardText(display.get_clipboard())
+                            if setter is not None:
+                                setter(selected)
                     return True
                 if keyval == Gdk.KEY_Left:
                     focus = max(focus - 1, 0)
@@ -1600,19 +1622,18 @@ def run(
                     with contextlib.suppress(Exception):
                         callback(source.read_text_finish(result))
 
-                if clipboard is not None:
-                    clipboard.read_text_async(None, done)
+                reader = getattr(clipboard, "read_text_async", None)
+                if reader is not None:
+                    reader(None, done)
 
             uni = Gdk.keyval_to_unicode(keyval)
             handled = _editInput(
                 focused,
                 keyval,
                 shift=bool(mods & Gdk.ModifierType.SHIFT_MASK),
-                shortcut=bool(
-                    mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK)
-                ),
+                shortcut=bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK)),
                 text=chr(uni) if uni else "",
-                setClipboard=clipboard.set_text if clipboard is not None else None,
+                setClipboard=_clipboardText(clipboard),
                 readClipboard=readClipboard,
             )
             if handled:

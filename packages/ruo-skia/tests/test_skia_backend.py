@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 import time
 from typing import Any
 
@@ -54,6 +56,7 @@ from ruo_skia.gsk import (
     _borderEdges,
     _byteToChar,
     _charToByte,
+    _clipboardText,
     _editInput,
     _focusOrder,
     _gskColorMatrix,
@@ -1459,3 +1462,48 @@ def test_edit_input_behaves_like_an_html_field() -> None:
     )
     assert changes[-1] == "world"
     assert node.props["_caretIndex"] == 5
+
+
+def test_clipboard_text_uses_the_available_gtk_api() -> None:
+    class OldClipboard:
+        def __init__(self) -> None:
+            self.text: list[str] = []
+
+        def set_text(self, text: str) -> None:
+            self.text.append(text)
+
+    old = OldClipboard()
+    setter = _clipboardText(old)
+    assert setter is not None
+    setter("copied")
+    assert old.text == ["copied"]
+    assert _clipboardText(None) is None
+
+    # GTK 4.16+ removed set_text in favor of content providers. Loading Gdk in
+    # this process would lock its version before the Toga (GTK3) tests, so the
+    # fallback runs in a subprocess.
+    pytest.importorskip("gi")
+    script = """
+from ruo_skia.gsk import _clipboardText
+
+
+class NewClipboard:
+    def __init__(self):
+        self.content = []
+
+    def set_content(self, provider):
+        self.content.append(provider)
+
+
+clipboard = NewClipboard()
+setter = _clipboardText(clipboard)
+assert setter is not None
+setter("copied")
+assert len(clipboard.content) == 1, clipboard.content
+print("ok")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
