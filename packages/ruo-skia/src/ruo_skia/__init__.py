@@ -452,13 +452,10 @@ class SkiaBackend:
         """The area a node can paint: frame, transformed corners and shadows."""
         frame = node.frame
         style = self._style(node)
-        transforms = _parseTransforms(style.transform)
+        transforms = _resolveTransforms(_parseTransforms(style.transform), frame)
         if transforms:
-            matrix = _transformMatrix(
-                transforms,
-                frame.x + frame.width / 2,
-                frame.y + frame.height / 2,
-            )
+            centerX, centerY = _transformOrigin(style.transformOrigin, frame)
+            matrix = _transformMatrix(transforms, centerX, centerY)
 
             def mapped(rect: Frame) -> Frame:
                 corners = [
@@ -689,22 +686,7 @@ class SkiaBackend:
 
     def _contentExtent(self, node: _Node) -> Size:
         """The extent of a container's descendants, relative to its origin."""
-        maxX = 0.0
-        maxY = 0.0
-
-        def walk(item: _Node) -> None:
-            nonlocal maxX, maxY
-            frame = item.frame
-            maxX = max(maxX, frame.x + frame.width)
-            maxY = max(maxY, frame.y + frame.height)
-            for child in item.children:
-                if isinstance(child, _Node):
-                    walk(child)
-
-        for child in node.children:
-            if isinstance(child, _Node):
-                walk(child)
-        return Size(max(maxX - node.frame.x, 0.0), max(maxY - node.frame.y, 0.0))
+        return _contentExtent(node)
 
     def scrollBy(self, node: _Node, dx: float, dy: float) -> bool:
         """Scroll a container by a delta, clamped to its content.
@@ -1153,10 +1135,9 @@ class SkiaBackend:
         else:
             canvas.save()
 
-        transforms = _parseTransforms(style.transform)
+        transforms = _resolveTransforms(_parseTransforms(style.transform), frame)
         if transforms:
-            centerX = frame.x + frame.width / 2
-            centerY = frame.y + frame.height / 2
+            centerX, centerY = _transformOrigin(style.transformOrigin, frame)
             canvas.translate(centerX, centerY)
             for transform in transforms:
                 if transform.kind == "translate":
@@ -1243,27 +1224,38 @@ class SkiaBackend:
 
         self._drawBorders(canvas, rect, style, radius)
 
-        outlineWidth, outlineColor = _outlineParts(style)
+        outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
         if outlineWidth > 0:
             outlinePaint = skia.Paint(
                 AntiAlias=True,
                 Color=self._skColor(outlineColor or style.color or "#FAFAFA"),
             )
+            outer = outlineWidth + outlineOffset
             for outline in (
                 skia.Rect.MakeXYWH(
-                    frame.x - outlineWidth,
-                    frame.y - outlineWidth,
-                    frame.width + 2 * outlineWidth,
+                    frame.x - outer,
+                    frame.y - outer,
+                    frame.width + 2 * outer,
                     outlineWidth,
                 ),
                 skia.Rect.MakeXYWH(
-                    frame.x - outlineWidth,
-                    frame.y + frame.height,
-                    frame.width + 2 * outlineWidth,
+                    frame.x - outer,
+                    frame.y + frame.height + outlineOffset,
+                    frame.width + 2 * outer,
                     outlineWidth,
                 ),
-                skia.Rect.MakeXYWH(frame.x - outlineWidth, frame.y, outlineWidth, frame.height),
-                skia.Rect.MakeXYWH(frame.x + frame.width, frame.y, outlineWidth, frame.height),
+                skia.Rect.MakeXYWH(
+                    frame.x - outer,
+                    frame.y - outlineOffset,
+                    outlineWidth,
+                    frame.height + 2 * outlineOffset,
+                ),
+                skia.Rect.MakeXYWH(
+                    frame.x + frame.width + outlineOffset,
+                    frame.y - outlineOffset,
+                    outlineWidth,
+                    frame.height + 2 * outlineOffset,
+                ),
             ):
                 canvas.drawRect(outline, outlinePaint)
 
@@ -1769,7 +1761,7 @@ class SkiaBackend:
         if style.display == "none" or style.visibility == "hidden":
             return
         frame = self._snapFrame(node.frame)
-        transforms = _parseTransforms(style.transform)
+        transforms = _resolveTransforms(_parseTransforms(style.transform), frame)
         clip = self._paintClip
         if clip is not None and not transforms and not _intersects(frame, clip):
             # Outside the damaged region: skip this node's own painting but
@@ -1785,8 +1777,7 @@ class SkiaBackend:
         radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         ctx.save()
         if transforms:
-            centerX = frame.x + frame.width / 2
-            centerY = frame.y + frame.height / 2
+            centerX, centerY = _transformOrigin(style.transformOrigin, frame)
             ctx.translate(centerX, centerY)
             for transform in transforms:
                 if transform.kind == "translate":
@@ -1907,26 +1898,37 @@ class SkiaBackend:
                     ctx.stroke()
         ctx.new_path()
 
-        outlineWidth, outlineColor = _outlineParts(style)
+        outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
         if outlineWidth > 0:
             red, green, blue, alpha = self._cairoColor(
                 outlineColor or style.color or "#FAFAFA", opacity
             )
             ctx.set_source_rgba(red, green, blue, alpha)
+            outer = outlineWidth + outlineOffset
             ctx.rectangle(
-                frame.x - outlineWidth,
-                frame.y - outlineWidth,
-                frame.width + 2 * outlineWidth,
+                frame.x - outer,
+                frame.y - outer,
+                frame.width + 2 * outer,
                 outlineWidth,
             )
             ctx.rectangle(
-                frame.x - outlineWidth,
-                frame.y + frame.height,
-                frame.width + 2 * outlineWidth,
+                frame.x - outer,
+                frame.y + frame.height + outlineOffset,
+                frame.width + 2 * outer,
                 outlineWidth,
             )
-            ctx.rectangle(frame.x - outlineWidth, frame.y, outlineWidth, frame.height)
-            ctx.rectangle(frame.x + frame.width, frame.y, outlineWidth, frame.height)
+            ctx.rectangle(
+                frame.x - outer,
+                frame.y - outlineOffset,
+                outlineWidth,
+                frame.height + 2 * outlineOffset,
+            )
+            ctx.rectangle(
+                frame.x + frame.width + outlineOffset,
+                frame.y - outlineOffset,
+                outlineWidth,
+                frame.height + 2 * outlineOffset,
+            )
             ctx.fill()
 
         if style.position == "sticky":
@@ -2327,6 +2329,8 @@ class Transform:
     kind: str
     x: float = 0.0
     y: float = 0.0
+    percentX: bool = False
+    percentY: bool = False
 
 
 @dataclass(frozen=True)
@@ -3089,6 +3093,27 @@ def _parseShadows(value: Any) -> list[Shadow]:
 _TRANSFORM_CALL = re.compile(r"([a-zA-Z]+)\(([^)]*)\)")
 
 
+def _translateValue(token: str) -> tuple[float, bool] | None:
+    """(value, isPercentage) for a translate argument."""
+    text = token.strip().lower()
+    if text.endswith("%"):
+        with contextlib.suppress(ValueError):
+            return float(text[:-1]), True
+        return None
+    number = _lengthValue(text)
+    return (number, False) if number is not None else None
+
+
+def _resolveTransforms(transforms: list[Transform], frame: Frame) -> list[Transform]:
+    """Resolve percentage translations against the box size."""
+    resolved: list[Transform] = []
+    for transform in transforms:
+        x = transform.x * frame.width / 100 if transform.percentX else transform.x
+        y = transform.y * frame.height / 100 if transform.percentY else transform.y
+        resolved.append(Transform(transform.kind, x, y))
+    return resolved
+
+
 def _parseTransforms(value: Any) -> list[Transform]:
     """Parse a CSS ``transform`` value or its list form."""
     if value is None:
@@ -3113,24 +3138,30 @@ def _parseTransforms(value: Any) -> list[Transform]:
         ]
         angles = [angle for angle in (_angleValue(token) for token in tokens) if angle is not None]
         if kind in ("translate", "translatex", "translatey"):
-            axis = numbers[0] if numbers else 0.0
+            translated = [
+                value for value in (_translateValue(token) for token in tokens) if value is not None
+            ]
+            first = translated[0] if translated else (0.0, False)
+            second = translated[1] if len(translated) > 1 else (0.0, False)
             if kind == "translatex":
-                transforms.append(Transform("translate", axis, 0.0))
+                transforms.append(Transform("translate", first[0], 0.0, first[1], False))
             elif kind == "translatey":
-                transforms.append(Transform("translate", 0.0, axis))
+                transforms.append(Transform("translate", 0.0, first[0], False, first[1]))
             else:
-                transforms.append(
-                    Transform("translate", axis, numbers[1] if len(numbers) > 1 else 0.0)
-                )
+                transforms.append(Transform("translate", first[0], second[0], first[1], second[1]))
         elif kind in ("scale", "scalex", "scaley"):
-            first = numbers[0] if numbers else 1.0
+            scaleFirst = numbers[0] if numbers else 1.0
             if kind == "scalex":
-                transforms.append(Transform("scale", first, 1.0))
+                transforms.append(Transform("scale", scaleFirst, 1.0))
             elif kind == "scaley":
-                transforms.append(Transform("scale", 1.0, first))
+                transforms.append(Transform("scale", 1.0, scaleFirst))
             else:
                 transforms.append(
-                    Transform("scale", first, numbers[1] if len(numbers) > 1 else first)
+                    Transform(
+                        "scale",
+                        scaleFirst,
+                        numbers[1] if len(numbers) > 1 else scaleFirst,
+                    )
                 )
         elif kind == "rotate":
             transforms.append(Transform("rotate", angles[0] if angles else 0.0, 0.0))
@@ -3147,6 +3178,39 @@ def _parseTransforms(value: Any) -> list[Transform]:
                 )
             )
     return transforms
+
+
+def _originFraction(token: str, size: float, default: float) -> float:
+    text = token.strip().lower()
+    if text in ("left", "top"):
+        return 0.0
+    if text in ("right", "bottom"):
+        return 1.0
+    if text == "center":
+        return 0.5
+    if text.endswith("%"):
+        with contextlib.suppress(ValueError):
+            return float(text[:-1]) / 100
+        return default
+    number = _lengthValue(text)
+    if number is not None and size:
+        return number / size
+    return default
+
+
+def _transformOrigin(value: Any, frame: Frame) -> tuple[float, float]:
+    """Absolute transform origin from a CSS ``transform-origin``."""
+    centerX = frame.x + frame.width / 2
+    centerY = frame.y + frame.height / 2
+    if not isinstance(value, str) or not value.strip():
+        return centerX, centerY
+    tokens = _splitTokens(value)
+    xToken = tokens[0] if tokens else "center"
+    yToken = tokens[1] if len(tokens) > 1 else "center"
+    return (
+        frame.x + _originFraction(xToken, frame.width, 0.5) * frame.width,
+        frame.y + _originFraction(yToken, frame.height, 0.5) * frame.height,
+    )
 
 
 def _multiply(
@@ -3494,13 +3558,18 @@ def _stickyOffset(
     )
 
 
-def _outlineParts(style: Style) -> tuple[float, str | None]:
-    """(width, color) of an outline, from the shorthand and longhands."""
+def _outlineParts(style: Style) -> tuple[float, str | None, float]:
+    """(width, color, offset) of an outline, from shorthand and longhands."""
     width = 0.0
     if isinstance(style.outlineWidth, (int, float)):
         width = float(style.outlineWidth)
     elif isinstance(style.outlineWidth, str):
         width = _lengthValue(style.outlineWidth) or 0.0
+    offset = 0.0
+    if isinstance(style.outlineOffset, (int, float)):
+        offset = float(style.outlineOffset)
+    elif isinstance(style.outlineOffset, str):
+        offset = _lengthValue(style.outlineOffset) or 0.0
     color = style.outlineColor
     if isinstance(style.outline, str):
         for token in _splitTokens(style.outline):
@@ -3509,7 +3578,7 @@ def _outlineParts(style: Style) -> tuple[float, str | None]:
                 width = number
             elif _parseCssColor(token) is not None:
                 color = token
-    return width, color
+    return width, color, offset
 
 
 def _svgIntrinsicSize(markup: str) -> Size | None:
@@ -3627,6 +3696,26 @@ def _backdropRegion(frame: Frame, viewport: Frame, clip: Frame | None = None) ->
     return region
 
 
+def _contentExtent(node: _Node) -> Size:
+    """The extent of a container's descendants, relative to its origin."""
+    maxX = 0.0
+    maxY = 0.0
+
+    def walk(item: _Node) -> None:
+        nonlocal maxX, maxY
+        frame = item.frame
+        maxX = max(maxX, frame.x + frame.width)
+        maxY = max(maxY, frame.y + frame.height)
+        for child in item.children:
+            if isinstance(child, _Node):
+                walk(child)
+
+    for child in node.children:
+        if isinstance(child, _Node):
+            walk(child)
+    return Size(max(maxX - node.frame.x, 0.0), max(maxY - node.frame.y, 0.0))
+
+
 def _scrollPortOf(node: _Node) -> Frame:
     """The nearest scrollable ancestor frame, or the topmost ancestor."""
     item = node.parent
@@ -3662,10 +3751,9 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
         if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
             return
         if isinstance(style, Style):
-            transforms = _parseTransforms(style.transform)
+            transforms = _resolveTransforms(_parseTransforms(style.transform), item.frame)
             if transforms:
-                centerX = item.frame.x + item.frame.width / 2
-                centerY = item.frame.y + item.frame.height / 2
+                centerX, centerY = _transformOrigin(style.transformOrigin, item.frame)
                 matrix = _invert(_transformMatrix(transforms, centerX, centerY))
                 pointX, pointY = _applyPoint(matrix, pointX, pointY)
         stickyX = 0.0

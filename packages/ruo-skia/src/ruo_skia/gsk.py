@@ -15,6 +15,7 @@ from typing import Any
 from ruo import Element, Root, Style
 from ruo.layout import Frame, Size
 from ruo_skia import (
+    _contentExtent,
     _filterMatrix,
     _fontSize,
     _hit,
@@ -25,6 +26,7 @@ from ruo_skia import (
     _parseFilters,
     _parseGradient,
     _parseTransforms,
+    _scrollbar,
     _stickyOffset,
     _svgIntrinsicSize,
 )
@@ -146,6 +148,52 @@ class Painter:
         self.scale = float(widget.get_scale_factor() or 1)
         self.scrollY = scrollY
         self.paintScroll: tuple[float, float] = (0.0, scrollY)
+
+    def _bar(self, snapshot: Any, bar: Any) -> None:
+        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
+            snapshot.append_color(
+                _rgba("#FFFFFF", alpha),
+                self._rect(frame.x, frame.y, frame.width, frame.height),
+            )
+
+    def _scrollbar(self, snapshot: Any, node: Any) -> None:
+        style = self._style(node)
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        if clipX not in {"scroll", "auto"} and clipY not in {"scroll", "auto"}:
+            return
+        frame = node.frame
+        content = _contentExtent(node)
+        thickness = 6.0
+        if clipY in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + frame.width - thickness - 2,
+                    frame.y + 2,
+                    thickness,
+                    frame.height - 4,
+                ),
+                content.height,
+                frame.height,
+                node.scrollY,
+            )
+            if bar is not None:
+                self._bar(snapshot, bar)
+        if clipX in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + 2,
+                    frame.y + frame.height - thickness - 2,
+                    frame.width - 4,
+                    thickness,
+                ),
+                content.width,
+                frame.width,
+                node.scrollX,
+                "x",
+            )
+            if bar is not None:
+                self._bar(snapshot, bar)
 
     def _scrollPort(self, node: Any) -> Frame:
         """The nearest scrollable ancestor box, or the widget viewport."""
@@ -333,24 +381,35 @@ class Painter:
 
             self._borders(snapshot, style, frame)
 
-            outlineWidth, outlineColor = _outlineParts(style)
+            outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
             if outlineWidth > 0:
                 outline = _rgba(outlineColor or style.color or "#FAFAFA")
+                outer = outlineWidth + outlineOffset
                 for band in (
                     (
-                        frame.x - outlineWidth,
-                        frame.y - outlineWidth,
-                        frame.width + 2 * outlineWidth,
+                        frame.x - outer,
+                        frame.y - outer,
+                        frame.width + 2 * outer,
                         outlineWidth,
                     ),
                     (
-                        frame.x - outlineWidth,
-                        frame.y + frame.height,
-                        frame.width + 2 * outlineWidth,
+                        frame.x - outer,
+                        frame.y + frame.height + outlineOffset,
+                        frame.width + 2 * outer,
                         outlineWidth,
                     ),
-                    (frame.x - outlineWidth, frame.y, outlineWidth, frame.height),
-                    (frame.x + frame.width, frame.y, outlineWidth, frame.height),
+                    (
+                        frame.x - outer,
+                        frame.y - outlineOffset,
+                        outlineWidth,
+                        frame.height + 2 * outlineOffset,
+                    ),
+                    (
+                        frame.x + frame.width + outlineOffset,
+                        frame.y - outlineOffset,
+                        outlineWidth,
+                        frame.height + 2 * outlineOffset,
+                    ),
                 ):
                     snapshot.append_color(outline, self._rect(*band))
 
@@ -367,6 +426,7 @@ class Painter:
         )
         for child in children:
             self.paint(snapshot, child)
+            self._scrollbar(snapshot, child)
 
         for tag in reversed(pushed):
             if tag == "save":
@@ -570,6 +630,7 @@ def _make_view_class() -> Any:
             super().__init__()
             self.node: Any = None
             self.scrollY: float = 0.0
+            self.documentHeight: float = 0.0
 
         def do_snapshot(self, snapshot: Any) -> None:
             if self.node is None:
@@ -579,8 +640,18 @@ def _make_view_class() -> Any:
             snapshot.save()
             if self.scrollY:
                 snapshot.translate(Graphene.Point().init(0, -self.scrollY))
-            Painter(self, self.scrollY).paint(snapshot, self.node)
+            painter = Painter(self, self.scrollY)
+            painter.paint(snapshot, self.node)
             snapshot.restore()
+            if self.documentHeight > self.get_height():
+                bar = _scrollbar(
+                    Frame(self.get_width() - 10, 2, 8, self.get_height() - 4),
+                    self.documentHeight,
+                    self.get_height(),
+                    self.scrollY,
+                )
+                if bar is not None:
+                    painter._bar(snapshot, bar)
 
     return RuoGskView
 
@@ -738,6 +809,8 @@ def run(
             if root is not None:
                 maximum = max(root.contentSize.height - view.get_height(), 0.0)
             value = min(max(state["scroll"] + delta, 0.0), maximum)
+            if root is not None:
+                view.documentHeight = root.contentSize.height
             if value != state["scroll"]:
                 state["scroll"] = value
                 view.scrollY = value
@@ -758,6 +831,7 @@ def run(
                     node.props["style"] = Style(width=w, height=h)
                     root.setSize(Size(w, h))
                     maximum = max(root.contentSize.height - h, 0.0)
+                    view.documentHeight = root.contentSize.height
                     if state["scroll"] > maximum:
                         state["scroll"] = maximum
                         view.scrollY = maximum

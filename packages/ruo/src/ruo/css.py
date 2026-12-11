@@ -101,6 +101,7 @@ STYLE_ALIASES = {
     "margin-bottom": "marginBottom",
     "margin-left": "marginLeft",
     "overflow-x": "overflowX",
+    "outline-offset": "outlineOffset",
     "overflow-y": "overflowY",
     "scroll-snap-type": "scrollSnapType",
     "scroll-snap-align": "scrollSnapAlign",

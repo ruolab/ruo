@@ -180,6 +180,7 @@ class Style:
     outline: str | None = None
     outlineColor: str | None = None
     outlineWidth: LengthInput = None
+    outlineOffset: LengthInput = None
     overflow: Overflow | None = None
     overflowX: Overflow | None = None
     overflowY: Overflow | None = None
