@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
+    Environment,
     parseCss,
     parseCssDocument,
     parseMediaQuery,
@@ -195,7 +196,7 @@ def test_media_requires_a_viewport() -> None:
 
 
 def test_unknown_media_features_are_skipped() -> None:
-    rules = parseCss("@media (prefers-color-scheme: dark) { .card { color: red; } }")
+    rules = parseCss("@media (resolution: 2dppx) { .card { color: red; } }")
 
     assert rules == []
 
@@ -305,3 +306,59 @@ def test_background_gradient_maps_to_background_image() -> None:
     color = styleFromMapping({"style": {"background": "red"}})
     assert color is not None
     assert color.backgroundColor == "red"
+
+
+def test_environment_media_features() -> None:
+    sheet = stylesheetFromCss(
+        """
+        .card { color: black; }
+        @media (prefers-color-scheme: dark) { .card { color: white; } }
+        @media (hover: none) { .card { background-color: gray; } }
+        @media (pointer: coarse) { .card { font-size: 20px; } }
+        @media (prefers-reduced-motion: reduce) { .card { opacity: 0.5; } }
+        """
+    )
+    environment = Environment(colorScheme="dark", hover=False, pointer="coarse", reducedMotion=True)
+
+    style = resolveStyleSheet(sheet, "card", viewport=Size(800, 600), environment=environment)
+    assert style.color == "white"
+    assert style.backgroundColor == "gray"
+    assert style.fontSize == 20
+    assert style.opacity == 0.5
+
+    light = resolveStyleSheet(sheet, "card", viewport=Size(800, 600), environment=Environment())
+    assert light.color == "black"
+    assert light.backgroundColor is None
+    assert light.fontSize is None
+    assert light.opacity is None
+
+
+def test_boolean_environment_feature() -> None:
+    condition = parseMediaQuery("(hover)")
+    assert condition is not None
+
+    assert condition.test(Size(100, 100), Environment(hover=True))
+    assert not condition.test(Size(100, 100), Environment(hover=False))
+    # Without an environment the feature cannot be evaluated.
+    assert not condition.test(Size(100, 100))
+
+
+def test_root_environment_drives_media_queries() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        size=Size(800, 600),
+        environment=Environment(colorScheme="dark"),
+        styles=stylesheetFromCss(
+            "@media (prefers-color-scheme: dark) { .label { color: #FFFFFF; } }"
+        ),
+    )
+    root.render(View(children=[Text(className="label", children=["hi"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    text = page.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].color == "#FFFFFF"

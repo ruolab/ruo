@@ -22,6 +22,7 @@ __all__ = [
     "STYLE_ALIASES",
     "CSSRule",
     "Condition",
+    "Environment",
     "Keyframe",
     "Keyframes",
     "Selector",
@@ -308,6 +309,28 @@ def parseSelector(text: str) -> Selector | None:
 
 
 @dataclass(frozen=True)
+class Environment:
+    """The user environment media queries can observe."""
+
+    colorScheme: str = "light"
+    reducedMotion: bool = False
+    hover: bool = True
+    pointer: str = "fine"
+
+    def feature(self, name: str) -> str | None:
+        """The value of a media feature, or ``None`` when unknown."""
+        if name == "prefers-color-scheme":
+            return self.colorScheme
+        if name == "prefers-reduced-motion":
+            return "reduce" if self.reducedMotion else "no-preference"
+        if name in ("hover", "any-hover"):
+            return "hover" if self.hover else "none"
+        if name in ("pointer", "any-pointer"):
+            return self.pointer
+        return None
+
+
+@dataclass(frozen=True)
 class Condition:
     """A media or supports condition, evaluated against the viewport."""
 
@@ -318,13 +341,25 @@ class Condition:
     left: Condition | None = None
     right: Condition | None = None
 
-    def test(self, viewport: Size) -> bool:
+    def test(self, viewport: Size, environment: Environment | None = None) -> bool:
         if self.kind == "and":
-            return _test(self.left, viewport) and _test(self.right, viewport)
+            return _test(self.left, viewport, environment) and _test(
+                self.right, viewport, environment
+            )
         if self.kind == "or":
-            return _test(self.left, viewport) or _test(self.right, viewport)
+            return _test(self.left, viewport, environment) or _test(
+                self.right, viewport, environment
+            )
         if self.kind == "not":
-            return not _test(self.right, viewport)
+            return not _test(self.right, viewport, environment)
+        if self.kind == "env":
+            actual = environment.feature(self.name) if environment is not None else None
+            if actual is None:
+                return False
+            expected = str(self.value)
+            if not expected:
+                return actual not in {"none", "no-preference"}
+            return actual == expected
         if self.kind == "type":
             return self.name in {"all", "screen"}
         if self.kind == "decl":
@@ -333,23 +368,27 @@ class Condition:
             landscape = viewport.width >= viewport.height
             return (self.name == "landscape") == landscape
         if self.kind == "feature":
-            actual = viewport.width if self.name == "width" else viewport.height
+            extent = viewport.width if self.name == "width" else viewport.height
             if not isinstance(self.value, (int, float)):
                 return False
             if self.op == ">=":
-                return actual >= self.value
+                return extent >= self.value
             if self.op == "<=":
-                return actual <= self.value
+                return extent <= self.value
             if self.op == ">":
-                return actual > self.value
+                return extent > self.value
             if self.op == "<":
-                return actual < self.value
-            return actual == self.value
+                return extent < self.value
+            return extent == self.value
         return False
 
 
-def _test(condition: Condition | None, viewport: Size) -> bool:
-    return condition is not None and condition.test(viewport)
+def _test(
+    condition: Condition | None,
+    viewport: Size,
+    environment: Environment | None = None,
+) -> bool:
+    return condition is not None and condition.test(viewport, environment)
 
 
 def _isSupportedProperty(name: str) -> bool:
@@ -369,8 +408,20 @@ def _combine(outer: Condition | None, inner: Condition | None) -> Condition | No
     return Condition("and", left=outer, right=inner)
 
 
+_ENVIRONMENT_FEATURES = {
+    "prefers-color-scheme",
+    "prefers-reduced-motion",
+    "hover",
+    "any-hover",
+    "pointer",
+    "any-pointer",
+}
+
+
 def _mediaFeature(text: str) -> Condition | None:
     text = text.strip().lower()
+    if text in _ENVIRONMENT_FEATURES:
+        return Condition("env", name=text, value="")
     ranged = re.fullmatch(r"(width|height)\s*(<=|>=|<|>|=)\s*([\d.]+)\s*(px|em|rem)?", text)
     if ranged:
         name, op, value, unit = ranged.groups()
@@ -381,6 +432,8 @@ def _mediaFeature(text: str) -> Condition | None:
     name, _, valueText = text.partition(":")
     name = name.strip()
     valueText = valueText.strip()
+    if name in _ENVIRONMENT_FEATURES:
+        return Condition("env", name=name, value=valueText)
     if name in {"width", "height", "min-width", "max-width", "min-height", "max-height"}:
         match = re.fullmatch(r"([\d.]+)\s*(px|em|rem)?", valueText)
         if match is None:
@@ -718,6 +771,7 @@ def resolveStyleSheet(
     kind: str | None = None,
     elementId: str | None = None,
     viewport: Size | None = None,
+    environment: Environment | None = None,
 ) -> Style:
     """Apply the cascade of *sheet* for an element, then its inline classes."""
     classes = frozenset((className or "").split())
@@ -730,9 +784,11 @@ def resolveStyleSheet(
     for rule in getattr(sheet, "rules", ()):
         if not rule.matches(kind, elementId, classes):
             continue
-        if rule.media is not None and (viewport is None or not rule.media.test(viewport)):
+        if rule.media is not None and (
+            viewport is None or not rule.media.test(viewport, environment)
+        ):
             continue
-        if rule.supports is not None and not rule.supports.test(Size(0, 0)):
+        if rule.supports is not None and not rule.supports.test(Size(0, 0), environment):
             continue
         rules.append(rule)
     if not rules:
