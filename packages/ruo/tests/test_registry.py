@@ -66,7 +66,7 @@ def test_unknown_component_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture
 
     assert main(["add", "button", "--cwd", str(tmp_path), "--no-deps"]) == 0
     output = capsys.readouterr().out
-    assert "component/ui/button.py" in output
+    assert str(Path("component") / "ui" / "button.py") in output
     assert (tmp_path / "component" / "ui" / "button.py").is_file()
 
     assert main(["remove", "button", "--cwd", str(tmp_path)]) == 0
