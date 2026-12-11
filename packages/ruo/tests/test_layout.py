@@ -443,3 +443,41 @@ def test_column_reverse_mirrors_the_main_axis() -> None:
 
     assert frameOf(root.children[0]) == Frame(0, 90, 200, 10)
     assert frameOf(root.children[1]) == Frame(0, 60, 200, 30)
+
+
+def test_grid_template_rows_fixes_row_heights() -> None:
+    root = Box(
+        Style(
+            width=100,
+            height=100,
+            display="grid",
+            gridTemplateColumns="1fr",
+            gridTemplateRows="30 70",
+        ),
+        children=[Box(Style(height=10)), Box(Style(height=10))],
+    )
+    run(root, 100, 100)
+
+    assert frameOf(root.children[0]).y == 0
+    assert frameOf(root.children[1]).y == 30
+
+
+def test_grid_auto_flow_column() -> None:
+    root = Box(
+        Style(
+            width=100,
+            height=100,
+            display="grid",
+            gridTemplateColumns="1fr 1fr",
+            gridTemplateRows="1fr 1fr",
+            gridAutoFlow="column",
+        ),
+        children=[Box(Style(width=10, height=10)) for _ in range(4)],
+    )
+    run(root, 100, 100)
+
+    first, second, third, fourth = root.children
+    assert frameOf(first) == Frame(0, 0, 10, 10)
+    assert frameOf(second) == Frame(0, 50, 10, 10)
+    assert frameOf(third) == Frame(50, 0, 10, 10)
+    assert frameOf(fourth) == Frame(50, 50, 10, 10)
