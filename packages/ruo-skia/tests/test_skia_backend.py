@@ -36,7 +36,7 @@ from ruo_skia import (
     _topScope,
     _transformMatrix,
 )
-from ruo_skia.gsk import _gskGradientBands
+from ruo_skia.gsk import _gskColorMatrix, _gskGradientBands, _gskShadows
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -786,3 +786,20 @@ def test_gsk_gradient_bands() -> None:
     diagonal = _parseGradient("linear-gradient(45deg, red, blue)")
     assert diagonal is not None
     assert len(_gskGradientBands(diagonal, Frame(0, 0, 100, 20))) == 1
+
+
+def test_gsk_shadow_helper() -> None:
+    shadows = _gskShadows("0 4px 8px #000000, inset 1px 1px 2px red")
+
+    assert shadows == [(0.0, 4.0, 4.0, "#000000")]
+
+
+def test_gsk_color_matrix_helper() -> None:
+    matrix = _filterMatrix(_parseFilters("invert(100%)"))
+    assert matrix is not None
+
+    flat, offset = _gskColorMatrix(matrix)
+    assert len(flat) == 16
+    assert flat[0] == -1.0
+    assert flat[5] == -1.0
+    assert offset == [1.0, 1.0, 1.0, 0.0]
