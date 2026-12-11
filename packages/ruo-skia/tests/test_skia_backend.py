@@ -55,6 +55,7 @@ from ruo_skia.gsk import (
     _gskGradientBands,
     _gskMatrix,
     _gskShadows,
+    _halfLeading,
     _pangoAlignment,
     _pangoMeasurer,
     _pangoWrapMode,
@@ -1193,6 +1194,33 @@ def test_pango_measurer_matches_painted_wrapping() -> None:
     assert narrow.width <= 105.0
     assert wide.height == 14 * 1.4
     assert wide.width > 105.0
+
+
+def test_half_leading_centers_glyphs_in_the_line_box() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+    layout = Pango.Layout(context)
+    layout.set_text("Hello", -1)
+    desc = Pango.FontDescription()
+    desc.set_family("Adwaita Sans")
+    desc.set_absolute_size(14 * Pango.SCALE)
+    layout.set_font_description(desc)
+    pangoHeight = layout.get_pixel_size()[1]
+
+    # The default 1.4 line box is taller than Pango's glyph box: the excess is
+    # split above and below, so the glyphs land on the vertical center.
+    style = Style(fontSize=14)
+    offset = _halfLeading(layout, style)
+    assert offset == pytest.approx((14 * 1.4 - pangoHeight) / 2)
+    assert offset > 0
+    assert offset + pangoHeight / 2 == pytest.approx(14 * 1.4 / 2)
+
+    # An explicit line-height smaller than the glyphs gives negative leading.
+    assert _halfLeading(layout, Style(fontSize=14, lineHeight=10)) < 0
 
 
 def test_rendered_text_selection_helpers_and_unicode() -> None:

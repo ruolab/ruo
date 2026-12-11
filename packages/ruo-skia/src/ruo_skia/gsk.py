@@ -112,6 +112,17 @@ def _lineHeight(style: Style) -> float:
     return float(raw) if isinstance(raw, (int, float)) else _fontSize(style) * 1.4
 
 
+def _halfLeading(layout: Any, style: Style) -> float:
+    """Space above the glyphs when the CSS line box exceeds Pango's.
+
+    CSS distributes the difference between ``line-height`` and the font's
+    natural height as half-leading above and below the text; without it the
+    glyphs sit at the top of their box and look off-center next to an icon.
+    """
+    lineBox = layout.get_line_count() * _lineHeight(style)
+    return float(lineBox - layout.get_pixel_size()[1]) / 2
+
+
 def _pangoMeasurer(widget: Any) -> Callable[[str, Style, float], Size]:
     """A measurer backed by Pango, the engine the GSK path paints with.
 
@@ -722,6 +733,9 @@ class Painter:
             elif align == Pango.Alignment.RIGHT:
                 originX += width - natural
         layout.set_wrap(_pangoWrapMode(style))
+        # Half-leading: center the glyph box in the CSS line box, so text and
+        # icons line up on the same vertical center.
+        originY += _halfLeading(layout, style)
 
         x = self._snap(originX)
         y = self._snap(originY)
