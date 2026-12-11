@@ -146,3 +146,47 @@ def test_text_input_clips_by_default_but_honors_visible() -> None:
     assert _textInputClips(Style(overflowX="scroll")) is True
     assert _textInputClips(Style(overflow="visible")) is False
     assert _textInputClips(Style(overflowY="visible")) is False
+
+
+def test_gsk_borders_use_native_append_border(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("gi")
+
+    import gi.repository
+
+    from ruo_skia import gsk
+
+    class FakeRoundedRect:
+        radius: float | None = None
+
+        def init_from_rect(self, _rect: Any, radius: float) -> None:
+            self.radius = radius
+
+    class FakeGsk:
+        RoundedRect = FakeRoundedRect
+
+    monkeypatch.setattr(gi.repository, "Gsk", FakeGsk, raising=False)
+    monkeypatch.setattr(gsk, "_rgba", lambda value, opacity=1.0: (value, opacity))
+    calls: list[tuple[float | None, list[float], list[Any]]] = []
+    snapshot = SimpleNamespace(
+        append_border=lambda outline, widths, colors: calls.append((outline.radius, widths, colors))
+    )
+    painter = gsk.Painter.__new__(gsk.Painter)
+    monkeypatch.setattr(painter, "_rect", lambda *args: args)
+
+    painter._borders(
+        snapshot,
+        Style(
+            borderWidth=2,
+            borderTopWidth=3,
+            borderColor="red",
+            borderLeftColor="blue",
+            borderRadius=8,
+        ),
+        Frame(0, 0, 100, 50),
+    )
+
+    radius, widths, colors = calls[0]
+    assert radius == 8
+    assert widths == [3, 2, 2, 2]
+    assert colors[0] == ("red", 1.0)
+    assert colors[3] == ("blue", 1.0)

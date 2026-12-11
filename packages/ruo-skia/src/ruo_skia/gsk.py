@@ -342,6 +342,7 @@ class Painter:
             clipValues = {"hidden", "scroll", "auto", "clip"}
             clipsX = clipX in clipValues
             clipsY = clipY in clipValues
+            roundedClip = False
             if clipsX and clipsY:
                 if radius > 0:
                     from gi.repository import Gsk
@@ -349,6 +350,7 @@ class Painter:
                     rounded = Gsk.RoundedRect()
                     rounded.init_from_rect(rect, radius)
                     snapshot.push_rounded_clip(rounded)
+                    roundedClip = True
                 else:
                     snapshot.push_clip(rect)
                 pushed.append("clip")
@@ -430,6 +432,14 @@ class Painter:
                     if pushedShadow:
                         snapshot.pop()
 
+            roundedBackground = False
+            if radius > 0 and not roundedClip and (style.backgroundColor or style.backgroundImage):
+                from gi.repository import Gsk
+
+                rounded = Gsk.RoundedRect()
+                rounded.init_from_rect(rect, radius)
+                snapshot.push_rounded_clip(rounded)
+                roundedBackground = True
             if style.backgroundColor:
                 snapshot.append_color(_rgba(style.backgroundColor), rect)
 
@@ -440,6 +450,8 @@ class Painter:
                         _rgbaColor(color),
                         self._rect(band.x, band.y, band.width, band.height),
                     )
+            if roundedBackground:
+                snapshot.pop()
 
             blur = next(
                 (entry.value for entry in _parseFilters(style.filter) if entry.kind == "blur"),
@@ -542,6 +554,23 @@ class Painter:
             return
         top, right, bottom, left = _borderEdges(style)
         if max(top, right, bottom, left) <= 0:
+            return
+        if hasattr(snapshot, "append_border"):
+            from gi.repository import Gsk
+
+            outline = Gsk.RoundedRect()
+            outline.init_from_rect(
+                self._rect(frame.x, frame.y, frame.width, frame.height),
+                _px(style.borderRadius),
+            )
+            resolvedColors = [
+                color if color is not None else (style.color or "transparent") for color in colors
+            ]
+            snapshot.append_border(
+                outline,
+                [top, right, bottom, left],
+                [_rgba(color) for color in resolvedColors],
+            )
             return
         if top == right == bottom == left and top > 0 and len(set(colors)) == 1:
             color = _rgba(colors[0])
