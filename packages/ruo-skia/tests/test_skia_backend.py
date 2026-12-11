@@ -24,6 +24,9 @@ from ruo_skia import (
     _interpolateDeclarations,
     _invert,
     _nearestScope,
+    _objectFitRect,
+    _objectPosition,
+    _outlineParts,
     _parseAnimation,
     _parseCssColor,
     _parseFilters,
@@ -855,3 +858,28 @@ def test_hit_testing_follows_sticky_offset() -> None:
 
     assert sticky in _hit(root, 50, 10)
     assert sticky not in _hit(root, 50, 250)
+
+
+def test_object_position() -> None:
+    assert _objectPosition(None) == (0.5, 0.5)
+    assert _objectPosition("left top") == (0.0, 0.0)
+    assert _objectPosition("center") == (0.5, 0.5)
+    assert _objectPosition("25% 75%") == (0.25, 0.75)
+    assert _objectPosition("right") == (1.0, 0.5)
+
+
+def test_object_fit_rect() -> None:
+    frame = Frame(0, 0, 100, 50)
+
+    assert _objectFitRect(frame, 40, 40, "fill") == frame
+    assert _objectFitRect(frame, 40, 40, "contain") == Frame(25, 0, 50, 50)
+    assert _objectFitRect(frame, 40, 40, "cover") == Frame(0, -25, 100, 100)
+    assert _objectFitRect(frame, 40, 40, "none") == Frame(30, 5, 40, 40)
+    assert _objectFitRect(frame, 40, 40, "none", (0.0, 0.0)) == Frame(0, 0, 40, 40)
+    assert _objectFitRect(frame, 80, 40, "scale-down") == Frame(10, 5, 80, 40)
+
+
+def test_outline_parts() -> None:
+    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red")
+    assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00")) == (3.0, "#00FF00")
+    assert _outlineParts(Style()) == (0.0, None)
