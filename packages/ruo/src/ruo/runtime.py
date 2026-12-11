@@ -923,25 +923,21 @@ def _collect(
         current[id(item)] = box
         return box
 
-    def walk(item: Instance) -> list[Box]:
+    def walk(item: Instance, parentStyle: Style | None = None) -> list[Box]:
         if isinstance(item, ComponentInstance):
             boxes: list[Box] = []
             for child in item.mounted:
-                boxes.extend(walk(child))
+                boxes.extend(walk(child, parentStyle))
             return boxes
         if isinstance(item, TextInstance):
-            textBox = reuse(item, Style(), item.text, [])
+            # Text has no host style of its own: inherit the font and writing
+            # properties of the text-capable parent, then behave like inline
+            # text, i.e. shrink to fit but never exceed the parent width.
+            textStyle = _inheritStyle(Style(), parentStyle)
+            textStyle = dataclasses.replace(textStyle, width=FIT_CONTENT)
+            textBox = reuse(item, textStyle, item.text, [])
             nodes[id(textBox)] = item.node
             return [textBox]
-        children: list[Box] = []
-        for child in item.mounted:
-            children.extend(walk(child))
-        text = None
-        if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
-            text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
-            children = []
-        elif item.kind == "TextInput":
-            text = str(item.props.get("value") or item.props.get("placeholder") or "")
         style = item.props.get("style")
         if not isinstance(style, Style):
             style = Style()
@@ -955,10 +951,19 @@ def _collect(
                         style = dataclasses.replace(
                             style, width=intrinsic.width, height=intrinsic.height
                         )
-        if item.kind in ("Text", "Button") and style.width is None:
+        if item.kind in ("Text", "Button", "Link") and style.width is None:
             # Inline-like elements in HTML: shrink to fit, but never wider
             # than the available space (long text still wraps).
             style = dataclasses.replace(style, width=FIT_CONTENT)
+        children: list[Box] = []
+        for child in item.mounted:
+            children.extend(walk(child, style))
+        text = None
+        if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
+            text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
+            children = []
+        elif item.kind == "TextInput":
+            text = str(item.props.get("value") or item.props.get("placeholder") or "")
         hostBox = reuse(item, style, text, children)
         nodes[id(hostBox)] = item.node
         return [hostBox]

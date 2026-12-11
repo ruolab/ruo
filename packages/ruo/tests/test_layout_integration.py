@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Image, Root, Text, TextInput, View, component, useState
+from ruo import Button, Element, Image, Link, Root, Text, TextInput, View, component, useState
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -387,6 +387,54 @@ def test_button_shrinks_to_fit_by_default() -> None:
     assert isinstance(button, Node)
     assert button.frame is not None
     assert button.frame.width == 16
+
+
+def test_link_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Link(children=["docs"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    link = page.children[0]
+    assert isinstance(link, Node)
+    assert link.frame is not None
+    assert link.frame.width == 32
+
+
+def test_raw_text_inherits_the_parent_font_size() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Button(style=Style(fontSize=20), children=["Save"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    assert button.frame is not None
+    # Headless text measurement: one character is fontSize px wide.
+    assert button.frame.width == 80
+
+
+def test_raw_text_frame_is_inset_by_the_parent_padding() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            children=[
+                Button(style=Style(fontSize=16, padding=10, borderWidth=2), children=["Save"])
+            ]
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    text = button.children[0]
+    assert not isinstance(text, Node)
+    assert text.frame is not None
+    # The text frame already sits inside the padding and border of the button,
+    # so painting must not subtract them a second time.
+    assert (text.frame.x, text.frame.y) == (12, 12)
+    assert text.frame.width == 64
 
 
 def test_text_input_has_an_intrinsic_height() -> None:

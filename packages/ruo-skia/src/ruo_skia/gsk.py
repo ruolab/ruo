@@ -537,6 +537,12 @@ class Painter:
             key=lambda child: self._style(child).zIndex or 0,
         )
         for child in children:
+            if getattr(child, "kind", "") == "#text":
+                # Raw text is mounted inside text-capable hosts only. ``Text``
+                # paints its joined children on the host frame instead.
+                if node.kind != "Text" and child.frame is not None:
+                    self._text(snapshot, child, style, child.frame, plain=True)
+                continue
             self.paint(snapshot, child)
             self._scrollbar(snapshot, child)
 
@@ -619,14 +625,25 @@ class Painter:
                 _rgba(colors[3]), self._rect(frame.x, frame.y, left, frame.height)
             )
 
-    def _textLayout(self, text: str, style: Style, frame: Frame) -> tuple[Any, float, float]:
+    def _textLayout(
+        self, text: str, style: Style, frame: Frame, plain: bool = False
+    ) -> tuple[Any, float, float]:
         from gi.repository import Pango
 
         padTop = _side(style, "padding", "Top", "Vertical")
         padLeft = _side(style, "padding", "Left", "Horizontal")
         padRight = _side(style, "padding", "Right", "Horizontal")
         borderTop, borderRight, _borderBottom, borderLeft = _borderEdges(style)
-        width = max(frame.width - padLeft - padRight - borderLeft - borderRight, 0.0)
+        if plain:
+            # The frame of a raw text child is already inset by its parent:
+            # do not subtract the parent's padding and border a second time.
+            width = max(frame.width, 0.0)
+            originX = frame.x
+            originY = frame.y
+        else:
+            width = max(frame.width - padLeft - padRight - borderLeft - borderRight, 0.0)
+            originX = frame.x + borderLeft + padLeft
+            originY = frame.y + borderTop + padTop
 
         layout = self.widget.create_pango_layout(text)
         desc = layout.get_font_description() or Pango.FontDescription()
@@ -642,8 +659,8 @@ class Painter:
             layout.set_width(math.ceil(width * Pango.SCALE))
         layout.set_wrap(_pangoWrapMode(style))
 
-        x = self._snap(frame.x + borderLeft + padLeft)
-        y = self._snap(frame.y + borderTop + padTop)
+        x = self._snap(originX)
+        y = self._snap(originY)
         return layout, x, y
 
     def _textIndexAt(self, node: Any, x: float, y: float) -> int:
@@ -656,13 +673,15 @@ class Painter:
         index = _byteToChar(text, int(byteIndex)) + int(trailing or 0)
         return max(0, min(index, len(text)))
 
-    def _text(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+    def _text(
+        self, snapshot: Any, node: Any, style: Style, frame: Frame, plain: bool = False
+    ) -> None:
         text = _renderedText(node)
         if not text:
             return
         from gi.repository import Graphene
 
-        layout, x, y = self._textLayout(text, style, frame)
+        layout, x, y = self._textLayout(text, style, frame, plain)
         userSelect = (style.userSelect or "auto").strip().lower()
         if userSelect != "none":
             anchor = int(node.props.get("_selectionAnchor", 0))
@@ -859,6 +878,8 @@ def _make_view_class() -> Any:
 
 
 def _renderedText(node: Any) -> str:
+    if getattr(node, "kind", "") == "#text":
+        return str(getattr(node, "text", "") or "")
     return "".join(child.text for child in node.children if getattr(child, "kind", "") == "#text")
 
 

@@ -379,6 +379,8 @@ class SkiaBackend:
         self._textCache: dict[tuple[Any, ...], list[str]] = {}
         self._measureCtx: Any = None
         self._measureReady = False
+        self._fontCache: dict[tuple[str, int, float], Any] = {}
+        self._typefaceCache: dict[tuple[str, int], Any] = {}
 
     # -- tree ---------------------------------------------------------------
 
@@ -1416,6 +1418,10 @@ class SkiaBackend:
             self._drawTextInput(canvas, node, style, frame)
 
         for child in _stacked(node.children, self._style):
+            if child.kind == "#text":
+                if node.kind != "Text" and child.frame is not None:
+                    self._drawText(canvas, child, style, child.frame, plain=True)
+                continue
             self._drawNode(canvas, child)
             self._drawNodeScrollbarSkia(canvas, child)
 
@@ -1587,14 +1593,30 @@ class SkiaBackend:
             skWeight = int(weight)
         elif isinstance(weight, str) and weight.lower() in {"bold", "semibold", "700", "600"}:
             skWeight = 700
-        fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
-        typeface = None
-        with contextlib.suppress(Exception):
-            typeface = skia.Typeface.MakeFromName(self._family(style), fontStyle)
-        if typeface is None:
+        family = self._family(style)
+        key = (family, skWeight, size)
+        font = self._fontCache.get(key)
+        if font is not None:
+            return font
+        faceKey = (family, skWeight)
+        if faceKey in self._typefaceCache:
+            typeface = self._typefaceCache[faceKey]
+        else:
+            fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
+            typeface = None
             with contextlib.suppress(Exception):
-                typeface = skia.Typeface(None, fontStyle)
-        return skia.Font(typeface, size)
+                typeface = skia.Typeface.MakeFromName(family, fontStyle)
+            if typeface is None:
+                with contextlib.suppress(Exception):
+                    typeface = skia.Typeface(None, fontStyle)
+            if len(self._typefaceCache) >= 64:
+                self._typefaceCache.clear()
+            self._typefaceCache[faceKey] = typeface
+        if len(self._fontCache) >= 256:
+            self._fontCache.clear()
+        font = skia.Font(typeface, size)
+        self._fontCache[key] = font
+        return font
 
     def _snap(self, value: float) -> float:
         """Snap to a device pixel so text and hairlines stay crisp."""
@@ -1669,12 +1691,18 @@ class SkiaBackend:
         h = max(frame.height - border_top - border_bottom - pad_t - pad_b, 0.0)
         return x, y, w, h
 
-    def _drawText(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
+    def _drawText(
+        self, canvas: Any, node: _Node, style: Style, frame: Frame, plain: bool = False
+    ) -> None:
         assert skia is not None
-        text = "".join(
-            child.text
-            for child in node.children
-            if isinstance(child, _Node) and child.kind == "#text"
+        text = (
+            str(node.text or "")
+            if node.kind == "#text"
+            else "".join(
+                child.text
+                for child in node.children
+                if isinstance(child, _Node) and child.kind == "#text"
+            )
         )
         if not text:
             return
@@ -1686,7 +1714,11 @@ class SkiaBackend:
             if isinstance(rawLineHeight, (int, float))
             else _fontSize(style) * 1.4
         )
-        x, y0, maxWidth, _h = self._contentBox(style, frame)
+        if plain:
+            # The frame of a raw text child is already inset by its parent.
+            x, y0, maxWidth = frame.x, frame.y, frame.width
+        else:
+            x, y0, maxWidth, _h = self._contentBox(style, frame)
         metrics = font.getMetrics()
         y = self._snap(y0 - metrics.fAscent)
         x = self._snap(x)
@@ -2272,6 +2304,10 @@ class SkiaBackend:
             self._drawMediaCairo(ctx, node, style, frame, 1.0)
 
         for child in _stacked(node.children, self._style):
+            if child.kind == "#text":
+                if node.kind != "Text" and child.frame is not None:
+                    self._drawTextCairo(ctx, child, style, child.frame, 1.0, plain=True)
+                continue
             self._drawNodeCairo(ctx, child)
             self._drawNodeScrollbarCairo(ctx, child)
         if blur > 0:
@@ -2294,12 +2330,16 @@ class SkiaBackend:
         ctx.restore()
 
     def _drawTextCairo(
-        self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
+        self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float, plain: bool = False
     ) -> None:
-        text = "".join(
-            child.text
-            for child in node.children
-            if isinstance(child, _Node) and child.kind == "#text"
+        text = (
+            str(node.text or "")
+            if node.kind == "#text"
+            else "".join(
+                child.text
+                for child in node.children
+                if isinstance(child, _Node) and child.kind == "#text"
+            )
         )
         if not text:
             return
@@ -2319,6 +2359,8 @@ class SkiaBackend:
         r, g, b, a = self._cairoColor(style.color or "#FAFAFA", opacity)
         ctx.set_source_rgba(r, g, b, a)
         x, y0, maxWidth, _h = self._contentBox(style, frame)
+        if plain:
+            x, y0, maxWidth = frame.x, frame.y, frame.width
         ascent = ctx.font_extents()[0]
         x = self._snap(x)
         y = self._snap(y0 + ascent)

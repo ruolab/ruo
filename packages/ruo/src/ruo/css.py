@@ -907,6 +907,51 @@ def _substituteVariables(value: str, variables: Mapping[str, str], depth: int = 
     return _substituteVariables(_VARIABLE.sub(replace, value), variables, depth + 1)
 
 
+class _RuleIndex:
+    """Rules grouped by the selector part that filters them out fastest."""
+
+    __slots__ = ("byClass", "byId", "byTag", "universal")
+
+    def __init__(self, rules: tuple[CSSRule, ...]) -> None:
+        self.byClass: dict[str, list[CSSRule]] = {}
+        self.byId: dict[str, list[CSSRule]] = {}
+        self.byTag: dict[str, list[CSSRule]] = {}
+        self.universal: list[CSSRule] = []
+        for rule in rules:
+            selector = rule.selector
+            if selector.classes:
+                # Any class of a compound selector is a valid bucket: the full
+                # ``matches`` check still verifies the remaining classes.
+                self.byClass.setdefault(min(selector.classes), []).append(rule)
+            elif selector.elementId is not None:
+                self.byId.setdefault(selector.elementId, []).append(rule)
+            elif selector.tag is not None:
+                self.byTag.setdefault(selector.tag.lower(), []).append(rule)
+            else:
+                self.universal.append(rule)
+
+    def candidates(
+        self, kind: str | None, elementId: str | None, classes: frozenset[str]
+    ) -> list[CSSRule]:
+        found = list(self.universal)
+        if kind is not None:
+            found.extend(self.byTag.get(kind.lower(), ()))
+        if elementId is not None:
+            found.extend(self.byId.get(elementId, ()))
+        for name in classes:
+            found.extend(self.byClass.get(name, ()))
+        return found
+
+
+def _ruleIndex(sheet: StyleSheet) -> _RuleIndex:
+    """The cached rule index of *sheet*, built on first use."""
+    index = getattr(sheet, "_ruleIndex", None)
+    if index is None:
+        index = _RuleIndex(getattr(sheet, "rules", ()))
+        object.__setattr__(sheet, "_ruleIndex", index)
+    return index
+
+
 def resolveStyleSheet(
     sheet: StyleSheet,
     className: str | None = None,
@@ -925,7 +970,7 @@ def resolveStyleSheet(
         if known:
             base = sheet.resolve(" ".join(known))
     rules = []
-    for rule in getattr(sheet, "rules", ()):
+    for rule in _ruleIndex(sheet).candidates(kind, elementId, classes):
         if not rule.matches(kind, elementId, classes):
             continue
         if rule.media is not None and (
