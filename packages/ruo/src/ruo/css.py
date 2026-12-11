@@ -27,6 +27,7 @@ __all__ = [
     "Keyframe",
     "Keyframes",
     "Selector",
+    "hasContainerQueries",
     "parseContainerQuery",
     "parseCss",
     "parseCssDocument",
@@ -139,6 +140,16 @@ STYLE_ALIASES = {
     "content-visibility": "contentVisibility",
 }
 
+_STYLE_INPUT_KEYS = frozenset(STYLE_ALIASES) | STYLE_FIELDS | {"background", "border"}
+
+_EMPTY_STYLE = Style()
+
+
+def emptyStyle() -> Style:
+    """The shared, unstyled ``Style``; compare with ``is`` for a fast check."""
+    return _EMPTY_STYLE
+
+
 _SHORTHAND_FIELDS = {
     "margin": ("marginTop", "marginRight", "marginBottom", "marginLeft"),
     "padding": ("paddingTop", "paddingRight", "paddingBottom", "paddingLeft"),
@@ -241,6 +252,44 @@ def _normalizeValue(name: str, value: Any) -> Any:
     return number
 
 
+_styleMapCache: dict[Any, Style] = {}
+
+
+def _styleFromDict(style: Mapping[str, Any]) -> Style:
+    """``styleFromMapping`` for a plain mapping, memoized by its content."""
+    key = None
+    cached = None
+    try:
+        key = tuple(sorted(style.items()))
+        cached = _styleMapCache.get(key)
+    except TypeError:  # unhashable or unsortable value
+        key = None
+    if cached is not None:
+        return cached
+    values: dict[str, Any] = {}
+    for name, value in style.items():
+        alias = STYLE_ALIASES.get(name)
+        values[alias if alias is not None else name] = value
+    values = _expandShorthands(values)
+    values = {
+        name: _normalizeValue(name, value) for name, value in values.items() if name in STYLE_FIELDS
+    }
+    if not values:
+        result = emptyStyle()
+    else:
+        try:
+            result = Style(**values)
+        except TypeError:
+            result = Style(
+                **{name: value for name, value in values.items() if name in STYLE_FIELDS}
+            )
+    if key is not None:
+        if len(_styleMapCache) >= 1024:
+            _styleMapCache.clear()
+        _styleMapCache[key] = result
+    return result
+
+
 def styleFromMapping(props: Mapping[str, Any]) -> Style | None:
     """Convert a mapping of CSS-ish properties into a ``Style``.
 
@@ -250,16 +299,23 @@ def styleFromMapping(props: Mapping[str, Any]) -> Style | None:
     style = props.get("style")
     if isinstance(style, Style):
         return style
-    source = style if isinstance(style, Mapping) else props
+    if isinstance(style, Mapping):
+        return _styleFromDict(style)
+    if not any(key in _STYLE_INPUT_KEYS for key in props):
+        # Host props carry many non-style entries (className, id, handlers);
+        # only pay for the conversion when one of them is a CSS property.
+        return None
+    source = props
     values: dict[str, Any] = {}
     for key, value in source.items():
-        values[STYLE_ALIASES.get(key, key)] = value
+        alias = STYLE_ALIASES.get(key)
+        values[alias if alias is not None else key] = value
     values = _expandShorthands(values)
     values = {
         key: _normalizeValue(key, value) for key, value in values.items() if key in STYLE_FIELDS
     }
     if not values:
-        return Style() if isinstance(style, Mapping) else None
+        return None
     try:
         return Style(**values)
     except TypeError:
@@ -916,14 +972,17 @@ def _substituteVariables(value: str, variables: Mapping[str, str], depth: int = 
 class _RuleIndex:
     """Rules grouped by the selector part that filters them out fastest."""
 
-    __slots__ = ("byClass", "byId", "byTag", "universal")
+    __slots__ = ("byClass", "byId", "byTag", "hasContainers", "universal")
 
     def __init__(self, rules: tuple[CSSRule, ...]) -> None:
         self.byClass: dict[str, list[CSSRule]] = {}
         self.byId: dict[str, list[CSSRule]] = {}
         self.byTag: dict[str, list[CSSRule]] = {}
         self.universal: list[CSSRule] = []
+        self.hasContainers = False
         for rule in rules:
+            if rule.containers:
+                self.hasContainers = True
             selector = rule.selector
             if selector.classes:
                 # Any class of a compound selector is a valid bucket: the full
@@ -956,6 +1015,11 @@ def _ruleIndex(sheet: StyleSheet) -> _RuleIndex:
         index = _RuleIndex(getattr(sheet, "rules", ()))
         object.__setattr__(sheet, "_ruleIndex", index)
     return index
+
+
+def hasContainerQueries(sheet: StyleSheet) -> bool:
+    """Whether any rule of *sheet* depends on a container ancestor."""
+    return _ruleIndex(sheet).hasContainers
 
 
 def _styleCache(sheet: StyleSheet) -> dict[tuple[Any, ...], Style]:
@@ -994,11 +1058,8 @@ def resolveStyleSheet(
         return style
 
     classes = frozenset((className or "").split())
-    base = Style()
-    if classes:
-        known = [name for name in (className or "").split() if name in sheet.classes]
-        if known:
-            base = sheet.resolve(" ".join(known))
+    known = [name for name in (className or "").split() if name in sheet.classes]
+    base = sheet.resolve(" ".join(known)) if known else _EMPTY_STYLE
     rules = []
     for rule in _ruleIndex(sheet).candidates(kind, elementId, classes):
         if not rule.matches(kind, elementId, classes):

@@ -11,7 +11,13 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from ruo.css import Environment, resolveStyleSheet, styleFromMapping
+from ruo.css import (
+    Environment,
+    emptyStyle,
+    hasContainerQueries,
+    resolveStyleSheet,
+    styleFromMapping,
+)
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
@@ -563,10 +569,17 @@ _INHERITED_STYLE_FIELDS = frozenset(
 )
 
 
+_inheritCache: dict[tuple[int, int], tuple[Style, Style, Style]] = {}
+
+
 def _inheritStyle(style: Style, parent: Style | None) -> Style:
     """Apply CSS inheritance for inherited properties the child does not set."""
     if parent is None:
         return style
+    key = (id(style), id(parent))
+    hit = _inheritCache.get(key)
+    if hit is not None and hit[0] is style and hit[1] is parent:
+        return hit[2]
     inherited = None
     for name in _INHERITED_STYLE_FIELDS:
         if getattr(style, name) is not None:
@@ -576,7 +589,45 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
             if inherited is None:
                 inherited = copy.copy(style)
             object.__setattr__(inherited, name, value)
-    return inherited if inherited is not None else style
+    result = inherited if inherited is not None else style
+    # Styles are immutable, so the result only depends on these two objects.
+    # Holding them keeps their ids unique while the entry lives.
+    if len(_inheritCache) >= 4096:
+        _inheritCache.clear()
+    _inheritCache[key] = (style, parent, result)
+    return result
+
+
+_textStyleCache: dict[int, tuple[Style | None, Style]] = {}
+
+
+def _textStyle(parent: Style | None) -> Style:
+    """The style of raw text: inherited typography, shrunk to its content."""
+    key = id(parent)
+    hit = _textStyleCache.get(key)
+    if hit is not None and hit[0] is parent:
+        return hit[1]
+    style = replaceStyle(_inheritStyle(emptyStyle(), parent), width=FIT_CONTENT)
+    if len(_textStyleCache) >= 512:
+        _textStyleCache.clear()
+    _textStyleCache[key] = (parent, style)
+    return style
+
+
+_fitContentCache: dict[int, tuple[Style, Style]] = {}
+
+
+def _fitContentStyle(style: Style) -> Style:
+    """*style* with ``width: fit-content``, cached per source style."""
+    key = id(style)
+    hit = _fitContentCache.get(key)
+    if hit is not None and hit[0] is style:
+        return hit[1]
+    result = replaceStyle(style, width=FIT_CONTENT)
+    if len(_fitContentCache) >= 2048:
+        _fitContentCache.clear()
+    _fitContentCache[key] = (style, result)
+    return result
 
 
 def _hostProps(
@@ -592,24 +643,25 @@ def _hostProps(
     elementId = rawId if isinstance(rawId, str) else None
     container = None
     containerNames: set[str] = set()
-    ancestor = parentNode
-    while ancestor is not None:
-        ancestorProps = getattr(ancestor, "props", None)
-        if isinstance(ancestorProps, Mapping):
-            ancestorStyle = ancestorProps.get("style")
-            if (
-                isinstance(ancestorStyle, Style)
-                and ancestorStyle.containerType
-                and ancestorStyle.containerType != "normal"
-            ):
-                ancestorFrame = getattr(ancestor, "frame", None)
-                if ancestorFrame is not None:
-                    container = Size(ancestorFrame.width, ancestorFrame.height)
-                names = ancestorStyle.containerName
-                if isinstance(names, str):
-                    containerNames = {name.strip() for name in names.split(",") if name.strip()}
-                break
-        ancestor = getattr(ancestor, "parent", None)
+    if styles is not None and hasContainerQueries(styles):
+        ancestor = parentNode
+        while ancestor is not None:
+            ancestorProps = getattr(ancestor, "props", None)
+            if isinstance(ancestorProps, Mapping):
+                ancestorStyle = ancestorProps.get("style")
+                if (
+                    isinstance(ancestorStyle, Style)
+                    and ancestorStyle.containerType
+                    and ancestorStyle.containerType != "normal"
+                ):
+                    ancestorFrame = getattr(ancestor, "frame", None)
+                    if ancestorFrame is not None:
+                        container = Size(ancestorFrame.width, ancestorFrame.height)
+                    names = ancestorStyle.containerName
+                    if isinstance(names, str):
+                        containerNames = {name.strip() for name in names.split(",") if name.strip()}
+                    break
+            ancestor = getattr(ancestor, "parent", None)
     style = (
         _elementStyle(
             props,
@@ -849,6 +901,22 @@ def _placeChildren(
             root.host.appendChild(parentNode, node)
 
 
+_mergeCache: dict[tuple[int, int], tuple[Style, Style, Style]] = {}
+
+
+def _mergeStyle(base: Style, over: Style) -> Style:
+    """``mergeStyles`` memoized on the two source styles' identity."""
+    key = (id(base), id(over))
+    hit = _mergeCache.get(key)
+    if hit is not None and hit[0] is base and hit[1] is over:
+        return hit[2]
+    result = mergeStyles(base, over)
+    if len(_mergeCache) >= 4096:
+        _mergeCache.clear()
+    _mergeCache[key] = (base, over, result)
+    return result
+
+
 def _elementStyle(
     props: Mapping[str, Any],
     styles: StyleSheet,
@@ -872,10 +940,12 @@ def _elementStyle(
     )
     style = styleFromMapping(props)
     if style is not None:
-        return mergeStyles(resolved, style)
-    if resolved != Style():
-        return resolved
-    return None
+        if resolved is emptyStyle():
+            return style
+        return _mergeStyle(resolved, style)
+    if resolved is emptyStyle():
+        return None
+    return resolved
 
 
 def _iterBoxes(box: Box) -> Iterable[Box]:
@@ -904,9 +974,10 @@ def _collect(
             if cached is not None and cached.sourceStyle is not None
             else (cached.style if cached is not None else None)
         )
+        sameStyle = cached is not None and (cachedStyle is style or cachedStyle == style)
         if (
-            cached is not None
-            and cachedStyle == style
+            sameStyle
+            and cached is not None
             and cached.text == text
             and _sameBoxes(cached.children, children)
         ):
@@ -921,9 +992,9 @@ def _collect(
                 box.lastSize = cached.lastSize
                 # The cached unfilled style only describes this box if the
                 # collected style did not change.
-                box.sourceStyle = cached.sourceStyle if cachedStyle == style else None
+                box.sourceStyle = cached.sourceStyle if sameStyle else None
             box.fresh = True
-            box.ownChange = cached is None or cachedStyle != style or cached.text != text
+            box.ownChange = not sameStyle or (cached is not None and cached.text != text)
         for child in box.children:
             child.parent = box
         current[id(item)] = box
@@ -939,14 +1010,12 @@ def _collect(
             # Text has no host style of its own: inherit the font and writing
             # properties of the text-capable parent, then behave like inline
             # text, i.e. shrink to fit but never exceed the parent width.
-            textStyle = _inheritStyle(Style(), parentStyle)
-            textStyle = replaceStyle(textStyle, width=FIT_CONTENT)
-            textBox = reuse(item, textStyle, item.text, [])
+            textBox = reuse(item, _textStyle(parentStyle), item.text, [])
             nodes[id(textBox)] = item.node
             return [textBox]
         style = item.props.get("style")
         if not isinstance(style, Style):
-            style = Style()
+            style = emptyStyle()
         if item.kind == "Image" and host is not None:
             measurer = getattr(host, "measureImage", None)
             if callable(measurer) and style.width is None and style.height is None:
@@ -958,7 +1027,7 @@ def _collect(
         if item.kind in ("Text", "Button", "Link") and style.width is None:
             # Inline-like elements in HTML: shrink to fit, but never wider
             # than the available space (long text still wraps).
-            style = replaceStyle(style, width=FIT_CONTENT)
+            style = _fitContentStyle(style)
         children: list[Box] = []
         for child in item.mounted:
             children.extend(walk(child, style))

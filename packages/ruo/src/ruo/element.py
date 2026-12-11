@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = ["Component", "Element", "HostComponent", "component", "normalizeChildren"]
@@ -19,11 +19,12 @@ class Element:
     type: str | Component
     props: Props
     children: tuple[Element | str, ...]
+    key: str | int | None = field(init=False, default=None)
 
-    @property
-    def key(self) -> str | int | None:
+    def __post_init__(self) -> None:
         value = self.props.get("key")
-        return value if isinstance(value, (str, int)) else None
+        if isinstance(value, (str, int)):
+            object.__setattr__(self, "key", value)
 
 
 class Component:
@@ -65,6 +66,10 @@ def component(fn: Callable[..., Any]) -> Component:
 
 def normalizeChildren(value: Any) -> tuple[Element | str, ...]:
     """Flatten children, dropping ``None`` and booleans like JSX does."""
+    if value is None or isinstance(value, bool):
+        return ()
+    if isinstance(value, (str, Element)):
+        return (value,)
     result: list[Element | str] = []
 
     def walk(item: Any) -> None:

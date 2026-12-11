@@ -32,6 +32,19 @@ def test_style_from_mapping_expands_aliases_and_shorthands() -> None:
     assert style.borderColor == "red"
 
 
+def test_style_from_mapping_memoizes_equal_dicts() -> None:
+    first = styleFromMapping({"style": {"margin": "8px 16px", "color": "red"}})
+    second = styleFromMapping({"style": {"color": "red", "margin": "8px 16px"}})
+
+    assert first is not None and second is not None
+    assert first is second
+    assert first == Style(**vars(first))
+
+
+def test_style_from_mapping_ignores_non_style_props() -> None:
+    assert styleFromMapping({"className": "card", "onPress": object()}) is None
+
+
 def test_gap_shorthand() -> None:
     single = styleFromMapping({"gap": "12px"})
     double = styleFromMapping({"gap": "12px 24px"})
