@@ -28,6 +28,7 @@ from ruo_skia import (
     _objectPosition,
     _outlineParts,
     _parseAnimation,
+    _parseClipPath,
     _parseCssColor,
     _parseFilters,
     _parseGradient,
@@ -968,3 +969,41 @@ def test_svg_intrinsic_size() -> None:
     assert _svgIntrinsicSize('<svg viewBox="0 0 24 12"></svg>') == Size(24, 12)
     assert _svgIntrinsicSize('<svg width="10" height="8"></svg>') == Size(10, 8)
     assert _svgIntrinsicSize("<svg></svg>") is None
+
+
+def test_parse_clip_path_inset() -> None:
+    clip = _parseClipPath("inset(10px 20% 5px)")
+
+    assert clip is not None
+    assert clip.kind == "inset"
+    assert clip.values == ((10.0, False), (20.0, True), (5.0, False), (20.0, True))
+
+
+def test_parse_clip_path_circle_and_ellipse() -> None:
+    circle = _parseClipPath("circle(40px at 50% 50%)")
+    assert circle is not None
+    assert circle.kind == "circle"
+    assert circle.values == ((40.0, False), (50.0, True), (50.0, True))
+
+    ellipse = _parseClipPath("ellipse(30% 20% at 10px 20px)")
+    assert ellipse is not None
+    assert ellipse.values == ((30.0, True), (20.0, True), (10.0, False), (20.0, False))
+
+    default = _parseClipPath("circle()")
+    assert default is not None
+    assert default.values[-2:] == ((0.5, True), (0.5, True))
+
+
+def test_parse_clip_path_polygon() -> None:
+    clip = _parseClipPath("polygon(0 0, 100% 0, 50% 100%)")
+
+    assert clip is not None
+    assert clip.kind == "polygon"
+    assert len(clip.values) == 6
+    assert clip.values[0] == (0.0, False)
+    assert clip.values[2] == (100.0, True)
+
+
+def test_parse_clip_path_unsupported() -> None:
+    assert _parseClipPath("url(#mask)") is None
+    assert _parseClipPath(None) is None

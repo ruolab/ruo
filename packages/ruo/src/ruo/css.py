@@ -103,6 +103,7 @@ STYLE_ALIASES = {
     "overflow-x": "overflowX",
     "outline-offset": "outlineOffset",
     "overflow-y": "overflowY",
+    "clip-path": "clipPath",
     "scroll-snap-type": "scrollSnapType",
     "scroll-snap-align": "scrollSnapAlign",
     "pointer-events": "pointerEvents",
