@@ -6,17 +6,19 @@ from ruo import StyleSheet, View
 from ruo.css import stylesheetFromCss
 from ruo_lang.import_hook import install
 from ruo_skia.gsk import run
+from utils.tailwind import tailwindCss
 
 ROOT = Path(__file__).parent
 install([ROOT])
 
 
 def styles() -> StyleSheet:
-    return stylesheetFromCss((ROOT / "style.css").read_text(encoding="utf-8"))
+    customCss = (ROOT / "style.css").read_text(encoding="utf-8")
+    return stylesheetFromCss(customCss + "\n" + tailwindCss())
 
 
 def app():
-    from components import ComponentGallery
+    from component import ComponentGallery
     from dashboard import Dashboard
 
     return View(

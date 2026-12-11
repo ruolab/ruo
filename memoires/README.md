@@ -42,7 +42,7 @@ Ce dossier contient la passation du travail Ruo pour permettre à une autre pers
 
 - Branch actuelle : `feat/showcase-example`.
 - Remote repo : `ruolab/ruo`, base `develop`.
-- État local avant cette documentation : `303 passed`, `mypy packages tests`, Ruff format, Ruff check sauf `F401` / `E722` préexistants dans `packages/ruo/src/ruo/__init__.py`. Incréments suivants vérifiés localement : **308 passed**.
+- État local avant cette documentation : `303 passed`, `mypy packages tests`, Ruff format, Ruff check sauf `F401` / `E722` préexistants dans `packages/ruo/src/ruo/__init__.py`. Incréments suivants vérifiés localement : **325 passed**.
 - CI verte pour les PR récentes, notamment `#78`, `#79`, `#80`, `#81`, `#82`, `#83`, `#84`, `#85`, `#86`.
 - `Style` actuellement 123 champs ; `STYLE_FIELDS` 123 ; `STYLE_ALIASES` 87.
 - Package inventory : `ruo`, `ruo-skia`, `ruo-toga`, `ruo-ui`, `ruo-lang`, `ruo-router`, `ruo-test`, `runo-cli`; pas `ruo-web`.
