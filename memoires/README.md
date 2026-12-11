@@ -42,7 +42,7 @@ Ce dossier contient la passation du travail Ruo pour permettre à une autre pers
 
 - Branch actuelle : `feat/showcase-example`.
 - Remote repo : `ruolab/ruo`, base `develop`.
-- État local avant cette documentation : `303 passed`, `mypy packages tests`, Ruff format, Ruff check sauf `F401` / `E722` préexistants dans `packages/ruo/src/ruo/__init__.py`.
+- État local avant cette documentation : `303 passed`, `mypy packages tests`, Ruff format, Ruff check sauf `F401` / `E722` préexistants dans `packages/ruo/src/ruo/__init__.py`. Incréments suivants vérifiés localement : **307 passed**.
 - CI verte pour les PR récentes, notamment `#78`, `#79`, `#80`, `#81`, `#82`, `#83`, `#84`.
 - `Style` actuellement 123 champs ; `STYLE_FIELDS` 123 ; `STYLE_ALIASES` 87.
 - Package inventory : `ruo`, `ruo-skia`, `ruo-toga`, `ruo-ui`, `ruo-lang`, `ruo-router`, `ruo-test`, `runo-cli`; pas `ruo-web`.
@@ -54,7 +54,8 @@ Ce dossier contient la passation du travail Ruo pour permettre à une autre pers
 - Bug GSk wrapping corrigé : `Pango.WrapMode.WORD`, opt-in `break-all`, `break-word`, `anywhere`, `keep-all`; pas de `-` ajouté. `hyphens=auto/manual` pas complet.
 - Bug Toga `display:none` corrigé : `Pack.display=none`, pas seulement `visibility=hidden`.
 - Bug Toga `userSelect` ajouté : `none` désactive, autres valeurs activent la sélection native simple, pas `all` / `contain` exclusif.
-- `renderSvg` output fixed `width`, `height`; root `viewBox` pas encore émis ; responsive output = render per breakpoint ou post-traitement SVG.
+- `userSelect` rendu `Text` dans GSk : sélection par défaut, `none`, clic + `Shift`, `Ctrl/Cmd+A`, `Ctrl/Cmd+C`, flèches + `Shift`, `Home`, `End`, `Escape`, double-clic mot. Pas mouse-drag / cut / paste / IME complet. Skia rendered `Text` incomplet.
+- `renderSvg` output fixed `width`, `height`; output **culls content outside `width`,`height`, renders only inside output bounds**. Document complet : `renderSvg(width, int(root.contentSize.height))`. Root `viewBox` pas encore émis ; responsive output = render per breakpoint ou post-traitement SVG. `_SvgCanvas` remplace `saveLayer`→`save`, pas opacity / filters / shadows groups complets.
 - `renderSvg` n’exporte pas tout : images raster, certains effets, gradients / shadows / blur / filters selon Skia SVGCanvas ; `@font-face`, `@media` interne SVG, animations SVG, vectorisation PNG/JPEG/WebP source non ajoutés.
 - `renderPdf`, `renderWebp`, `renderJpeg`, `renderSvg` GSk, SVG root `viewBox` pas ajoutés. `renderSvg` a été ajouté seulement à `SkiaBackend`.
 - Protocole `ruo://` corrigé dans `Media`, `parseRuoview`, `resolveRuoview`, tests ; pas renommage forcé `RuoViewUrl` / `parseRuoview` / `resolveRuoview`.

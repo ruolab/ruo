@@ -164,7 +164,7 @@ Chaque tâche ci-dessous doit être vérifiée contre le checkout actuel avant i
 
 - **But** rendered `Text` selection + `userSelect`, `cursor`, `caret-color`, `caret-shape`, `pointerEvents`, `touchAction`, `resize`, `overscroll`, `scrollbar`, focus + selection.
 - **First GSk or Skia** choose renderer ; currently `renderSvg`, GSk showcase, Skia.
-- **Requirements** `selectionStart`, `selectionEnd`, `caretIndex`, `anchor`, focus, `Pango.x_to_index`, `index_to_pos`, `get_cursor_pos`, selection rectangles, copy / cut / paste / select all, keyboard + mouse + touch, clipboard GDK `Clipboard`, `set_text`, `read_text`, `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Cmd`, IME, Unicode, wrapped lines, scroll.
+- **Requirements** `selectionStart`, `selectionEnd`, `caretIndex`, `anchor`, focus, `Pango.Layout.xy_to_index`, `index_to_pos`, `get_cursor_pos`, selection rectangles, copy / cut / paste / select all, keyboard + mouse + touch, clipboard GDK `Clipboard`, `set_text`, `read_text`, `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Cmd`, IME, Unicode, wrapped lines, scroll.
 - **Toga** native `TextInput`, `Label.set_selectable`, `userSelect`, OS clipboard + accessibility verification.
 - **Tests** click + drag + shift + keyboard + clipboard + Unicode + wrapped + scroll + focus + rendered `Text`.
 
