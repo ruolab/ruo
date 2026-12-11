@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import inspect
@@ -21,6 +22,7 @@ from ruo.style import (
     StyleSheet,
     Theme,
     mergeStyles,
+    replaceStyle,
 )
 
 __all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
@@ -343,7 +345,7 @@ class Root:
             top = boxes[0]
             base = top.sourceStyle if top.sourceStyle is not None else top.style
             top.sourceStyle = base
-            top.style = dataclasses.replace(
+            top.style = replaceStyle(
                 base,
                 minWidth=base.minWidth or (None if base.width is not None else "100dvw"),
                 minHeight=base.minHeight or (None if base.height is not None else "100dvh"),
@@ -514,13 +516,15 @@ _PAINT_ONLY_STYLE_FIELDS = frozenset(
 )
 
 
+_LAYOUT_STYLE_FIELDS = tuple(
+    item.name for item in dataclasses.fields(Style) if item.name not in _PAINT_ONLY_STYLE_FIELDS
+)
+
+
 def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
     """The style fields layout depends on, ignoring paint-only ones."""
-    return tuple(
-        getattr(style, item.name)
-        for item in dataclasses.fields(Style)
-        if item.name not in _PAINT_ONLY_STYLE_FIELDS
-    )
+    values = vars(style)
+    return tuple(values[name] for name in _LAYOUT_STYLE_FIELDS)
 
 
 def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
@@ -563,14 +567,16 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
     """Apply CSS inheritance for inherited properties the child does not set."""
     if parent is None:
         return style
-    values = {
-        name: getattr(parent, name)
-        for name in _INHERITED_STYLE_FIELDS
-        if getattr(style, name) is None and getattr(parent, name) is not None
-    }
-    if not values:
-        return style
-    return dataclasses.replace(style, **values)
+    inherited = None
+    for name in _INHERITED_STYLE_FIELDS:
+        if getattr(style, name) is not None:
+            continue
+        value = getattr(parent, name)
+        if value is not None:
+            if inherited is None:
+                inherited = copy.copy(style)
+            object.__setattr__(inherited, name, value)
+    return inherited if inherited is not None else style
 
 
 def _hostProps(
@@ -934,7 +940,7 @@ def _collect(
             # properties of the text-capable parent, then behave like inline
             # text, i.e. shrink to fit but never exceed the parent width.
             textStyle = _inheritStyle(Style(), parentStyle)
-            textStyle = dataclasses.replace(textStyle, width=FIT_CONTENT)
+            textStyle = replaceStyle(textStyle, width=FIT_CONTENT)
             textBox = reuse(item, textStyle, item.text, [])
             nodes[id(textBox)] = item.node
             return [textBox]
@@ -948,13 +954,11 @@ def _collect(
                 if isinstance(src, str):
                     intrinsic = measurer(src)
                     if intrinsic is not None:
-                        style = dataclasses.replace(
-                            style, width=intrinsic.width, height=intrinsic.height
-                        )
+                        style = replaceStyle(style, width=intrinsic.width, height=intrinsic.height)
         if item.kind in ("Text", "Button", "Link") and style.width is None:
             # Inline-like elements in HTML: shrink to fit, but never wider
             # than the available space (long text still wraps).
-            style = dataclasses.replace(style, width=FIT_CONTENT)
+            style = replaceStyle(style, width=FIT_CONTENT)
         children: list[Box] = []
         for child in item.mounted:
             children.extend(walk(child, style))

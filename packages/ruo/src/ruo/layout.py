@@ -399,6 +399,8 @@ class _Engine:
         self.rootFrame = Frame(0, 0, 0, 0)
         self._intrinsicCache: dict[tuple[int, float], float] = {}
         self._minContentCache: dict[tuple[int, float], float] = {}
+        self._edgesCache: dict[tuple[int, str, float], tuple[float, float, float, float]] = {}
+        self._borderCache: dict[tuple[int, float], tuple[float, float, float, float]] = {}
 
     def run(self, root: Box, available: Size) -> None:
         self.rootFrame = Frame(0, 0, available.width, available.height)
@@ -419,6 +421,12 @@ class _Engine:
         return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height))
 
     def _len(self, value: LengthInput, base: float) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, Percent):
+            return base * value.value / 100
         evaluated = self._evaluateLength(value, base)
         if evaluated is not None:
             return evaluated
@@ -545,6 +553,10 @@ class _Engine:
 
     def _borderEdges(self, style: Style, base: float) -> tuple[float, float, float, float]:
         """(top, right, bottom, left) border widths in CSS pixels."""
+        key = (id(style), base)
+        cached = self._borderCache.get(key)
+        if cached is not None:
+            return cached
         uniform = max(self._len(style.borderWidth, base) or 0.0, 0.0)
 
         def side(value: LengthInput) -> float:
@@ -552,14 +564,20 @@ class _Engine:
                 return uniform
             return max(self._len(value, base) or 0.0, 0.0)
 
-        return (
+        edges = (
             side(style.borderTopWidth),
             side(style.borderRightWidth),
             side(style.borderBottomWidth),
             side(style.borderLeftWidth),
         )
+        self._borderCache[key] = edges
+        return edges
 
     def _edges(self, style: Style, prefix: str, base: float) -> tuple[float, float, float, float]:
+        key = (id(style), prefix, base)
+        cached = self._edgesCache.get(key)
+        if cached is not None:
+            return cached
         shorthand = getattr(style, prefix)
         horizontal = getattr(style, f"{prefix}Horizontal", None)
         vertical = getattr(style, f"{prefix}Vertical", None)
@@ -585,7 +603,9 @@ class _Engine:
                 out.append(0.0)
                 continue
             out.append(self._len(value, base) or 0.0)
-        return (out[0], out[1], out[2], out[3])
+        edges = (out[0], out[1], out[2], out[3])
+        self._edgesCache[key] = edges
+        return edges
 
     def _flex(self, style: Style) -> tuple[float, float, LengthInput]:
         """Resolve flex shorthand to (grow, shrink, basis) using web semantics."""

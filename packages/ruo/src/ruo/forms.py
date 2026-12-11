@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -50,6 +48,8 @@ def _wire(
 
 def _requestTarget(action: str, method: str, data: Mapping[str, str]) -> tuple[str, bytes | None]:
     """(url, body) for a form submitted to a URL."""
+    import urllib.parse
+
     method = method.upper()
     encoded = urllib.parse.urlencode(dict(data))
     if method in ("GET", "HEAD"):
@@ -59,6 +59,8 @@ def _requestTarget(action: str, method: str, data: Mapping[str, str]) -> tuple[s
 
 
 def _request(action: str, method: str, data: Mapping[str, str]) -> Any:
+    import urllib.request
+
     url, body = _requestTarget(action, method, data)
     request = urllib.request.Request(url, data=body, method=method.upper())
     if body is not None:

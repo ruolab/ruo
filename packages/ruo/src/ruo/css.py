@@ -652,14 +652,20 @@ class CSSRule:
 
 
 def _matchingBrace(text: str, start: int) -> int:
+    """Index of the ``}`` closing the ``{`` at *start*."""
     depth = 1
     index = start + 1
-    while index < len(text) and depth:
-        if text[index] == "{":
+    while depth:
+        openIndex = text.find("{", index)
+        closeIndex = text.find("}", index)
+        if closeIndex == -1:
+            return len(text) - 1
+        if openIndex != -1 and openIndex < closeIndex:
             depth += 1
-        elif text[index] == "}":
+            index = openIndex + 1
+        else:
             depth -= 1
-        index += 1
+            index = closeIndex + 1
     return index - 1
 
 
@@ -952,6 +958,15 @@ def _ruleIndex(sheet: StyleSheet) -> _RuleIndex:
     return index
 
 
+def _styleCache(sheet: StyleSheet) -> dict[tuple[Any, ...], Style]:
+    """Resolved styles of *sheet*, keyed by everything the cascade reads."""
+    cache = getattr(sheet, "_styleCache", None)
+    if cache is None:
+        cache = {}
+        object.__setattr__(sheet, "_styleCache", cache)
+    return cache
+
+
 def resolveStyleSheet(
     sheet: StyleSheet,
     className: str | None = None,
@@ -963,6 +978,21 @@ def resolveStyleSheet(
     containerNames: frozenset[str] = frozenset(),
 ) -> Style:
     """Apply the cascade of *sheet* for an element, then its inline classes."""
+    cache = _styleCache(sheet)
+    cacheKey = (className, kind, elementId, viewport, environment, container, containerNames)
+    try:
+        cached = cache.get(cacheKey)
+    except TypeError:  # unhashable value somewhere in the key
+        cached = None
+    if cached is not None:
+        return cached
+
+    def remember(style: Style) -> Style:
+        if len(cache) >= 4096:
+            cache.clear()
+        cache[cacheKey] = style
+        return style
+
     classes = frozenset((className or "").split())
     base = Style()
     if classes:
@@ -991,7 +1021,7 @@ def resolveStyleSheet(
                 continue
         rules.append(rule)
     if not rules:
-        return base
+        return remember(base)
     merged: dict[str, str] = {}
     # Normal declarations first, then !important ones, each in cascade order.
     for wantImportant in (False, True):
@@ -1015,5 +1045,5 @@ def resolveStyleSheet(
     }
     style = styleFromMapping(resolved)
     if style is None:
-        return base
-    return mergeStyles(base, style)
+        return remember(base)
+    return remember(mergeStyles(base, style))

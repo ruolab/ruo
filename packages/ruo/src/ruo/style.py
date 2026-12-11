@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import dataclasses
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -243,13 +243,26 @@ class Style:
 
 def mergeStyles(*styles: Style) -> Style:
     """Merge styles left to right; unset properties do not override."""
-    values: dict[str, Any] = {}
-    for style in styles:
-        for item in dataclasses.fields(style):
-            value = getattr(style, item.name)
+    if not styles:
+        return Style()
+    merged = copy.copy(styles[0])
+    for style in styles[1:]:
+        for name, value in vars(style).items():
             if value is not None:
-                values[item.name] = value
-    return Style(**values)
+                object.__setattr__(merged, name, value)
+    return merged
+
+
+def replaceStyle(style: Style, **changes: Any) -> Style:
+    """Return a copy of *style* with *changes* applied.
+
+    ``dataclasses.replace`` walks every field of this large dataclass, which
+    is measurable in hot paths such as reconciliation and layout.
+    """
+    clone = copy.copy(style)
+    for name, value in changes.items():
+        object.__setattr__(clone, name, value)
+    return clone
 
 
 @dataclass(frozen=True)
