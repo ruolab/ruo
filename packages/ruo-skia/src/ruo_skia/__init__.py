@@ -1776,6 +1776,8 @@ class SkiaBackend:
             self._drawImageCairo(ctx, node, frame)
         elif node.kind == "TextInput":
             self._drawTextInputCairo(ctx, node, style, frame, opacity)
+        elif node.kind in ("Video", "Audio", "Embed"):
+            self._drawMediaCairo(ctx, node, style, frame, opacity)
 
         for child in _stacked(node.children, self._style):
             self._drawNodeCairo(ctx, child)
@@ -1893,6 +1895,22 @@ class SkiaBackend:
                     ctx.move_to(lineX, middle)
                     ctx.line_to(lineX + lineWidth, middle)
                 ctx.stroke()
+
+    def _drawMediaCairo(
+        self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
+    ) -> None:
+        """Placeholder until native media widgets can be embedded."""
+        import cairo
+
+        source = str(node.props.get("src") or node.props.get("document") or "")
+        name = Path(source).name if source else ""
+        label = f"[{node.kind.lower()}] {name}".strip()
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(_fontSize(style))
+        red, green, blue, alpha = self._cairoColor(style.color or "#A1A1AA", opacity)
+        ctx.set_source_rgba(red, green, blue, alpha)
+        ctx.move_to(frame.x + 8, frame.y + frame.height / 2)
+        ctx.show_text(label)
 
     def _drawImageCairo(self, ctx: Any, node: _Node, frame: Frame) -> None:
         src = node.props.get("src")
