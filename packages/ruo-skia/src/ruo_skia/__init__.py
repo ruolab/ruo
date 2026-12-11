@@ -381,6 +381,7 @@ class SkiaBackend:
         self._measureReady = False
         self._fontCache: dict[tuple[str, int, float], Any] = {}
         self._typefaceCache: dict[tuple[str, int], Any] = {}
+        self.textMeasurer: Callable[[str, Style, float], Size] | None = None
 
     # -- tree ---------------------------------------------------------------
 
@@ -526,6 +527,10 @@ class SkiaBackend:
         self._invalidate(self._paintBounds(node))
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
+        if self.textMeasurer is not None:
+            # A host (e.g. the GSK path) can supply the engine it paints with,
+            # so the width layout reserves matches the rendered text.
+            return self.textMeasurer(text, style, maxWidth)
         fontSize = _fontSize(style)
         rawLineHeight = style.lineHeight
         lineHeight = (

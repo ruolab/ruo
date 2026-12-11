@@ -78,6 +78,64 @@ def _pangoWrapMode(style: Style) -> Any:
     return Pango.WrapMode.WORD
 
 
+def _pangoWraps(style: Style) -> bool:
+    """Whether CSS ``white-space`` lets the text wrap."""
+    return (style.whiteSpace or "normal").strip().lower() not in ("nowrap", "pre")
+
+
+def _pangoDescription(style: Style) -> Any:
+    """The Pango font description matching *style*."""
+    from gi.repository import Pango
+
+    desc = Pango.FontDescription()
+    desc.set_family(style.fontFamily or "Adwaita Sans")
+    desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
+    bold = str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+    desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    return desc
+
+
+def _pangoAlignment(style: Style) -> Any:
+    """Pango alignment for CSS ``text-align``."""
+    from gi.repository import Pango
+
+    align = (style.textAlign or "start").strip().lower()
+    if align == "center":
+        return Pango.Alignment.CENTER
+    if align in ("right", "end"):
+        return Pango.Alignment.RIGHT
+    return Pango.Alignment.LEFT
+
+
+def _lineHeight(style: Style) -> float:
+    raw = style.lineHeight
+    return float(raw) if isinstance(raw, (int, float)) else _fontSize(style) * 1.4
+
+
+def _pangoMeasurer(widget: Any) -> Callable[[str, Style, float], Size]:
+    """A measurer backed by Pango, the engine the GSK path paints with.
+
+    Layout otherwise measures with Skia, whose metrics differ from Pango's by
+    a few percent; boxes sized from one engine then wrap differently in the
+    other, splitting words at hyphens with visible space left on the line.
+    """
+    from gi.repository import Pango
+
+    def measure(text: str, style: Style, maxWidth: float) -> Size:
+        layout = widget.create_pango_layout(text)
+        layout.set_font_description(_pangoDescription(style))
+        if maxWidth > 0 and _pangoWraps(style):
+            layout.set_width(math.ceil(maxWidth * Pango.SCALE))
+        layout.set_wrap(_pangoWrapMode(style))
+        width = 0.0
+        for index in range(layout.get_line_count()):
+            _ink, logical = layout.get_line(index).get_pixel_extents()
+            width = max(width, float(logical.width))
+        return Size(width, max(layout.get_line_count(), 1) * _lineHeight(style))
+
+    return measure
+
+
 def _gskGradientBands(
     gradient: Any, frame: Frame, count: int = 32
 ) -> list[tuple[tuple[float, float, float, float], Frame]]:
@@ -646,17 +704,23 @@ class Painter:
             originY = frame.y + borderTop + padTop
 
         layout = self.widget.create_pango_layout(text)
-        desc = layout.get_font_description() or Pango.FontDescription()
-        desc = desc.copy()
-        desc.set_family(style.fontFamily or "Adwaita Sans")
-        desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
-        bold = str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
-        desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
-        layout.set_font_description(desc)
-        if width > 0:
+        layout.set_font_description(_pangoDescription(style))
+        align = _pangoAlignment(style)
+        if width > 0 and _pangoWraps(style):
             # CSS allows `Acme Inc` at exactly its natural width. Pango wraps
             # at equality if we truncate to a smaller integer Pango unit.
             layout.set_width(math.ceil(width * Pango.SCALE))
+            layout.set_alignment(align)
+            if (style.textAlign or "").strip().lower() == "justify":
+                layout.set_justify(True)
+        elif width > 0:
+            # No wrapping: center or right-align the single block ourselves,
+            # splitting the leftover space like CSS does.
+            natural = layout.get_pixel_size()[0]
+            if align == Pango.Alignment.CENTER:
+                originX += (width - natural) / 2
+            elif align == Pango.Alignment.RIGHT:
+                originX += width - natural
         layout.set_wrap(_pangoWrapMode(style))
 
         x = self._snap(originX)
@@ -966,6 +1030,10 @@ def run(
 
     ViewClass = _make_view_class()
     backend = SkiaBackend()
+    # Layout must measure with the same engine that paints below (Pango), or
+    # boxes sized for Skia metrics wrap differently once Pango draws them.
+    Gtk.init()
+    backend.textMeasurer = _pangoMeasurer(Gtk.Label())
     width, height = size
     state: dict[str, Any] = {
         "node": None,

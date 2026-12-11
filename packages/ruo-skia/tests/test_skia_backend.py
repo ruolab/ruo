@@ -55,6 +55,8 @@ from ruo_skia.gsk import (
     _gskGradientBands,
     _gskMatrix,
     _gskShadows,
+    _pangoAlignment,
+    _pangoMeasurer,
     _pangoWrapMode,
     _renderedText,
     _selectionRects,
@@ -1151,6 +1153,46 @@ def test_pango_wrap_mode_matches_css_word_breaking() -> None:
     assert _pangoWrapMode(Style(overflowWrap="normal")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="none")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="auto")) == Pango.WrapMode.WORD
+
+
+def test_pango_alignment_matches_css_text_align() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Pango
+
+    assert _pangoAlignment(Style()) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="start")) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="left")) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="center")) == Pango.Alignment.CENTER
+    assert _pangoAlignment(Style(textAlign="right")) == Pango.Alignment.RIGHT
+    assert _pangoAlignment(Style(textAlign="end")) == Pango.Alignment.RIGHT
+
+
+def test_pango_measurer_matches_painted_wrapping() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+
+    class LayoutFactory:
+        def create_pango_layout(self, text: str) -> Pango.Layout:
+            layout = Pango.Layout(context)
+            layout.set_text(text, -1)
+            return layout
+
+    measure = _pangoMeasurer(LayoutFactory())
+    style = Style(fontSize=14)
+    text = "Aucun nom saisi"
+    narrow = measure(text, style, 105.0)
+    wide = measure(text, style, 1000.0)
+
+    # "Aucun nom saisi" is wider than 105px in Pango, so it wraps there.
+    assert narrow.height == 2 * 14 * 1.4
+    assert narrow.width <= 105.0
+    assert wide.height == 14 * 1.4
+    assert wide.width > 105.0
 
 
 def test_rendered_text_selection_helpers_and_unicode() -> None:
