@@ -288,6 +288,10 @@ class TogaBackend:
             pack.font_family = style.fontFamily
         if style.textAlign is not None:
             pack.text_align = style.textAlign
+        native = getattr(getattr(label, "_impl", None), "native", None)
+        if native is not None and hasattr(native, "set_selectable"):
+            with contextlib.suppress(Exception):
+                native.set_selectable((style.userSelect or "auto") != "none")
 
     def _applyCss(self, widget: Any, style: Style) -> None:
         gtk = _gtk()
