@@ -196,6 +196,30 @@ def test_media_requires_a_viewport() -> None:
     assert resolveStyleSheet(sheet, "card").color is None
 
 
+def test_per_side_border_properties_and_shorthands() -> None:
+    sheet = stylesheetFromCss(
+        """
+        .card {
+            border-width: 1px 2px 3px 4px;
+            border-color: red green blue yellow;
+            border-top-width: 5px;
+            border-left-color: black;
+        }
+        """
+    )
+
+    style = resolveStyleSheet(sheet, "card")
+
+    assert style.borderTopWidth == "5px"
+    assert style.borderRightWidth == "2px"
+    assert style.borderBottomWidth == "3px"
+    assert style.borderLeftWidth == "4px"
+    assert style.borderTopColor == "red"
+    assert style.borderRightColor == "green"
+    assert style.borderBottomColor == "blue"
+    assert style.borderLeftColor == "black"
+
+
 def test_unknown_media_features_are_skipped() -> None:
     rules = parseCss("@media (resolution: 2dppx) { .card { color: red; } }")
 
@@ -445,3 +469,66 @@ def test_root_container_query_after_layout() -> None:
     assert labelColor() is None
     root.setSize(Size(800, 600))
     assert labelColor() == "#FFFFFF"
+
+
+def test_layer_declaration_order() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer base, components;
+        @layer components { .card { color: green; } }
+        @layer base { .card { color: blue; } }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card").color == "green"
+
+
+def test_unlayered_styles_win_over_layers() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer base { .card { color: blue; } }
+        .card { color: red; }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card").color == "red"
+
+
+def test_specificity_applies_within_a_layer() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer base {
+            .card { color: blue; }
+            #main { color: green; }
+        }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card", None, "main").color == "green"
+
+
+def test_important_reverses_layer_order() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer base { .card { color: blue !important; } }
+        @layer components { .card { color: green !important; } }
+        .card { color: red !important; }
+        """
+    )
+
+    # Important layered beats important unlayered, and the first layer wins.
+    assert resolveStyleSheet(sheet, "card").color == "blue"
+
+
+def test_nested_layers() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @layer components {
+            @layer buttons { .card { color: green; } }
+        }
+        @layer components { .card { color: blue; } }
+        """
+    )
+
+    # A nested layer is declared after its parent, so it wins.
+    assert resolveStyleSheet(sheet, "card").color == "green"

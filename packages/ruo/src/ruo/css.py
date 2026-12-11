@@ -12,7 +12,7 @@ import contextlib
 import dataclasses
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ruo.layout import Size
@@ -63,6 +63,10 @@ STYLE_ALIASES = {
     "border-right-width": "borderRightWidth",
     "border-bottom-width": "borderBottomWidth",
     "border-left-width": "borderLeftWidth",
+    "border-top-color": "borderTopColor",
+    "border-right-color": "borderRightColor",
+    "border-bottom-color": "borderBottomColor",
+    "border-left-color": "borderLeftColor",
     "border-style": "borderStyle",
     "box-shadow": "boxShadow",
     "font-size": "fontSize",
@@ -132,6 +136,7 @@ _SHORTHAND_FIELDS = {
     "inset": ("top", "right", "bottom", "left"),
     "gap": ("rowGap", "columnGap"),
     "borderWidth": ("borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"),
+    "borderColor": ("borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"),
 }
 
 
@@ -613,6 +618,7 @@ class CSSRule:
     media: Condition | None = None
     supports: Condition | None = None
     containers: tuple[ContainerQuery, ...] = ()
+    layerOrder: int | None = None
 
     @property
     def specificity(self) -> tuple[int, int, int]:
@@ -681,10 +687,9 @@ def parseCss(text: str) -> list[CSSRule]:
 def parseCssDocument(text: str) -> tuple[list[CSSRule], dict[str, Keyframes]]:
     """Parse CSS text into rules and ``@keyframes`` definitions."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    counter = [0]
-    keyframes: dict[str, Keyframes] = {}
-    rules = _parseRules(text, None, None, (), counter, keyframes)
-    return rules, keyframes
+    state = _ParseState()
+    rules = _parseRules(text, None, None, (), (), state)
+    return rules, state.keyframes
 
 
 def _keyframeOffset(text: str) -> float | None:
@@ -722,18 +727,51 @@ def _parseKeyframes(name: str, body: str) -> Keyframes | None:
     return Keyframes(name, tuple(frames))
 
 
+@dataclass
+class _ParseState:
+    """Mutable state shared while parsing one stylesheet."""
+
+    counter: int = 0
+    keyframes: dict[str, Keyframes] = field(default_factory=dict)
+    layers: dict[tuple[str, ...], int] = field(default_factory=dict)
+
+    def layer(self, path: tuple[str, ...]) -> int:
+        if path not in self.layers:
+            self.layers[path] = len(self.layers)
+        return self.layers[path]
+
+
+def _layerKey(rule: CSSRule, important: bool) -> tuple[int, int]:
+    """Cascade priority of a rule's layer (ascending, last wins)."""
+    rank = rule.layerOrder
+    if important:
+        # Important reverses the layer order and beats unlayered styles.
+        return (1, -rank) if rank is not None else (0, 0)
+    return (0, rank) if rank is not None else (1, 0)
+
+
 def _parseRules(
     text: str,
     media: Condition | None,
     supports: Condition | None,
     containers: tuple[ContainerQuery, ...],
-    counter: list[int],
-    keyframes: dict[str, Keyframes],
+    layerPath: tuple[str, ...],
+    state: _ParseState,
 ) -> list[CSSRule]:
     rules: list[CSSRule] = []
     index = 0
     while index < len(text):
         brace = text.find("{", index)
+        semicolon = text.find(";", index)
+        if semicolon != -1 and (brace == -1 or semicolon < brace):
+            statement = text[index:semicolon].strip()
+            index = semicolon + 1
+            if statement.lower().startswith("@layer"):
+                for part in statement[6:].split(","):
+                    name = part.strip().lower()
+                    if name:
+                        state.layer(tuple(token for token in name.split(".") if token))
+            continue
         if brace == -1:
             break
         prelude = text[index:brace].strip()
@@ -746,10 +784,11 @@ def _parseRules(
             nestedMedia = media
             nestedSupports = supports
             nestedContainers = containers
+            nestedLayer = layerPath
             if name in ("keyframes", "-webkit-keyframes"):
                 parsed = _parseKeyframes(conditionText.strip(), body)
                 if parsed is not None:
-                    keyframes[parsed.name] = parsed
+                    state.keyframes[parsed.name] = parsed
                 continue
             if name == "media":
                 condition = parseMediaQuery(conditionText)
@@ -766,6 +805,15 @@ def _parseRules(
                 if query is None:
                     continue
                 nestedContainers = (*containers, query)
+            elif name == "layer":
+                layerName = conditionText.strip().lower()
+                if layerName:
+                    nestedLayer = layerPath + tuple(
+                        token for token in layerName.split(".") if token
+                    )
+                else:
+                    nestedLayer = (*layerPath, f"#anonymous{len(state.layers)}")
+                state.layer(nestedLayer)
             else:
                 continue
             rules.extend(
@@ -774,8 +822,8 @@ def _parseRules(
                     nestedMedia,
                     nestedSupports,
                     nestedContainers,
-                    counter,
-                    keyframes,
+                    nestedLayer,
+                    state,
                 )
             )
             continue
@@ -790,14 +838,15 @@ def _parseRules(
                 CSSRule(
                     selector=selector,
                     declarations=dict(declarations),
-                    order=counter[0],
+                    order=state.counter,
                     important=frozenset(important),
                     media=media,
                     supports=supports,
                     containers=containers,
+                    layerOrder=state.layers.get(layerPath),
                 )
             )
-            counter[0] += 1
+            state.counter += 1
     return rules
 
 
@@ -863,11 +912,18 @@ def resolveStyleSheet(
         rules.append(rule)
     if not rules:
         return base
-    rules.sort(key=lambda rule: (rule.specificity, rule.order))
     merged: dict[str, str] = {}
     # Normal declarations first, then !important ones, each in cascade order.
     for wantImportant in (False, True):
-        for rule in rules:
+        ordered = sorted(
+            rules,
+            key=lambda rule: (
+                _layerKey(rule, wantImportant),
+                rule.specificity,
+                rule.order,
+            ),
+        )
+        for rule in ordered:
             for name, value in rule.declarations.items():
                 if (name in rule.important) == wantImportant:
                     merged[name] = value

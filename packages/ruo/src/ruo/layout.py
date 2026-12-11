@@ -425,8 +425,8 @@ class _Engine:
 
     def _horizontalExtra(self, style: Style, available: float) -> float:
         _padT, padR, _padB, padL = self._edges(style, "padding", available)
-        border = self._len(style.borderWidth, available) or 0.0
-        return padL + padR + 2 * border
+        _borderT, borderR, _borderB, borderL = self._borderEdges(style, available)
+        return padL + padR + borderL + borderR
 
     def _intrinsicWidth(self, box: Box, available: float) -> float:
         key = (id(box), available)
@@ -536,6 +536,22 @@ class _Engine:
                 value = style.margin
             flags.append(isinstance(value, str) and value.strip().lower() == "auto")
         return flags[0], flags[1]
+
+    def _borderEdges(self, style: Style, base: float) -> tuple[float, float, float, float]:
+        """(top, right, bottom, left) border widths in CSS pixels."""
+        uniform = max(self._len(style.borderWidth, base) or 0.0, 0.0)
+
+        def side(value: LengthInput) -> float:
+            if value is None:
+                return uniform
+            return max(self._len(value, base) or 0.0, 0.0)
+
+        return (
+            side(style.borderTopWidth),
+            side(style.borderRightWidth),
+            side(style.borderBottomWidth),
+            side(style.borderLeftWidth),
+        )
 
     def _edges(self, style: Style, prefix: str, base: float) -> tuple[float, float, float, float]:
         shorthand = getattr(style, prefix)
@@ -737,9 +753,9 @@ class _Engine:
             return Size(0, 0)
 
         padT, padR, padB, padL = self._edges(style, "padding", availW)
-        border = self._len(style.borderWidth, availW) or 0.0
-        extraW = padL + padR + 2 * border
-        extraH = padT + padB + 2 * border
+        borderT, borderR, borderB, borderL = self._borderEdges(style, availW)
+        extraW = padL + padR + borderL + borderR
+        extraH = padT + padB + borderT + borderB
 
         resolvedH = None if forcedH is not None else self.theme.resolveLength(style.height)
         width = forcedW if forcedW is not None else self._resolveBoxSize(style.width, box, availW)
@@ -794,8 +810,8 @@ class _Engine:
             box.frame = Frame(x, y, width, height)
             return Size(width, height)
 
-        innerX = x + padL + border
-        innerY = y + padT + border
+        innerX = x + padL + borderL
+        innerY = y + padT + borderT
         for child in box.children:
             if child.style.display == "none":
                 child.frame = Frame(0, 0, 0, 0)
@@ -811,7 +827,7 @@ class _Engine:
 
         frame = Frame(x, y, width, height)
         box.frame = frame
-        self._outOfFlow(box, frame, border)
+        self._outOfFlow(box, frame, (borderT, borderR, borderB, borderL))
         return Size(width, height)
 
     # -- flow --------------------------------------------------------------
@@ -1387,7 +1403,8 @@ class _Engine:
 
     # -- out of flow -------------------------------------------------------
 
-    def _outOfFlow(self, box: Box, frame: Frame, border: float) -> None:
+    def _outOfFlow(self, box: Box, frame: Frame, border: tuple[float, float, float, float]) -> None:
+        borderT, borderR, borderB, borderL = border
         for child in box.children:
             position = child.style.position
             if position not in ("absolute", "fixed") or child.style.display == "none":
@@ -1396,10 +1413,10 @@ class _Engine:
                 containing = self.rootFrame
             else:
                 containing = Frame(
-                    frame.x + border,
-                    frame.y + border,
-                    frame.width - 2 * border,
-                    frame.height - 2 * border,
+                    frame.x + borderL,
+                    frame.y + borderT,
+                    frame.width - borderL - borderR,
+                    frame.height - borderT - borderB,
                 )
             left = self._len(child.style.left, containing.width)
             right = self._len(child.style.right, containing.width)

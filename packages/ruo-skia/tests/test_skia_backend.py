@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Style
+from ruo import Root, Style, View
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
@@ -47,6 +47,7 @@ from ruo_skia import (
     _transformOrigin,
 )
 from ruo_skia.gsk import (
+    _borderEdges,
     _gskColorMatrix,
     _gskGradientBands,
     _gskMatrix,
@@ -1013,6 +1014,53 @@ def test_parse_clip_path_polygon() -> None:
 def test_parse_clip_path_unsupported() -> None:
     assert _parseClipPath("url(#mask)") is None
     assert _parseClipPath(None) is None
+
+
+def test_per_side_border_widths_and_colors_render() -> None:
+    pytest.importorskip("skia")
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(100, 100))
+    root.render(
+        View(
+            style=Style(
+                width=100,
+                height=100,
+                borderTopWidth=10,
+                borderRightWidth=10,
+                borderBottomWidth=10,
+                borderLeftWidth=10,
+                borderTopColor="red",
+                borderRightColor="blue",
+                borderBottomColor="green",
+                borderLeftColor="yellow",
+            )
+        )
+    )
+
+    pixels, width, _height = backend.renderPixels(rootNode, 100, 100)
+
+    def pixel(x: int, y: int) -> tuple[int, int, int, int]:
+        offset = (y * width + x) * 4
+        blue, green, red, alpha = pixels[offset : offset + 4]
+        return red, green, blue, alpha
+
+    assert pixel(50, 5) == (255, 0, 0, 255)
+    assert pixel(95, 50) == (0, 0, 255, 255)
+    assert pixel(50, 95) == (0, 128, 0, 255)
+    assert pixel(5, 50) == (255, 255, 0, 255)
+
+
+def test_gsk_per_side_border_widths() -> None:
+    style = Style(
+        borderWidth=1,
+        borderTopWidth=2,
+        borderRightWidth="3px",
+        borderBottomWidth=4,
+        borderLeftWidth=5,
+    )
+
+    assert _borderEdges(style) == (2.0, 3.0, 4.0, 5.0)
 
 
 def test_gsk_matrix_conversion() -> None:
