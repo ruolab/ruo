@@ -58,6 +58,21 @@ def _px(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
+def _pangoWrapMode(style: Style) -> Any:
+    """Pango wrapping mode for Ruo's CSS-like word wrapping properties."""
+    from gi.repository import Pango
+
+    wordBreak = (style.wordBreak or "normal").strip().lower()
+    overflowWrap = (style.overflowWrap or "normal").strip().lower()
+    if wordBreak == "break-all":
+        return Pango.WrapMode.CHAR
+    if wordBreak == "keep-all":
+        return Pango.WrapMode.WORD
+    if overflowWrap in ("break-word", "anywhere") or wordBreak == "break-word":
+        return Pango.WrapMode.WORD_CHAR
+    return Pango.WrapMode.WORD
+
+
 def _gskGradientBands(
     gradient: Any, frame: Frame, count: int = 32
 ) -> list[tuple[tuple[float, float, float, float], Frame]]:
@@ -537,7 +552,7 @@ class Painter:
         layout.set_font_description(desc)
         if width > 0:
             layout.set_width(int(width * Pango.SCALE))
-        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_wrap(_pangoWrapMode(style))
 
         x = self._snap(frame.x + borderLeft + padLeft)
         y = self._snap(frame.y + borderTop + padTop)

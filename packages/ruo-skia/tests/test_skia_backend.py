@@ -46,7 +46,13 @@ from ruo_skia import (
     _transformMatrix,
     _transformOrigin,
 )
-from ruo_skia.gsk import _gskColorMatrix, _gskGradientBands, _gskMatrix, _gskShadows
+from ruo_skia.gsk import (
+    _gskColorMatrix,
+    _gskGradientBands,
+    _gskMatrix,
+    _gskShadows,
+    _pangoWrapMode,
+)
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -1019,3 +1025,20 @@ def test_gsk_matrix_conversion() -> None:
     assert rotation[1] == 1.0
     assert rotation[4] == -1.0
     assert rotation[5] == 0.0
+
+
+def test_pango_wrap_mode_matches_css_word_breaking() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Pango
+
+    assert _pangoWrapMode(Style()) == Pango.WrapMode.WORD
+    assert _pangoWrapMode(Style(wordBreak="normal")) == Pango.WrapMode.WORD
+    assert _pangoWrapMode(Style(wordBreak="keep-all")) == Pango.WrapMode.WORD
+    assert _pangoWrapMode(Style(wordBreak="break-all")) == Pango.WrapMode.CHAR
+    assert _pangoWrapMode(Style(wordBreak="break-word")) == Pango.WrapMode.WORD_CHAR
+    assert _pangoWrapMode(Style(overflowWrap="break-word")) == Pango.WrapMode.WORD_CHAR
+    assert _pangoWrapMode(Style(overflowWrap="anywhere")) == Pango.WrapMode.WORD_CHAR
+    assert _pangoWrapMode(Style(overflowWrap="normal")) == Pango.WrapMode.WORD
+    assert _pangoWrapMode(Style(hyphens="none")) == Pango.WrapMode.WORD
+    assert _pangoWrapMode(Style(hyphens="auto")) == Pango.WrapMode.WORD
