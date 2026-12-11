@@ -5,6 +5,7 @@ from __future__ import annotations
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
     Environment,
+    parseContainerQuery,
     parseCss,
     parseCssDocument,
     parseMediaQuery,
@@ -362,3 +363,85 @@ def test_root_environment_drives_media_queries() -> None:
     text = page.children[0]
     assert isinstance(text, Node)
     assert text.props["style"].color == "#FFFFFF"
+
+
+def test_parse_container_query() -> None:
+    query = parseContainerQuery("card (min-width: 400px)")
+
+    assert query is not None
+    assert query.name == "card"
+    assert query.condition.test(Size(500, 100))
+    assert not query.condition.test(Size(300, 100))
+
+
+def test_container_query_matches_size() -> None:
+    sheet = stylesheetFromCss(
+        """
+        .card { color: black; }
+        @container (min-width: 400px) { .card { color: red; } }
+        """
+    )
+
+    assert resolveStyleSheet(sheet, "card", container=Size(500, 300)).color == "red"
+    assert resolveStyleSheet(sheet, "card", container=Size(300, 300)).color == "black"
+    # Without a container the rule cannot match.
+    assert resolveStyleSheet(sheet, "card").color == "black"
+
+
+def test_container_query_name_and_inline_size() -> None:
+    sheet = stylesheetFromCss("@container card (inline-size > 400px) { .card { color: red; } }")
+
+    assert (
+        resolveStyleSheet(
+            sheet, "card", container=Size(500, 100), containerNames=frozenset({"card"})
+        ).color
+        == "red"
+    )
+    assert (
+        resolveStyleSheet(
+            sheet, "card", container=Size(500, 100), containerNames=frozenset({"other"})
+        ).color
+        is None
+    )
+    assert (
+        resolveStyleSheet(
+            sheet, "card", container=Size(300, 100), containerNames=frozenset({"card"})
+        ).color
+        is None
+    )
+
+
+def test_root_container_query_after_layout() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        size=Size(800, 600),
+        styles=stylesheetFromCss("@container (min-width: 400px) { .label { color: #FFFFFF; } }"),
+    )
+    root.render(
+        View(
+            children=[
+                View(
+                    style=Style(width=500, height=100, containerType="inline-size"),
+                    children=[Text(className="label", children=["hi"])],
+                )
+            ]
+        )
+    )
+
+    def labelColor() -> str | None:
+        page = container.children[0]
+        assert isinstance(page, Node)
+        inner = page.children[0]
+        assert isinstance(inner, Node)
+        text = inner.children[0]
+        assert isinstance(text, Node)
+        color: str | None = text.props["style"].color
+        return color
+
+    # The container frame is only known after the first layout.
+    assert labelColor() is None
+    root.setSize(Size(800, 600))
+    assert labelColor() == "#FFFFFF"

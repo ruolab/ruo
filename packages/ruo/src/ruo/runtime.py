@@ -562,8 +562,37 @@ def _hostProps(
     kind = element.type if isinstance(element.type, str) else None
     rawId = props.get("id")
     elementId = rawId if isinstance(rawId, str) else None
+    container = None
+    containerNames: set[str] = set()
+    ancestor = parentNode
+    while ancestor is not None:
+        ancestorProps = getattr(ancestor, "props", None)
+        if isinstance(ancestorProps, Mapping):
+            ancestorStyle = ancestorProps.get("style")
+            if (
+                isinstance(ancestorStyle, Style)
+                and ancestorStyle.containerType
+                and ancestorStyle.containerType != "normal"
+            ):
+                ancestorFrame = getattr(ancestor, "frame", None)
+                if ancestorFrame is not None:
+                    container = Size(ancestorFrame.width, ancestorFrame.height)
+                names = ancestorStyle.containerName
+                if isinstance(names, str):
+                    containerNames = {name.strip() for name in names.split(",") if name.strip()}
+                break
+        ancestor = getattr(ancestor, "parent", None)
     style = (
-        _elementStyle(props, styles, kind, elementId, viewport, environment)
+        _elementStyle(
+            props,
+            styles,
+            kind,
+            elementId,
+            viewport,
+            environment,
+            container,
+            frozenset(containerNames),
+        )
         if styles is not None
         else styleFromMapping(props)
     )
@@ -793,6 +822,8 @@ def _elementStyle(
     elementId: str | None = None,
     viewport: Size | None = None,
     environment: Environment | None = None,
+    container: Size | None = None,
+    containerNames: frozenset[str] = frozenset(),
 ) -> Style | None:
     className = props.get("className")
     resolved = resolveStyleSheet(
@@ -802,6 +833,8 @@ def _elementStyle(
         elementId,
         viewport,
         environment,
+        container,
+        containerNames,
     )
     style = styleFromMapping(props)
     if style is not None:
