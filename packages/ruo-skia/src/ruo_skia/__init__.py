@@ -1802,6 +1802,9 @@ class SkiaBackend:
         blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
         if filters:
             self._filterStack.append(filters)
+        if opacity < 1.0:
+            # CSS opacity is a group: draw the subtree opaque, composite once.
+            ctx.push_group()
         if blur > 0:
             ctx.push_group()
         for shadow in _parseShadows(style.boxShadow):
@@ -1828,7 +1831,7 @@ class SkiaBackend:
             ctx.clip()
         self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
         if style.backgroundColor:
-            r, g, b, a = self._cairoColor(style.backgroundColor, opacity)
+            r, g, b, a = self._cairoColor(style.backgroundColor, 1.0)
             ctx.set_source_rgba(r, g, b, a)
             ctx.fill_preserve()
         gradient = _parseGradient(style.backgroundImage)
@@ -1839,7 +1842,7 @@ class SkiaBackend:
                 self._drawInsetShadowCairo(ctx, frame, radius, shadow)
         top, right, bottom, left = self._borderEdges(style)
         if style.borderColor and max(top, right, bottom, left) > 0:
-            r, g, b, a = self._cairoColor(style.borderColor, opacity)
+            r, g, b, a = self._cairoColor(style.borderColor, 1.0)
             ctx.set_source_rgba(r, g, b, a)
             if top == right == bottom == left:
                 width = top
@@ -1901,7 +1904,7 @@ class SkiaBackend:
         outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
         if outlineWidth > 0:
             red, green, blue, alpha = self._cairoColor(
-                outlineColor or style.color or "#FAFAFA", opacity
+                outlineColor or style.color or "#FAFAFA", 1.0
             )
             ctx.set_source_rgba(red, green, blue, alpha)
             outer = outlineWidth + outlineOffset
@@ -1963,13 +1966,13 @@ class SkiaBackend:
                 )
 
         if node.kind == "Text":
-            self._drawTextCairo(ctx, node, style, frame, opacity)
+            self._drawTextCairo(ctx, node, style, frame, 1.0)
         elif node.kind == "Image":
             self._drawImageCairo(ctx, node, frame)
         elif node.kind == "TextInput":
-            self._drawTextInputCairo(ctx, node, style, frame, opacity)
+            self._drawTextInputCairo(ctx, node, style, frame, 1.0)
         elif node.kind in ("Video", "Audio", "Embed"):
-            self._drawMediaCairo(ctx, node, style, frame, opacity)
+            self._drawMediaCairo(ctx, node, style, frame, 1.0)
 
         for child in _stacked(node.children, self._style):
             self._drawNodeCairo(ctx, child)
@@ -1984,6 +1987,9 @@ class SkiaBackend:
                 ctx.set_source(group)
                 ctx.paint_with_alpha(1.0 / steps)
                 ctx.restore()
+        if opacity < 1.0:
+            ctx.pop_group_to_source()
+            ctx.paint_with_alpha(opacity)
         if filters:
             self._filterStack.pop()
         self._paintClip = previousClip
