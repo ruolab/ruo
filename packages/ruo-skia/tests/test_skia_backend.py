@@ -17,10 +17,12 @@ from ruo_skia import (
     _composeDead,
     _editText,
     _filterMatrix,
+    _focusables,
     _gradientColorAt,
     _hit,
     _interpolateDeclarations,
     _invert,
+    _nearestScope,
     _parseAnimation,
     _parseCssColor,
     _parseFilters,
@@ -29,6 +31,7 @@ from ruo_skia import (
     _parseTransforms,
     _textLines,
     _tiledStops,
+    _topScope,
     _transformMatrix,
 )
 
@@ -673,3 +676,22 @@ def test_tiled_stops_repeat_the_pattern() -> None:
     assert offsets == sorted(offsets)
     assert offsets[0] == 0.0
     assert offsets[-1] == 1.0
+
+
+def test_focus_helpers() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    panel = backend.createInstance("View", {"_focusScope": True})
+    field = backend.createInstance("TextInput", {})
+    button = backend.createInstance("Button", {"onPress": lambda: None})
+    hidden = backend.createInstance(
+        "Button", {"onPress": lambda: None, "style": Style(display="none")}
+    )
+    backend.appendChild(root, panel)
+    backend.appendChild(panel, field)
+    backend.appendChild(panel, button)
+    backend.appendChild(panel, hidden)
+
+    assert _focusables(panel) == [field, button]
+    assert _nearestScope(field) is panel
+    assert _topScope(root) is panel

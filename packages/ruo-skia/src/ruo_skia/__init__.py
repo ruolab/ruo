@@ -2997,6 +2997,47 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
     return hits
 
 
+def _focusables(node: _Node) -> list[_Node]:
+    """Nodes that can take focus, in paint order."""
+    found: list[_Node] = []
+
+    def walk(item: _Node) -> None:
+        style = item.props.get("style")
+        if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
+            return
+        if item.kind == "TextInput" or callable(item.props.get("onPress")):
+            found.append(item)
+        children = [child for child in item.children if isinstance(child, _Node)]
+        children.sort(key=_zIndex)
+        for child in children:
+            walk(child)
+
+    walk(node)
+    return found
+
+
+def _nearestScope(node: _Node) -> _Node | None:
+    """The closest focus scope containing *node*."""
+    item: _Node | None = node
+    while item is not None:
+        if item.props.get("_focusScope"):
+            return item
+        item = item.parent
+    return None
+
+
+def _topScope(node: _Node) -> _Node | None:
+    """The last focus scope in paint order (the topmost dialog)."""
+    found: _Node | None = node if node.props.get("_focusScope") else None
+    children = [child for child in node.children if isinstance(child, _Node)]
+    children.sort(key=_zIndex)
+    for child in children:
+        nested = _topScope(child)
+        if nested is not None:
+            found = nested
+    return found
+
+
 def run(
     app: Element | Callable[[], Element],
     *,
@@ -3020,6 +3061,7 @@ def run(
         "w": width,
         "h": height,
         "scroll": 0.0,
+        "focusScope": None,
     }
 
     def mount() -> None:
@@ -3094,6 +3136,7 @@ def run(
             root = state["root"]
             if root is not None:
                 root.flush()
+            syncFocus()
             pumpAnimations()
             requestRedraw()
 
@@ -3179,6 +3222,49 @@ def run(
                 setScroll(state["scroll"])
                 requestRedraw()
 
+        def focusNode(target: _Node | None) -> None:
+            previous = state.get("focused")
+            stopCaret()
+            if isinstance(previous, _Node) and previous is not target:
+                previous.props["_focused"] = False
+                backend.invalidate(previous)
+                if callable(previous.props.get("onFocus")):
+                    previous.props["onFocus"](False)
+            if isinstance(target, _Node):
+                target.props["_focused"] = True
+                target.props["_caretIndex"] = len(str(target.props.get("value", "")))
+                backend.invalidate(target)
+                if callable(target.props.get("onFocus")):
+                    target.props["onFocus"](True)
+                if target.kind == "TextInput":
+                    startCaret(target)
+            state["focused"] = target
+
+        def syncFocus() -> None:
+            """Enter the topmost dialog scope, keep focus inside, restore on close."""
+            node = state["node"]
+            if node is None:
+                return
+            scope = _topScope(node)
+            current = state.get("focusScope")
+            if scope is None:
+                if current is not None:
+                    previous = current.get("previous")
+                    state["focusScope"] = None
+                    if isinstance(previous, _Node):
+                        focusNode(previous)
+                return
+            focused = state.get("focused")
+            if current is None or current.get("node") is not scope:
+                state["focusScope"] = {"node": scope, "previous": focused}
+                items = _focusables(scope)
+                if items:
+                    focusNode(items[0])
+            elif not isinstance(focused, _Node) or _nearestScope(focused) is not scope:
+                items = _focusables(scope)
+                if items:
+                    focusNode(items[0])
+
         def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
@@ -3190,21 +3276,7 @@ def run(
                 if item.kind == "TextInput":
                     focused = item
                     break
-            prev = state.get("focused")
-            stopCaret()
-            if isinstance(prev, _Node):
-                prev.props["_focused"] = False
-                backend.invalidate(prev)
-                if callable(prev.props.get("onFocus")):
-                    prev.props["onFocus"](False)
-            if isinstance(focused, _Node):
-                focused.props["_focused"] = True
-                focused.props["_caretIndex"] = len(str(focused.props.get("value", "")))
-                backend.invalidate(focused)
-                if callable(focused.props.get("onFocus")):
-                    focused.props["onFocus"](True)
-                startCaret(focused)
-            state["focused"] = focused
+            focusNode(focused)
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
@@ -3215,6 +3287,29 @@ def run(
 
         def onKey(_controller: Any, keyval: int, _keycode: int, modifiers: int) -> bool:
             focused = state["focused"]
+            if keyval == Gdk.KEY_Tab:
+                scope = _nearestScope(focused) if isinstance(focused, _Node) else None
+                if scope is None and state["node"] is not None:
+                    scope = _topScope(state["node"])
+                if scope is not None:
+                    items = _focusables(scope)
+                    if items:
+                        index = next(
+                            (position for position, item in enumerate(items) if item is focused),
+                            -1,
+                        )
+                        step = -1 if modifiers & Gdk.ModifierType.SHIFT_MASK else 1
+                        focusNode(items[(index + step) % len(items)])
+                        requestRedraw()
+                        return True
+            if keyval == Gdk.KEY_Escape:
+                scope = _nearestScope(focused) if isinstance(focused, _Node) else None
+                if scope is None and state["node"] is not None:
+                    scope = _topScope(state["node"])
+                handler = scope.props.get("_onClose") if scope is not None else None
+                if callable(handler):
+                    dispatch(handler)
+                    return True
             if not isinstance(focused, _Node) or focused.kind != "TextInput":
                 page = max(state["h"] * 0.9, 1)
                 if keyval == Gdk.KEY_Page_Down:
