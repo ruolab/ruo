@@ -49,9 +49,12 @@ from ruo_skia import (
     _transitionDuration,
 )
 from ruo_skia.gsk import (
+    _KEY_BACKSPACE,
+    _KEY_LEFT,
     _borderEdges,
     _byteToChar,
     _charToByte,
+    _editInput,
     _focusOrder,
     _gskColorMatrix,
     _gskGradientBands,
@@ -1403,3 +1406,56 @@ def test_text_lines_white_space_variants() -> None:
     ]
     assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre")) == ["a  b"]
     assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre-wrap")) == ["a  b"]
+
+
+def test_edit_input_behaves_like_an_html_field() -> None:
+    backend = SkiaBackend()
+    changes: list[str] = []
+    node = backend.createInstance("TextInput", {"value": "hello", "onChange": changes.append})
+
+    def edit(
+        keyval: int, shift: bool = False, shortcut: bool = False, text: str = "", **kwargs: Any
+    ) -> bool:
+        handled = _editInput(node, keyval, shift, shortcut, text, **kwargs)
+        if changes:
+            node.props["value"] = changes[-1]
+        return handled
+
+    # Typing inserts at the caret (which starts at the end).
+    assert edit(ord("!"), text="!")
+    assert changes[-1] == "hello!"
+
+    # Backspace removes the character before the caret.
+    assert edit(_KEY_BACKSPACE)
+    assert changes[-1] == "hello"
+
+    # Left moves the caret, Shift+Left extends the selection.
+    assert edit(_KEY_LEFT)
+    assert node.props["_caretIndex"] == 4
+    assert edit(_KEY_LEFT, shift=True)
+    assert (node.props["_selectionAnchor"], node.props["_caretIndex"]) == (4, 3)
+
+    # Typing replaces the selected range ("l" at index 3).
+    assert edit(ord("x"), text="x")
+    assert changes[-1] == "helxo"
+
+    # Ctrl+A selects everything, Ctrl+C copies it.
+    copied: list[str] = []
+    assert edit(ord("a"), shortcut=True, setClipboard=copied.append)
+    assert (node.props["_selectionAnchor"], node.props["_caretIndex"]) == (0, 5)
+    assert edit(ord("c"), shortcut=True, setClipboard=copied.append)
+    assert copied == ["helxo"]
+
+    # Ctrl+X cuts the selection.
+    assert edit(ord("x"), shortcut=True, setClipboard=copied.append)
+    assert copied == ["helxo", "helxo"]
+    assert changes[-1] == ""
+
+    # Ctrl+V pastes at the caret, replacing any selection.
+    assert edit(
+        ord("v"),
+        shortcut=True,
+        readClipboard=lambda callback: callback("world"),
+    )
+    assert changes[-1] == "world"
+    assert node.props["_caretIndex"] == 5

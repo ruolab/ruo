@@ -864,10 +864,13 @@ class Painter:
                         continue
                     x1 = layout.index_to_pos(_charToByte(display, start)).x / Pango.SCALE
                     x2 = layout.index_to_pos(_charToByte(display, end)).x / Pango.SCALE
+                    # Line extents are baseline-relative: take the line top
+                    # from the layout position instead.
+                    lineTop = layout.index_to_pos(line.get_start_index()).y / Pango.SCALE
                     _ink, logical = line.get_pixel_extents()
                     snapshot.append_color(
                         _rgba("#7C5CFF", 0.35),
-                        self._rect(x + x1, y + logical.y, max(x2 - x1, 1.0), logical.height),
+                        self._rect(x + x1, y + lineTop, max(x2 - x1, 1.0), logical.height),
                     )
         snapshot.translate(Graphene.Point().init(x, y))
         snapshot.append_layout(layout, _rgba(color))
@@ -1134,6 +1137,127 @@ def _focusOrder(node: Any) -> list[Any]:
         key=lambda item: _tabIndex(item) or 0,
     )
     return [*positive, *(item for item in found if (_tabIndex(item) or 0) <= 0)]
+
+
+# X11/GDK keysyms the input editor understands (stable values, no gi needed).
+_KEY_LEFT = 0xFF51
+_KEY_RIGHT = 0xFF53
+_KEY_HOME = 0xFF50
+_KEY_END = 0xFF57
+_KEY_BACKSPACE = 0xFF08
+_KEY_DELETE = 0xFFFF
+_KEY_RETURN = 0xFF0D
+_KEY_KP_ENTER = 0xFF8D
+_KEY_ESCAPE = 0xFF1B
+
+
+def _editInput(
+    node: Any,
+    keyval: int,
+    shift: bool = False,
+    shortcut: bool = False,
+    text: str = "",
+    setClipboard: Callable[[str], None] | None = None,
+    readClipboard: Callable[[Callable[[str], None]], None] | None = None,
+) -> bool:
+    """Apply a key event to a TextInput node like an HTML input.
+
+    *text* is the character produced by the key. Mutates the node's internal
+    props (caret, selection) and calls its ``onChange``/``onSubmit`` handlers.
+    Returns whether the key was consumed.
+    """
+    handler = node.props.get("onChange")
+    value = str(node.props.get("value", ""))
+    length = len(value)
+    caret = max(0, min(int(node.props.get("_caretIndex", length)), length))
+    anchor = max(0, min(int(node.props.get("_selectionAnchor", caret)), length))
+    lower, upper = min(anchor, caret), max(anchor, caret)
+    multiline = _inputMultiline(node)
+    node.props["_caret"] = True
+
+    def apply(newValue: str, newCaret: int) -> None:
+        node.props["_caretIndex"] = newCaret
+        node.props["_selectionAnchor"] = newCaret
+        node.props["_caret"] = True
+        if newValue != value and callable(handler):
+            handler(newValue)
+
+    if shortcut and keyval in (ord("a"), ord("A")):
+        node.props["_selectionAnchor"] = 0
+        node.props["_caretIndex"] = length
+        return True
+    if shortcut and keyval in (ord("c"), ord("C"), ord("x"), ord("X")):
+        selected = value[lower:upper]
+        if selected and setClipboard is not None:
+            setClipboard(selected)
+        if keyval in (ord("x"), ord("X")) and selected:
+            apply(value[:lower] + value[upper:], lower)
+        return True
+    if shortcut and keyval in (ord("v"), ord("V")):
+        if readClipboard is None:
+            return True
+
+        def pasted(pastedText: str) -> None:
+            if not pastedText:
+                return
+            if not multiline:
+                pastedText = " ".join(pastedText.splitlines())
+            current = str(node.props.get("value", ""))
+            caretNow = max(0, min(int(node.props.get("_caretIndex", len(current))), len(current)))
+            anchorNow = max(0, min(int(node.props.get("_selectionAnchor", caretNow)), len(current)))
+            start, end = min(anchorNow, caretNow), max(anchorNow, caretNow)
+            newValue = current[:start] + pastedText + current[end:]
+            node.props["_caretIndex"] = start + len(pastedText)
+            node.props["_selectionAnchor"] = start + len(pastedText)
+            node.props["_caret"] = True
+            if callable(handler):
+                handler(newValue)
+
+        readClipboard(pasted)
+        return True
+    if keyval in (_KEY_LEFT, _KEY_RIGHT, _KEY_HOME, _KEY_END):
+        if keyval == _KEY_LEFT:
+            target = lower if (lower != upper and not shift) else max(caret - 1, 0)
+        elif keyval == _KEY_RIGHT:
+            target = upper if (lower != upper and not shift) else min(caret + 1, length)
+        elif keyval == _KEY_HOME:
+            target = 0
+        else:
+            target = length
+        node.props["_caretIndex"] = target
+        if not shift:
+            node.props["_selectionAnchor"] = target
+        return True
+    if keyval in (_KEY_RETURN, _KEY_KP_ENTER):
+        if not multiline:
+            submit = node.props.get("onSubmit")
+            if callable(submit):
+                submit()
+                return True
+            return False
+        if callable(handler):
+            apply(value[:lower] + "\n" + value[upper:], lower + 1)
+        return True
+    if keyval == _KEY_ESCAPE:
+        return False
+    if not callable(handler):
+        return False
+    if keyval == _KEY_BACKSPACE:
+        if lower != upper:
+            apply(value[:lower] + value[upper:], lower)
+        elif caret > 0:
+            apply(value[: caret - 1] + value[caret:], caret - 1)
+        return True
+    if keyval == _KEY_DELETE:
+        if lower != upper:
+            apply(value[:lower] + value[upper:], lower)
+        elif caret < length:
+            apply(value[:caret] + value[caret + 1 :], caret)
+        return True
+    if shortcut or not text or ord(text[0]) < 32:
+        return False
+    apply(value[:lower] + text + value[upper:], lower + len(text))
+    return True
 
 
 def _textSelectable(node: Any | None) -> TypeGuard[Any]:
@@ -1468,121 +1592,32 @@ def run(
             focused = state.get("focused")
             if focused is None or focused.kind != "TextInput":
                 return False
-            focused.props["_caret"] = True
-            multiline = _inputMultiline(focused)
-            handler = focused.props.get("onChange")
-            value = str(focused.props.get("value", ""))
-            length = len(value)
-            caret = max(0, min(int(focused.props.get("_caretIndex", length)), length))
-            anchor = max(0, min(int(focused.props.get("_selectionAnchor", caret)), length))
-            lower, upper = min(anchor, caret), max(anchor, caret)
-            shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
-            shortcut = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+            display = Gdk.Display.get_default()
+            clipboard = display.get_clipboard() if display is not None else None
 
-            def apply(newValue: str, newCaret: int) -> None:
-                focused.props["_caretIndex"] = newCaret
-                focused.props["_selectionAnchor"] = newCaret
-                focused.props["_caret"] = True
-                if newValue != value and callable(handler):
-                    handler(newValue)
-
-            def board() -> Any:
-                display = Gdk.Display.get_default()
-                return display.get_clipboard() if display is not None else None
-
-            if shortcut and keyval in (Gdk.KEY_a, Gdk.KEY_A):
-                focused.props["_selectionAnchor"] = 0
-                focused.props["_caretIndex"] = length
-                view.queue_draw()
-                return True
-            if shortcut and keyval in (Gdk.KEY_c, Gdk.KEY_C, Gdk.KEY_x, Gdk.KEY_X):
-                selected = value[lower:upper]
-                clipboard = board()
-                if selected and clipboard is not None:
-                    clipboard.set_text(selected)
-                if keyval in (Gdk.KEY_x, Gdk.KEY_X) and selected:
-                    apply(value[:lower] + value[upper:], lower)
-                view.queue_draw()
-                return True
-            if shortcut and keyval in (Gdk.KEY_v, Gdk.KEY_V):
-                clipboard = board()
-                pasteTarget: Any = focused
-
-                def pasted(source: Any, result: Any) -> None:
-                    try:
-                        text = source.read_text_finish(result)
-                    except Exception:
-                        return
-                    if not text or id(state.get("focused")) != id(pasteTarget):
-                        return
-                    if not multiline:
-                        text = " ".join(text.splitlines())
-                    current = str(pasteTarget.props.get("value", ""))
-                    start = min(lower, len(current))
-                    end = min(upper, len(current))
-                    newValue = current[:start] + text + current[end:]
-                    pasteTarget.props["_caretIndex"] = start + len(text)
-                    pasteTarget.props["_selectionAnchor"] = start + len(text)
-                    pasteTarget.props["_caret"] = True
-                    if callable(handler):
-                        handler(newValue)
-                    view.queue_draw()
+            def readClipboard(callback: Callable[[str], None]) -> None:
+                def done(source: Any, result: Any) -> None:
+                    with contextlib.suppress(Exception):
+                        callback(source.read_text_finish(result))
 
                 if clipboard is not None:
-                    clipboard.read_text_async(None, pasted)
-                return True
-            if keyval in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Home, Gdk.KEY_End):
-                if keyval == Gdk.KEY_Left:
-                    target = lower if (lower != upper and not shift) else max(caret - 1, 0)
-                elif keyval == Gdk.KEY_Right:
-                    target = upper if (lower != upper and not shift) else min(caret + 1, length)
-                elif keyval == Gdk.KEY_Home:
-                    target = 0
-                else:
-                    target = length
-                focused.props["_caretIndex"] = target
-                if not shift:
-                    focused.props["_selectionAnchor"] = target
-                view.queue_draw()
-                return True
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not multiline:
-                submit = focused.props.get("onSubmit")
-                if callable(submit):
-                    submit()
-                    return True
-                return False
-            if keyval == Gdk.KEY_Escape:
-                return False
-            if not callable(handler):
-                return False
-            if keyval == Gdk.KEY_BackSpace:
-                if lower != upper:
-                    apply(value[:lower] + value[upper:], lower)
-                elif caret > 0:
-                    apply(value[: caret - 1] + value[caret:], caret - 1)
-                view.queue_draw()
-                return True
-            if keyval == Gdk.KEY_Delete:
-                if lower != upper:
-                    apply(value[:lower] + value[upper:], lower)
-                elif caret < length:
-                    apply(value[:caret] + value[caret + 1 :], caret)
-                view.queue_draw()
-                return True
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and multiline:
-                apply(value[:lower] + "\n" + value[upper:], lower + 1)
-                view.queue_draw()
-                return True
-            if shortcut:
-                return False
+                    clipboard.read_text_async(None, done)
+
             uni = Gdk.keyval_to_unicode(keyval)
-            if not uni or uni < 32:
-                return False
-            apply(value[:lower] + chr(uni) + value[upper:], lower + 1)
-            view.queue_draw()
-            return True
-            view.queue_draw()
-            return True
+            handled = _editInput(
+                focused,
+                keyval,
+                shift=bool(mods & Gdk.ModifierType.SHIFT_MASK),
+                shortcut=bool(
+                    mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK)
+                ),
+                text=chr(uni) if uni else "",
+                setClipboard=clipboard.set_text if clipboard is not None else None,
+                readClipboard=readClipboard,
+            )
+            if handled:
+                view.queue_draw()
+            return handled
 
         def onMotion(controller: Any, x: float, y: float) -> None:
             node = state["node"]
