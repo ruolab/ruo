@@ -81,6 +81,42 @@ def test_gsk_scrollbar_thickness_is_thin(monkeypatch: pytest.MonkeyPatch) -> Non
     assert horizontal.track.height == 4
 
 
+def test_gsk_scrollbar_radius_uses_rounded_rect_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("gi")
+
+    import gi.repository
+
+    from ruo_skia import gsk
+
+    class FakeRoundedRect:
+        radius: float | None = None
+
+        def init_from_rect(self, _rect: Any, radius: float) -> None:
+            self.radius = radius
+
+        def init(self, *args: Any) -> None:
+            raise AssertionError("Gsk.RoundedRect.init needs 6 args; use init_from_rect")
+
+    class FakeGsk:
+        RoundedRect = FakeRoundedRect
+
+    monkeypatch.setattr(gi.repository, "Gsk", FakeGsk, raising=False)
+    monkeypatch.setattr(gsk, "_rgba", lambda value, opacity=1.0: (value, opacity))
+    pushed: list[float] = []
+    snapshot = SimpleNamespace(
+        append_color=lambda *_args: None,
+        push_rounded_clip=lambda rounded: pushed.append(rounded.radius),
+        pop=lambda: None,
+    )
+    painter = gsk.Painter.__new__(gsk.Painter)
+    monkeypatch.setattr(painter, "_rect", lambda *args: args)
+    bar = Scrollbar(axis="y", track=Frame(0, 0, 4, 100), thumb=Frame(0, 0, 4, 40))
+
+    painter._bar(snapshot, bar, Style(scrollbarRadius=2))
+
+    assert pushed == [2, 2]
+
+
 def test_scrollbar_width_color_and_radius_customization() -> None:
     assert _scrollbarThickness(Style(scrollbarWidth="thin")) == 4
     assert _scrollbarThickness(Style(scrollbarWidth="auto")) == 8

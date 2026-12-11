@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ruo import Canvas, Root, Scene, StyleSheet, Text, View
 from ruo.canvas import renderCanvasSvg, renderSceneSvg
 from ruo.layout import Size
@@ -50,8 +52,7 @@ def test_scene_minimal_3d() -> None:
 
 
 def test_canvas_scene_render_svg_png_pixels() -> None:
-    pytest_skia = __import__("pytest")
-    pytest_skia.importorskip("skia")
+    pytest.importorskip("skia")
     backend = SkiaBackend()
     node = backend.createInstance("View", {})
     root = Root(backend, node, size=Size(320, 240), styles=StyleSheet({}))
@@ -78,6 +79,7 @@ def test_canvas_scene_render_svg_png_pixels() -> None:
 
 
 def test_text_can_nest_and_paint_like_view() -> None:
+    pytest.importorskip("skia")
     backend = SkiaBackend()
     node = backend.createInstance("View", {})
     root = Root(backend, node, size=Size(320, 240), styles=StyleSheet({}))

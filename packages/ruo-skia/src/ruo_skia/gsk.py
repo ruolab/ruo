@@ -235,7 +235,7 @@ class Painter:
 
             rounded = Gsk.RoundedRect()
             radius = min(customRadius, min(frame.width, frame.height) / 2)
-            rounded.init(rect, radius, radius)
+            rounded.init_from_rect(rect, radius)
             snapshot.push_rounded_clip(rounded)
             snapshot.append_color(renderedColor, rect)
             snapshot.pop()
