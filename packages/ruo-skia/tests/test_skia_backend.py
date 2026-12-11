@@ -31,6 +31,7 @@ from ruo_skia import (
     _parseShadows,
     _parseTransforms,
     _scrollbar,
+    _stickyOffset,
     _textLines,
     _tiledStops,
     _topScope,
@@ -803,3 +804,54 @@ def test_gsk_color_matrix_helper() -> None:
     assert flat[0] == -1.0
     assert flat[5] == -1.0
     assert offset == [1.0, 1.0, 1.0, 0.0]
+
+
+def test_sticky_offset_math() -> None:
+    frame = Frame(0, 50, 100, 20)
+    containing = Frame(0, 0, 100, 200)
+    viewport = Frame(0, 0, 100, 100)
+
+    # Above the scrollport: pushed down by the missing amount.
+    assert _stickyOffset(frame, containing, 0, 60, top=0, viewport=viewport) == (0.0, 10.0)
+    # The containing block bottom wins over the sticky inset.
+    assert _stickyOffset(
+        Frame(0, 40, 100, 20), Frame(0, 0, 100, 70), 0, 60, top=0, viewport=viewport
+    ) == (
+        0.0,
+        10.0,
+    )
+    # Sticky footer: pulled up to stay above the bottom edge.
+    assert _stickyOffset(Frame(0, 90, 100, 20), containing, 0, 0, bottom=0, viewport=viewport) == (
+        0.0,
+        -10.0,
+    )
+    # Already visible: no offset.
+    assert _stickyOffset(Frame(0, 10, 100, 20), containing, 0, 0, top=0, viewport=viewport) == (
+        0.0,
+        0.0,
+    )
+
+
+def test_sticky_offset_horizontal() -> None:
+    frame = Frame(10, 0, 20, 20)
+    containing = Frame(0, 0, 200, 20)
+    viewport = Frame(0, 0, 100, 20)
+
+    assert _stickyOffset(frame, containing, 50, 0, left=0, viewport=viewport) == (40.0, 0.0)
+
+
+def test_hit_testing_follows_sticky_offset() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance(
+        "View", {"style": Style(width=100, height=300, overflow="scroll")}
+    )
+    sticky = backend.createInstance(
+        "View", {"style": Style(position="sticky", top=0, width=100, height=20)}
+    )
+    backend.appendChild(root, sticky)
+    backend.setFrame(root, Frame(0, 0, 100, 300))
+    backend.setFrame(sticky, Frame(0, 50, 100, 20))
+    root.scrollY = 100
+
+    assert sticky in _hit(root, 50, 10)
+    assert sticky not in _hit(root, 50, 250)

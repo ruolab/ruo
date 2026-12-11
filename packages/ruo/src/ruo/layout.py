@@ -668,7 +668,7 @@ class _Engine:
     def _applyRelativeOffset(self, box: Box, availW: float, availH: float) -> None:
         """Offset a box visually without moving its siblings (CSS relative)."""
         style = box.style
-        if style.position in ("absolute", "fixed"):
+        if style.position in ("absolute", "fixed", "sticky"):
             return
         left = self._len(style.left, availW)
         right = self._len(style.right, availW)
