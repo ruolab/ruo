@@ -92,7 +92,10 @@ Si `git pull --ff-only` échoue parce que des changements locaux sont présents,
 ### PR / commits récents
 
 ```text
-f31b880 fix(css): parse gap shorthand                  #84
+5a960d6 docs: update rendering continuity and gap inventory   #86
+3c7c6de feat(render): responsive vector rendering and text selection #86
+c654946 docs: add continuity and gap inventory         #85
+f31b880 fix(css): parse gap shorthand                  #84                  #84
 8c0d272 feat(render): vector SVG output                #83
 1b3fa19 feat(toga): map user-select to native labels   #82
 963bc9a feat(css): per-side border widths and colors   #81
@@ -159,7 +162,7 @@ git status --short
 ### Dernier résultat avant cette documentation
 
 ```text
-307 passed
+308 passed
 Success: no issues found in 45 source files
 61 files already formatted
 All checks passed!       # Ruff check excluant __init__.py local F401/E722
