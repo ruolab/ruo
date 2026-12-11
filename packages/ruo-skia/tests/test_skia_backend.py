@@ -14,6 +14,7 @@ from ruo_skia import (
     SkiaBackend,
     _applyColorMatrix,
     _applyPoint,
+    _backdropRegion,
     _composeDead,
     _editText,
     _filterMatrix,
@@ -754,3 +755,13 @@ def test_text_lines_breaks_at_hyphens() -> None:
         "bbb",
     ]
     assert _textLines("aaa\u00adbbb", 40, fakeMeasure, Style(hyphens="none")) == ["aaa\u00adbbb"]
+
+
+def test_backdrop_region_clips_to_viewport_and_damage() -> None:
+    frame = Frame(20, 30, 100, 50)
+    viewport = Frame(0, 0, 200, 100)
+
+    assert _backdropRegion(frame, viewport) == Frame(20, 30, 100, 50)
+    assert _backdropRegion(Frame(-10, -10, 30, 30), viewport) == Frame(0, 0, 20, 20)
+    assert _backdropRegion(Frame(300, 0, 10, 10), viewport) is None
+    assert _backdropRegion(frame, viewport, Frame(50, 0, 40, 100)) == Frame(50, 30, 40, 50)
