@@ -14,7 +14,13 @@ from typing import Any
 
 from ruo import Element, Root, Style
 from ruo.layout import Frame, Size
-from ruo_skia import _fontSize, _parseFilters, _parseGradient, _parseTransforms
+from ruo_skia import (
+    _filterMatrix,
+    _fontSize,
+    _parseFilters,
+    _parseGradient,
+    _parseTransforms,
+)
 
 __all__ = ["run"]
 
@@ -74,6 +80,24 @@ def _gskGradientBands(
             band = Frame(frame.x, start + offset, frame.width, step + 0.5)
         bands.append((color, band))
     return bands
+
+
+def _gskShadows(value: Any) -> list[tuple[float, float, float, str]]:
+    """(offsetX, offsetY, blur radius, color) for outer shadows."""
+    from ruo_skia import _parseShadows
+
+    return [
+        (shadow.offsetX, shadow.offsetY, max(shadow.blur / 2, 0.0), shadow.color)
+        for shadow in _parseShadows(value)
+        if not shadow.inset
+    ]
+
+
+def _gskColorMatrix(matrix: tuple[float, ...]) -> tuple[list[float], list[float]]:
+    """(4x4 row-major matrix, rgba offset) from a 4x5 color matrix."""
+    rows = [[matrix[row * 5 + column] for column in range(4)] for row in range(4)]
+    offset = [matrix[row * 5 + 4] for row in range(4)]
+    return [value for row in rows for value in row], offset
 
 
 def _rgbaColor(color: tuple[float, float, float, float]) -> Any:
@@ -178,6 +202,45 @@ class Painter:
                 )
                 snapshot.push_clip(band)
                 pushed.append("clip")
+
+            filterMatrix = _filterMatrix(_parseFilters(style.filter))
+            if filterMatrix is not None and hasattr(snapshot, "push_color_matrix"):
+                try:
+                    from gi.repository import Graphene
+
+                    flat, offset = _gskColorMatrix(filterMatrix)
+                    snapshot.push_color_matrix(
+                        Graphene.Matrix().init_from_float(flat),
+                        Graphene.Vec4().init(*offset),
+                    )
+                    pushed.append("color-matrix")
+                except Exception:
+                    pass
+
+            shadows = _gskShadows(style.boxShadow)
+            if shadows and hasattr(snapshot, "push_shadow"):
+                pushedShadow = False
+                try:
+                    from gi.repository import Graphene, Gsk
+
+                    boxes = []
+                    for offsetX, offsetY, radius, colorText in shadows:
+                        shadow = Gsk.Shadow()
+                        shadow.offset = Graphene.Point().init(offsetX, offsetY)
+                        shadow.color = _rgba(colorText)
+                        shadow.radius = radius
+                        boxes.append(shadow)
+                    try:
+                        snapshot.push_shadow(boxes)
+                    except TypeError:
+                        snapshot.push_shadow(boxes[0], len(boxes))
+                    pushedShadow = True
+                    snapshot.append_color(_rgba("#FFFFFF"), rect)
+                except Exception:
+                    pass
+                finally:
+                    if pushedShadow:
+                        snapshot.pop()
 
             if style.backgroundColor:
                 snapshot.append_color(_rgba(style.backgroundColor), rect)
