@@ -102,6 +102,8 @@ STYLE_ALIASES = {
     "margin-left": "marginLeft",
     "overflow-x": "overflowX",
     "overflow-y": "overflowY",
+    "scroll-snap-type": "scrollSnapType",
+    "scroll-snap-align": "scrollSnapAlign",
     "pointer-events": "pointerEvents",
     "user-select": "userSelect",
     "box-sizing": "boxSizing",

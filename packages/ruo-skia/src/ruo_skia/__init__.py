@@ -732,6 +732,39 @@ class SkiaBackend:
         self._invalidate(self._paintBounds(node))
         return True
 
+    def snapScroll(self, node: _Node) -> bool:
+        """Snap a container's scroll offset to its children's snap points."""
+        style = self._style(node)
+        snapType = (style.scrollSnapType or "").lower()
+        if not snapType or snapType == "none":
+            return False
+        children = [
+            (child.frame, self._style(child).scrollSnapAlign)
+            for child in node.children
+            if isinstance(child, _Node)
+        ]
+        content = self._contentExtent(node)
+        maxX = max(content.width - node.frame.width, 0.0)
+        maxY = max(content.height - node.frame.height, 0.0)
+        changed = False
+        if "x" in snapType or "inline" in snapType:
+            threshold = None if "mandatory" in snapType else node.frame.width / 3
+            newX = _snapOffset(node.scrollX, _snapTargets(node.frame, children, "x"), threshold)
+            newX = min(max(newX, 0.0), maxX)
+            if newX != node.scrollX:
+                node.scrollX = newX
+                changed = True
+        if "y" in snapType or "block" in snapType or "mandatory" in snapType:
+            threshold = None if "mandatory" in snapType else node.frame.height / 3
+            newY = _snapOffset(node.scrollY, _snapTargets(node.frame, children, "y"), threshold)
+            newY = min(max(newY, 0.0), maxY)
+            if newY != node.scrollY:
+                node.scrollY = newY
+                changed = True
+        if changed:
+            self._invalidate(self._paintBounds(node))
+        return changed
+
     def setDocumentExtent(self, extent: Size) -> None:
         """Tell the painter the full content size, for the document scrollbar."""
         if extent == self._documentExtent:
@@ -3544,6 +3577,43 @@ def _objectFitRect(
     )
 
 
+def _snapOffset(offset: float, targets: list[float], threshold: float | None = None) -> float:
+    """Snap *offset* to the nearest target, always or within *threshold*."""
+    if not targets:
+        return offset
+    nearest = min(targets, key=lambda target: abs(target - offset))
+    if threshold is not None and abs(nearest - offset) > threshold:
+        return offset
+    return nearest
+
+
+def _snapTargets(
+    container: Frame,
+    children: list[tuple[Frame, str | None]],
+    axis: str = "y",
+) -> list[float]:
+    """Scroll offsets that align children with the container's snap edges."""
+    start = container.y if axis == "y" else container.x
+    size = container.height if axis == "y" else container.width
+    targets: list[float] = []
+    for frame, align in children:
+        if not align:
+            continue
+        tokens = align.lower().split()
+        value = tokens[0] if tokens else "start"
+        if axis == "x" and len(tokens) > 1:
+            value = tokens[1]
+        childStart = frame.y if axis == "y" else frame.x
+        childSize = frame.height if axis == "y" else frame.width
+        if value == "center":
+            targets.append(childStart + childSize / 2 - size / 2 - start)
+        elif value == "end":
+            targets.append(childStart + childSize - size - start)
+        else:
+            targets.append(childStart - start)
+    return targets
+
+
 def _backdropRegion(frame: Frame, viewport: Frame, clip: Frame | None = None) -> Frame | None:
     """The visible part of a node's backdrop, in device coordinates."""
     region = _clipped(frame, viewport)
@@ -3845,6 +3915,23 @@ def run(
                 updateHoverAt(*pointer)
             requestRedraw()
 
+        snap: dict[str, Any] = {"id": 0, "node": None}
+
+        def scheduleSnap(node: _Node) -> None:
+            """Snap a container after the wheel has settled."""
+            if snap["id"]:
+                GLib.source_remove(snap["id"])
+            snap["node"] = node
+
+            def applySnap() -> bool:
+                snap["id"] = 0
+                target = snap["node"]
+                if isinstance(target, _Node) and backend.snapScroll(target):
+                    requestRedraw()
+                return False
+
+            snap["id"] = GLib.timeout_add(140, applySnap)
+
         caret = {"id": 0, "on": True}
 
         def stopCaret() -> None:
@@ -4115,6 +4202,7 @@ def run(
                     if not (stepX or stepY):
                         continue
                     if backend.scrollBy(item, stepX, stepY):
+                        scheduleSnap(item)
                         updateHoverAt(*pointer)
                         requestRedraw()
                         return True
