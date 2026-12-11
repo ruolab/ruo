@@ -29,6 +29,7 @@ from ruo_skia import (
     _parseGradient,
     _parseShadows,
     _parseTransforms,
+    _scrollbar,
     _textLines,
     _tiledStops,
     _topScope,
@@ -695,3 +696,30 @@ def test_focus_helpers() -> None:
     assert _focusables(panel) == [field, button]
     assert _nearestScope(field) is panel
     assert _topScope(root) is panel
+
+
+def test_scrollbar_is_none_when_content_fits() -> None:
+    assert _scrollbar(Frame(0, 0, 8, 100), 80, 100, 0) is None
+
+
+def test_scrollbar_thumb_geometry() -> None:
+    bar = _scrollbar(Frame(0, 0, 8, 100), 400, 100, 0)
+    assert bar is not None
+    assert bar.thumb == Frame(0, 0, 8, 25)
+
+    middle = _scrollbar(Frame(0, 0, 8, 100), 400, 100, 150)
+    assert middle is not None
+    assert middle.thumb.y == pytest.approx(37.5)
+
+    end = _scrollbar(Frame(0, 0, 8, 100), 400, 100, 300)
+    assert end is not None
+    assert end.thumb.y == pytest.approx(75)
+
+
+def test_scrollbar_minimum_thumb_and_horizontal() -> None:
+    bar = _scrollbar(Frame(10, 20, 100, 8), 100_000, 100, 0, "x")
+
+    assert bar is not None
+    assert bar.axis == "x"
+    assert bar.thumb.width == 24
+    assert bar.thumb.x == 10

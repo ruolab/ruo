@@ -351,6 +351,8 @@ class SkiaBackend:
         self._fullDamage = True
         self._paintClip: Frame | None = None
         self._scrollY = 0.0
+        self._documentExtent = Size(0, 0)
+        self._lastViewport: tuple[float, float] = (0, 0)
         self._animations: dict[int, dict[str, _Animation]] = {}
         self._animated: dict[int, dict[str, Any]] = {}
         self._filterStack: list[list[Filter]] = []
@@ -567,12 +569,14 @@ class SkiaBackend:
         """Render the tree to PNG bytes at *scale* device pixels per CSS pixel."""
         scale = max(float(scale), 0.5)
         self._scale = scale
+        self._lastViewport = (width, height)
         if skia is not None:
             surface = skia.Surface(int(width * scale), int(height * scale))
             canvas = surface.getCanvas()
             canvas.scale(scale, scale)
             canvas.clear(self._skColor("#09090B"))
             self._drawNode(canvas, node)
+            self._drawDocumentScrollbarSkia(canvas, width, height)
             image = surface.makeImageSnapshot()
             data = image.encodeToData()
             if data is None:
@@ -609,6 +613,7 @@ class SkiaBackend:
 
         scale = max(float(scale), 0.5)
         self._scale = scale
+        self._lastViewport = (width, height)
         pixelWidth = max(int(width * scale), 1)
         pixelHeight = max(int(height * scale), 1)
         if self._surface is None or self._surfaceSize != (pixelWidth, pixelHeight):
@@ -629,6 +634,7 @@ class SkiaBackend:
             ctx.translate(0, -scroll)
             self._drawNodeCairo(ctx, node)
             ctx.restore()
+            self._drawDocumentScrollbarCairo(ctx, width, height)
             self._fullDamage = False
         else:
             damage = self._coalesceDamage(width, height)
@@ -643,6 +649,7 @@ class SkiaBackend:
                 ctx.translate(0, -scroll)
                 self._drawNodeCairo(ctx, node)
                 ctx.restore()
+                self._drawDocumentScrollbarCairo(ctx, width, height)
             else:
                 for rect in damage:
                     ctx.save()
@@ -655,6 +662,7 @@ class SkiaBackend:
                     self._paintClip = Frame(rect.x, rect.y + scroll, rect.width, rect.height)
                     self._drawNodeCairo(ctx, node)
                     self._paintClip = None
+                    self._drawDocumentScrollbarCairo(ctx, width, height)
                     ctx.restore()
         self._damage.clear()
         self._surface.flush()
@@ -702,6 +710,133 @@ class SkiaBackend:
         node.scrollY = newY
         self._invalidate(self._paintBounds(node))
         return True
+
+    def setDocumentExtent(self, extent: Size) -> None:
+        """Tell the painter the full content size, for the document scrollbar."""
+        if extent == self._documentExtent:
+            return
+        self._documentExtent = extent
+        width, height = self._lastViewport
+        if width > 0 and height > 0 and extent.height > height:
+            self._invalidate(Frame(max(width - 12, 0), 0, 12, height))
+
+    def _fillScrollbarCairo(self, ctx: Any, bar: Scrollbar) -> None:
+        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
+            ctx.set_source_rgba(1.0, 1.0, 1.0, alpha)
+            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.width / 2)
+            ctx.fill()
+
+    def _drawDocumentScrollbarCairo(self, ctx: Any, width: float, height: float) -> None:
+        bar = _scrollbar(
+            Frame(width - 10, 2, 8, height - 4),
+            self._documentExtent.height,
+            height,
+            self._scrollY,
+        )
+        if bar is not None:
+            self._fillScrollbarCairo(ctx, bar)
+
+    def _drawNodeScrollbarCairo(self, ctx: Any, node: _Node) -> None:
+        style = self._style(node)
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        if clipX not in {"scroll", "auto"} and clipY not in {"scroll", "auto"}:
+            return
+        frame = node.frame
+        content = self._contentExtent(node)
+        thickness = 6.0
+        if clipY in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + frame.width - thickness - 2,
+                    frame.y + 2,
+                    thickness,
+                    frame.height - 4,
+                ),
+                content.height,
+                frame.height,
+                node.scrollY,
+            )
+            if bar is not None:
+                self._fillScrollbarCairo(ctx, bar)
+        if clipX in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + 2,
+                    frame.y + frame.height - thickness - 2,
+                    frame.width - 4,
+                    thickness,
+                ),
+                content.width,
+                frame.width,
+                node.scrollX,
+                "x",
+            )
+            if bar is not None:
+                self._fillScrollbarCairo(ctx, bar)
+
+    def _fillScrollbarSkia(self, canvas: Any, bar: Scrollbar) -> None:
+        if skia is None:
+            return
+        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
+            paint = skia.Paint(AntiAlias=True, Color=skia.Color(255, 255, 255, int(255 * alpha)))
+            canvas.drawRRect(
+                skia.RRect.MakeRectXY(
+                    skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height),
+                    frame.width / 2,
+                    frame.width / 2,
+                ),
+                paint,
+            )
+
+    def _drawDocumentScrollbarSkia(self, canvas: Any, width: float, height: float) -> None:
+        bar = _scrollbar(
+            Frame(width - 10, 2, 8, height - 4),
+            self._documentExtent.height,
+            height,
+            self._scrollY,
+        )
+        if bar is not None:
+            self._fillScrollbarSkia(canvas, bar)
+
+    def _drawNodeScrollbarSkia(self, canvas: Any, node: _Node) -> None:
+        style = self._style(node)
+        clipX = style.overflowX if style.overflowX is not None else style.overflow
+        clipY = style.overflowY if style.overflowY is not None else style.overflow
+        if clipX not in {"scroll", "auto"} and clipY not in {"scroll", "auto"}:
+            return
+        frame = node.frame
+        content = self._contentExtent(node)
+        thickness = 6.0
+        if clipY in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + frame.width - thickness - 2,
+                    frame.y + 2,
+                    thickness,
+                    frame.height - 4,
+                ),
+                content.height,
+                frame.height,
+                node.scrollY,
+            )
+            if bar is not None:
+                self._fillScrollbarSkia(canvas, bar)
+        if clipX in {"scroll", "auto"}:
+            bar = _scrollbar(
+                Frame(
+                    frame.x + 2,
+                    frame.y + frame.height - thickness - 2,
+                    frame.width - 4,
+                    thickness,
+                ),
+                content.width,
+                frame.width,
+                node.scrollX,
+                "x",
+            )
+            if bar is not None:
+                self._fillScrollbarSkia(canvas, bar)
 
     # -- transitions --------------------------------------------------------
 
@@ -870,6 +1005,7 @@ class SkiaBackend:
         ctx = cairo.Context(surface)
         ctx.scale(scale, scale)
         self._drawNodeCairo(ctx, node)
+        self._drawDocumentScrollbarCairo(ctx, width, height)
         buf = BytesIO()
         surface.write_to_png(buf)
         return buf.getvalue()
@@ -1091,6 +1227,7 @@ class SkiaBackend:
 
         for child in _stacked(node.children, self._style):
             self._drawNode(canvas, child)
+            self._drawNodeScrollbarSkia(canvas, child)
 
         canvas.restore()
 
@@ -1642,6 +1779,7 @@ class SkiaBackend:
 
         for child in _stacked(node.children, self._style):
             self._drawNodeCairo(ctx, child)
+            self._drawNodeScrollbarCairo(ctx, child)
         if blur > 0:
             group = ctx.pop_group()
             steps = max(1, min(int(blur), 6))
@@ -1947,6 +2085,39 @@ class Filter:
     kind: str
     value: float = 1.0
     shadow: Shadow | None = None
+
+
+@dataclass(frozen=True)
+class Scrollbar:
+    """Thumb geometry of a scrollable area."""
+
+    axis: str
+    track: Frame
+    thumb: Frame
+
+
+def _scrollbar(
+    track: Frame,
+    content: float,
+    viewport: float,
+    offset: float,
+    axis: str = "y",
+) -> Scrollbar | None:
+    """Thumb geometry for *track*, or ``None`` when the content fits."""
+    if content <= viewport or viewport <= 0:
+        return None
+    length = track.height if axis == "y" else track.width
+    if length <= 0:
+        return None
+    thumbLength = min(max(length * viewport / content, min(length, 24.0)), length)
+    maximum = content - viewport
+    position = 0.0 if maximum <= 0 else (offset / maximum) * (length - thumbLength)
+    position = max(0.0, min(position, length - thumbLength))
+    if axis == "y":
+        thumb = Frame(track.x, track.y + position, track.width, thumbLength)
+    else:
+        thumb = Frame(track.x + position, track.y, thumbLength, track.height)
+    return Scrollbar(axis, track, thumb)
 
 
 @dataclass(frozen=True)
@@ -3092,6 +3263,7 @@ def run(
             root = state["root"]
             if node is None or root is None:
                 return
+            backend.setDocumentExtent(root.contentSize)
             scale = 1.0
             with contextlib.suppress(Exception):
                 scale = float(picture.get_scale_factor())
