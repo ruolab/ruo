@@ -26,9 +26,12 @@ from ruo_skia import (
     _parseFilters,
     _parseGradient,
     _parseTransforms,
+    _resolveTransforms,
     _scrollbar,
     _stickyOffset,
     _svgIntrinsicSize,
+    _transformMatrix,
+    _transformOrigin,
 )
 
 __all__ = ["run"]
@@ -99,6 +102,29 @@ def _gskShadows(value: Any) -> list[tuple[float, float, float, str]]:
         (shadow.offsetX, shadow.offsetY, max(shadow.blur / 2, 0.0), shadow.color)
         for shadow in _parseShadows(value)
         if not shadow.inset
+    ]
+
+
+def _gskMatrix(affine: tuple[float, float, float, float, float, float]) -> list[float]:
+    """Row-major Graphene.Matrix floats from a (a, b, c, d, e, f) affine."""
+    a, b, c, d, e, f = affine
+    return [
+        a,
+        b,
+        0.0,
+        0.0,
+        c,
+        d,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        e,
+        f,
+        0.0,
+        1.0,
     ]
 
 
@@ -362,22 +388,35 @@ class Painter:
                 snapshot.push_blur(blur)
                 pushed.append("blur")
 
-            offsetX = sum(
-                transform.x
-                for transform in _parseTransforms(style.transform)
-                if transform.kind == "translate"
-            )
-            offsetY = sum(
-                transform.y
-                for transform in _parseTransforms(style.transform)
-                if transform.kind == "translate"
-            )
-            if (offsetX or offsetY) and hasattr(snapshot, "save"):
-                from gi.repository import Graphene
+            transforms = _parseTransforms(style.transform)
+            if transforms:
+                resolved = _resolveTransforms(transforms, frame)
+                originX, originY = _transformOrigin(style.transformOrigin, frame)
+                gskTransform = None
+                if hasattr(snapshot, "transform"):
+                    try:
+                        from gi.repository import Graphene, Gsk
 
-                snapshot.save()
-                pushed.append("save")
-                snapshot.translate(Graphene.Point().init(offsetX, offsetY))
+                        gskTransform = Gsk.Transform.new_matrix(
+                            Graphene.Matrix().init_from_float(
+                                _gskMatrix(_transformMatrix(resolved, originX, originY))
+                            )
+                        )
+                    except Exception:
+                        gskTransform = None
+                if gskTransform is not None:
+                    snapshot.save()
+                    pushed.append("save")
+                    snapshot.transform(gskTransform)
+                else:
+                    offsetX = sum(t.x for t in resolved if t.kind == "translate")
+                    offsetY = sum(t.y for t in resolved if t.kind == "translate")
+                    if (offsetX or offsetY) and hasattr(snapshot, "save"):
+                        from gi.repository import Graphene
+
+                        snapshot.save()
+                        pushed.append("save")
+                        snapshot.translate(Graphene.Point().init(offsetX, offsetY))
 
             self._borders(snapshot, style, frame)
 

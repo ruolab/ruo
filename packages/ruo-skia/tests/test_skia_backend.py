@@ -46,7 +46,7 @@ from ruo_skia import (
     _transformMatrix,
     _transformOrigin,
 )
-from ruo_skia.gsk import _gskColorMatrix, _gskGradientBands, _gskShadows
+from ruo_skia.gsk import _gskColorMatrix, _gskGradientBands, _gskMatrix, _gskShadows
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -1007,3 +1007,15 @@ def test_parse_clip_path_polygon() -> None:
 def test_parse_clip_path_unsupported() -> None:
     assert _parseClipPath("url(#mask)") is None
     assert _parseClipPath(None) is None
+
+
+def test_gsk_matrix_conversion() -> None:
+    translation = _gskMatrix((1.0, 0.0, 0.0, 1.0, 10.0, 5.0))
+    assert translation[12] == 10.0
+    assert translation[13] == 5.0
+
+    rotation = _gskMatrix((0.0, 1.0, -1.0, 0.0, 0.0, 0.0))
+    assert rotation[0] == 0.0
+    assert rotation[1] == 1.0
+    assert rotation[4] == -1.0
+    assert rotation[5] == 0.0
