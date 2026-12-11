@@ -1592,6 +1592,50 @@ class SkiaBackend:
             ctx.stroke()
         ctx.restore()
 
+    def _paintBackdropCairo(
+        self, ctx: Any, frame: Frame, radius: float, filters: list[Filter]
+    ) -> None:
+        """Snapshot the backdrop under the node, blur it and paint it back."""
+        import cairo
+
+        blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
+        if blur <= 0:
+            return
+        target = ctx.get_target()
+        if not isinstance(target, cairo.ImageSurface):
+            return
+        target.flush()
+        startX, startY = ctx.user_to_device(frame.x, frame.y)
+        endX, endY = ctx.user_to_device(frame.x + frame.width, frame.y + frame.height)
+        region = _backdropRegion(
+            Frame(startX, startY, endX - startX, endY - startY),
+            Frame(0, 0, target.get_width(), target.get_height()),
+        )
+        if region is None:
+            return
+        width = max(round(region.width), 1)
+        height = max(round(region.height), 1)
+        # Downscale then upscale with bilinear filtering: a cheap soft blur.
+        factor = max(2.0, blur * max(self._scale, 1.0) / 2)
+        smallWidth = max(int(width / factor), 1)
+        smallHeight = max(int(height / factor), 1)
+        snapshot = cairo.ImageSurface(cairo.FORMAT_ARGB32, smallWidth, smallHeight)
+        snapshotContext = cairo.Context(snapshot)
+        snapshotContext.scale(smallWidth / width, smallHeight / height)
+        snapshotContext.set_source_surface(target, -region.x, -region.y)
+        snapshotContext.paint()
+        ctx.save()
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        ctx.clip()
+        ctx.identity_matrix()
+        ctx.translate(region.x, region.y)
+        ctx.scale(width / smallWidth, height / smallHeight)
+        ctx.set_source_surface(snapshot, 0, 0)
+        pattern = ctx.get_source()
+        pattern.set_filter(cairo.FILTER_BILINEAR)
+        ctx.paint()
+        ctx.restore()
+
     def _drawShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
         """Approximate a blurred rounded rect with stacked translucent rings."""
         red, green, blue, alpha = self._cairoColor(shadow.color)
@@ -1659,6 +1703,9 @@ class SkiaBackend:
                         matrix = cairo.Matrix(1, math.tan(math.radians(transform.x)), 0, 1, 0, 0)
                     ctx.transform(matrix)
             ctx.translate(-centerX, -centerY)
+        backdrop = _parseFilters(style.backdropFilter)
+        if backdrop:
+            self._paintBackdropCairo(ctx, frame, radius, backdrop)
         filters = _parseFilters(style.filter)
         blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
         if filters:
@@ -3204,6 +3251,14 @@ def _clipped(frame: Frame | None, clip: Frame | None) -> Frame | None:
     if x1 <= x0 or y1 <= y0:
         return None
     return Frame(x0, y0, x1 - x0, y1 - y0)
+
+
+def _backdropRegion(frame: Frame, viewport: Frame, clip: Frame | None = None) -> Frame | None:
+    """The visible part of a node's backdrop, in device coordinates."""
+    region = _clipped(frame, viewport)
+    if region is not None and clip is not None:
+        region = _clipped(region, clip)
+    return region
 
 
 def _hit(node: _Node, x: float, y: float) -> list[_Node]:
