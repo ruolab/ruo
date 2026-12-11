@@ -98,7 +98,9 @@ def test_custom_media_renderer_plugins_and_sources() -> None:
             sources=[
                 {
                     "src": "slides.pptx",
-                    "type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    "type": (
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    ),
                 }
             ],
         )
