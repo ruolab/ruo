@@ -862,8 +862,8 @@ class Painter:
                     end = min(upper, lineEnd)
                     if start >= end:
                         continue
-                    x1 = layout.index_to_x(_charToByte(display, start)) / Pango.SCALE
-                    x2 = layout.index_to_x(_charToByte(display, end)) / Pango.SCALE
+                    x1 = layout.index_to_pos(_charToByte(display, start)).x / Pango.SCALE
+                    x2 = layout.index_to_pos(_charToByte(display, end)).x / Pango.SCALE
                     _ink, logical = line.get_pixel_extents()
                     snapshot.append_color(
                         _rgba("#7C5CFF", 0.35),
