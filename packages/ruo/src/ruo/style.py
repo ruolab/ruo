@@ -183,6 +183,8 @@ class Style:
     overflow: Overflow | None = None
     overflowX: Overflow | None = None
     overflowY: Overflow | None = None
+    scrollSnapType: str | None = None
+    scrollSnapAlign: str | None = None
     zIndex: int | None = None
     cursor: Cursor | str | None = None
     pointerEvents: Literal["auto", "none", "box-none", "box-only"] | None = None

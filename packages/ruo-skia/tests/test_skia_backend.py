@@ -34,6 +34,8 @@ from ruo_skia import (
     _parseShadows,
     _parseTransforms,
     _scrollbar,
+    _snapOffset,
+    _snapTargets,
     _stickyOffset,
     _textLines,
     _tiledStops,
@@ -883,3 +885,55 @@ def test_outline_parts() -> None:
     assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red")
     assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00")) == (3.0, "#00FF00")
     assert _outlineParts(Style()) == (0.0, None)
+
+
+def test_snap_offset() -> None:
+    assert _snapOffset(35.0, []) == 35.0
+    assert _snapOffset(35.0, [0.0, 60.0]) == 60.0
+    assert _snapOffset(10.0, [0.0, 60.0], threshold=20.0) == 0.0
+    assert _snapOffset(30.0, [0.0, 60.0], threshold=20.0) == 30.0
+
+
+def test_snap_targets() -> None:
+    container = Frame(10, 20, 100, 100)
+    children = [
+        (Frame(10, 20, 100, 50), "start"),
+        (Frame(10, 120, 100, 50), "end"),
+        (Frame(10, 170, 100, 50), "center"),
+        (Frame(10, 250, 100, 50), None),
+    ]
+    assert _snapTargets(container, children, "y") == [0.0, 50.0, 125.0]
+    assert _snapTargets(container, [(Frame(60, 20, 50, 50), "start center")], "x") == [25.0]
+
+
+def test_snap_scroll_to_children() -> None:
+    backend = SkiaBackend()
+    container = backend.createInstance(
+        "View",
+        {"style": Style(width=100, height=100, overflow="scroll", scrollSnapType="y mandatory")},
+    )
+    for index in range(4):
+        child = backend.createInstance("View", {"style": Style(height=50, scrollSnapAlign="start")})
+        backend.appendChild(container, child)
+        backend.setFrame(child, Frame(0, index * 50, 100, 50))
+    backend.setFrame(container, Frame(0, 0, 100, 100))
+
+    container.scrollY = 60
+    assert backend.snapScroll(container) is True
+    assert container.scrollY == 50
+
+
+def test_snap_scroll_respects_proximity() -> None:
+    backend = SkiaBackend()
+    container = backend.createInstance(
+        "View",
+        {"style": Style(width=100, height=100, overflow="scroll", scrollSnapType="y proximity")},
+    )
+    child = backend.createInstance("View", {"style": Style(height=300, scrollSnapAlign="start")})
+    backend.appendChild(container, child)
+    backend.setFrame(container, Frame(0, 0, 100, 100))
+    backend.setFrame(child, Frame(0, 0, 100, 300))
+
+    container.scrollY = 80
+    assert backend.snapScroll(container) is False
+    assert container.scrollY == 80
