@@ -34,6 +34,7 @@ from ruo_skia import (
     _scrollbarThickness,
     _stickyOffset,
     _svgIntrinsicSize,
+    _textInputClips,
     _transformMatrix,
     _transformOrigin,
 )
@@ -545,6 +546,17 @@ class Painter:
         if top == right == bottom == left and top > 0 and len(set(colors)) == 1:
             color = _rgba(colors[0])
             width = top
+            radius = _px(style.borderRadius)
+            clipped = False
+            if radius > 0:
+                from gi.repository import Gsk
+
+                rounded = Gsk.RoundedRect()
+                rounded.init_from_rect(
+                    self._rect(frame.x, frame.y, frame.width, frame.height), radius
+                )
+                snapshot.push_rounded_clip(rounded)
+                clipped = True
             snapshot.append_color(
                 color,
                 self._rect(frame.x, frame.y, frame.width, width),
@@ -558,6 +570,8 @@ class Painter:
                 color,
                 self._rect(frame.x + frame.width - width, frame.y, width, frame.height),
             )
+            if clipped:
+                snapshot.pop()
             return
         if top > 0:
             snapshot.append_color(_rgba(colors[0]), self._rect(frame.x, frame.y, frame.width, top))
@@ -654,6 +668,9 @@ class Painter:
         height = layout.get_pixel_size()[1]
         y = self._snap(frame.y + (frame.height - height) / 2)
         color = style.color or ("#71717A" if not value else "#FAFAFA")
+        clips = _textInputClips(style)
+        if clips:
+            snapshot.push_clip(self._rect(frame.x, frame.y, frame.width, frame.height))
         snapshot.translate(Graphene.Point().init(x, y))
         snapshot.append_layout(layout, _rgba(color))
         snapshot.translate(Graphene.Point().init(-x, -y))
@@ -668,6 +685,8 @@ class Painter:
                 _rgba(style.color or "#FAFAFA"),
                 self._rect(caretX, frame.y + 3, 1, max(frame.height - 6, 0)),
             )
+        if clips:
+            snapshot.pop()
 
     def _image(self, snapshot: Any, node: Any, frame: Frame) -> None:
         src = node.props.get("src")

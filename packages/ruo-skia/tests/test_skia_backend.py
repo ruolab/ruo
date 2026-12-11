@@ -1209,3 +1209,31 @@ def test_transition_duration_css_units() -> None:
     assert _transitionDuration(Style(transitionDuration="0.15s")) == 0.15
     assert _transitionDuration(Style(transitionDuration=150)) == 0.15
     assert _transitionDuration(Style(transitionDuration=0.15)) == 0.00015
+
+
+def test_text_lines_follows_html_word_rules() -> None:
+    # A word moves to the next line before it is ever split.
+    assert _textLines("aa bbbb", 50, fakeMeasure, Style()) == ["aa", "bbbb"]
+    # A hyphenated word that fits is never split.
+    assert _textLines("aaa-bbb", 100, fakeMeasure, Style()) == ["aaa-bbb"]
+    # Without overflow-wrap/word-break, an over-long word overflows whole.
+    assert _textLines("supercalifragilistic", 50, fakeMeasure, Style()) == ["supercalifragilistic"]
+    # Break-word only splits what cannot fit on a fresh line.
+    lines = _textLines(
+        "aa supercalifragilistic",
+        50,
+        fakeMeasure,
+        Style(overflowWrap="break-word"),
+    )
+    assert lines[0] == "aa"
+    assert "".join(lines[1:]) == "supercalifragilistic"
+    assert all(fakeMeasure(line) <= 50 for line in lines)
+
+
+def test_text_lines_white_space_variants() -> None:
+    assert _textLines("a  b\nc  d", 0, fakeMeasure, Style(whiteSpace="pre-line")) == [
+        "a b",
+        "c d",
+    ]
+    assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre")) == ["a  b"]
+    assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre-wrap")) == ["a  b"]

@@ -12,6 +12,7 @@ __all__ = [
     "RegistryItem",
     "addComponent",
     "removeComponent",
+    "renderComponentDocs",
 ]
 
 _TEMPLATES = Path(__file__).parent / "registry_templates"
@@ -317,3 +318,21 @@ def removeComponent(
         if not dryRun:
             _removeComponentExport(project, name)
     return removed
+
+
+def renderComponentDocs() -> str:
+    """Markdown docs generated from registry component metadata + templates."""
+    lines = ["# Ruo components", ""]
+    for name in sorted(REGISTRY):
+        item = REGISTRY[name]
+        lines.extend([f"## {name}", "", item.description, ""])
+        if item.registryDependencies:
+            dependencies = ", ".join(f"`{dependency}`" for dependency in item.registryDependencies)
+            lines.extend([f"Registry dependencies: {dependencies}", ""])
+        if item.dependencies:
+            dependencies = ", ".join(f"`{dependency}`" for dependency in item.dependencies)
+            lines.extend([f"Dependencies: {dependencies}", ""])
+        for registryFile in item.files:
+            lines.append(f"- `{registryFile.target}`")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"

@@ -446,3 +446,17 @@ def test_root_min_width_dvw_and_min_height_dvh() -> None:
     top = root._rootBox.children[0]
     assert top.style.minWidth == "50dvw"
     assert top.style.minHeight == "50dvh"
+
+
+def test_raw_text_only_allowed_in_text_button_and_link() -> None:
+    root, _container = makeRoot()
+    with pytest.raises(TypeError, match="text children"):
+        root.render(View(children=["raw text"]))
+
+    from ruo import Button, Link
+
+    root, container = makeRoot()
+    root.render(View(children=[Button(children=["Save"]), Link(children=["Docs"])]))
+    view = container.children[0]
+    assert isinstance(view, Node)
+    assert [getattr(child, "kind", None) for child in view.children] == ["Button", "Link"]

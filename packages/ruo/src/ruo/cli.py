@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ruo.create import createApp
-from ruo.registry import addComponent, removeComponent
+from ruo.registry import addComponent, removeComponent, renderComponentDocs
 from ruo.start import start
 
 __all__ = ["main"]
@@ -33,6 +33,9 @@ def buildParser() -> argparse.ArgumentParser:
     remove.add_argument("--cwd", default=".", help="project directory")
     remove.add_argument("--force", action="store_true", help="remove customized files")
     remove.add_argument("--dry-run", action="store_true", help="show what would be removed")
+
+    docs = subcommands.add_parser("docs", help="generate component documentation")
+    docs.add_argument("--output", "-o", default="", help="markdown output path (stdout if empty)")
 
     startCommand = subcommands.add_parser("start", help="run the app and reload on changes")
     startCommand.add_argument("--once", action="store_true", help="render once and exit")
@@ -88,6 +91,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         for path in removed:
             print(f"Removed {path}")
+        return 0
+    if args.command == "docs":
+        content = renderComponentDocs()
+        if args.output:
+            Path(args.output).write_text(content, encoding="utf-8")
+        else:
+            print(content, end="")
         return 0
     if args.command == "start":
         return start(
