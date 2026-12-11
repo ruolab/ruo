@@ -171,6 +171,10 @@ class Style:
     borderRightWidth: LengthInput = None
     borderBottomWidth: LengthInput = None
     borderLeftWidth: LengthInput = None
+    borderTopColor: str | None = None
+    borderRightColor: str | None = None
+    borderBottomColor: str | None = None
+    borderLeftColor: str | None = None
     borderStyle: str | None = None
     opacity: float | None = None
     backdropBlur: float | None = None

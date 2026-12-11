@@ -167,11 +167,34 @@ def _side(style: Style, prefix: str, side: str, axis: str) -> float:
     return _px(value)
 
 
+def _borderLength(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return max(float(value), 0.0)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        try:
+            if text.endswith("px"):
+                return max(float(text[:-2]), 0.0)
+            if text.endswith("rem"):
+                return max(float(text[:-3]) * 16, 0.0)
+            if text.endswith("em"):
+                return max(float(text[:-2]) * 16, 0.0)
+            return max(float(text), 0.0)
+        except ValueError:
+            return None
+    return None
+
+
 def _borderEdges(style: Style) -> tuple[float, float, float, float]:
-    uniform = _px(style.borderWidth)
+    uniform = _borderLength(style.borderWidth) or 0.0
 
     def edge(value: Any) -> float:
-        return float(value) if isinstance(value, (int, float)) else uniform
+        if value is None:
+            return uniform
+        length = _borderLength(value)
+        return 0.0 if length is None else length
 
     return (
         edge(style.borderTopWidth),
@@ -490,13 +513,15 @@ class Painter:
         self.paintScroll = previousScroll
 
     def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
-        if not style.borderColor:
+        sides = ("Top", "Right", "Bottom", "Left")
+        colors = [getattr(style, f"border{side}Color") or style.borderColor for side in sides]
+        if not any(colors):
             return
         top, right, bottom, left = _borderEdges(style)
         if max(top, right, bottom, left) <= 0:
             return
-        color = _rgba(style.borderColor)
-        if top == right == bottom == left and top > 0:
+        if top == right == bottom == left and top > 0 and len(set(colors)) == 1:
+            color = _rgba(colors[0])
             width = top
             snapshot.append_color(
                 color,
@@ -513,18 +538,20 @@ class Painter:
             )
             return
         if top > 0:
-            snapshot.append_color(color, self._rect(frame.x, frame.y, frame.width, top))
+            snapshot.append_color(_rgba(colors[0]), self._rect(frame.x, frame.y, frame.width, top))
+        if right > 0:
+            snapshot.append_color(
+                _rgba(colors[1]),
+                self._rect(frame.x + frame.width - right, frame.y, right, frame.height),
+            )
         if bottom > 0:
             snapshot.append_color(
-                color,
+                _rgba(colors[2]),
                 self._rect(frame.x, frame.y + frame.height - bottom, frame.width, bottom),
             )
         if left > 0:
-            snapshot.append_color(color, self._rect(frame.x, frame.y, left, frame.height))
-        if right > 0:
             snapshot.append_color(
-                color,
-                self._rect(frame.x + frame.width - right, frame.y, right, frame.height),
+                _rgba(colors[3]), self._rect(frame.x, frame.y, left, frame.height)
             )
 
     def _text(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
@@ -538,9 +565,8 @@ class Painter:
         padTop = _side(style, "padding", "Top", "Vertical")
         padLeft = _side(style, "padding", "Left", "Horizontal")
         padRight = _side(style, "padding", "Right", "Horizontal")
-        borderTop = _borderEdges(style)[0]
-        borderLeft = _borderEdges(style)[3]
-        width = max(frame.width - padLeft - padRight - borderLeft * 2, 0.0)
+        borderTop, borderRight, _borderBottom, borderLeft = _borderEdges(style)
+        width = max(frame.width - padLeft - padRight - borderLeft - borderRight, 0.0)
 
         layout = self.widget.create_pango_layout(text)
         desc = layout.get_font_description() or Pango.FontDescription()

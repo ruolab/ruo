@@ -1319,10 +1319,13 @@ class SkiaBackend:
 
     def _borderEdges(self, style: Style) -> tuple[float, float, float, float]:
         """(top, right, bottom, left) border widths, falling back to borderWidth."""
-        uniform = float(style.borderWidth) if isinstance(style.borderWidth, (int, float)) else 0.0
+        uniform = self._borderLength(style.borderWidth) or 0.0
 
         def edge(value: Any) -> float:
-            return float(value) if isinstance(value, (int, float)) else uniform
+            if value is None:
+                return uniform
+            length = self._borderLength(value)
+            return 0.0 if length is None else length
 
         return (
             edge(style.borderTopWidth),
@@ -1330,6 +1333,16 @@ class SkiaBackend:
             edge(style.borderBottomWidth),
             edge(style.borderLeftWidth),
         )
+
+    def _borderLength(self, value: Any) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return max(float(value), 0.0)
+        if isinstance(value, str):
+            length = _lengthValue(value)
+            return None if length is None else max(length, 0.0)
+        return None
 
     def _clipPathSkia(self, canvas: Any, style: Style, frame: Frame) -> None:
         clip = _parseClipPath(style.clipPath)
@@ -1397,10 +1410,14 @@ class SkiaBackend:
     def _drawBorders(self, canvas: Any, rect: Any, style: Style, radius: float) -> None:
         assert skia is not None
         top, right, bottom, left = self._borderEdges(style)
-        if not style.borderColor or max(top, right, bottom, left) <= 0:
+        sides = ("Top", "Right", "Bottom", "Left")
+        colors: list[str | None] = [
+            getattr(style, f"border{side}Color") or style.borderColor for side in sides
+        ]
+        if not any(colors) or max(top, right, bottom, left) <= 0:
             return
-        color = self._skColor(style.borderColor, 1.0)
-        if top == right == bottom == left:
+        color = self._skColor(colors[0], 1.0)
+        if top == right == bottom == left and len(set(colors)) == 1:
             width = top
             inner = skia.Rect.MakeXYWH(
                 rect.x() + width / 2,
@@ -1436,10 +1453,11 @@ class SkiaBackend:
             ),
             (left, rect.left() + left / 2, rect.top(), rect.left() + left / 2, rect.bottom()),
         )
-        for width, x1, y1, x2, y2 in edges:
+        for (width, x1, y1, x2, y2), borderColor in zip(edges, colors, strict=True):
             if width <= 0:
                 continue
             paint.setStrokeWidth(width)
+            paint.setColor(self._skColor(borderColor, 1.0))
             canvas.drawLine(x1, y1, x2, y2, paint)
 
     def _family(self, style: Style) -> str:
@@ -1970,10 +1988,14 @@ class SkiaBackend:
             if shadow.inset:
                 self._drawInsetShadowCairo(ctx, frame, radius, shadow)
         top, right, bottom, left = self._borderEdges(style)
-        if style.borderColor and max(top, right, bottom, left) > 0:
-            r, g, b, a = self._cairoColor(style.borderColor, 1.0)
+        sides = ("Top", "Right", "Bottom", "Left")
+        colors: list[str | None] = [
+            getattr(style, f"border{side}Color") or style.borderColor for side in sides
+        ]
+        if any(colors) and max(top, right, bottom, left) > 0:
+            r, g, b, a = self._cairoColor(colors[0], 1.0)
             ctx.set_source_rgba(r, g, b, a)
-            if top == right == bottom == left:
+            if top == right == bottom == left and len(set(colors)) == 1:
                 width = top
                 ctx.set_line_width(width)
                 # inset the stroke so it stays inside the frame
@@ -2015,7 +2037,7 @@ class SkiaBackend:
                         frame.y + frame.height,
                     ),
                 )
-                for width, x1, y1, x2, y2 in edges:
+                for (width, x1, y1, x2, y2), borderColor in zip(edges, colors, strict=True):
                     if width <= 0:
                         continue
                     if y1 == y2:
@@ -2024,6 +2046,8 @@ class SkiaBackend:
                     else:
                         x1, width = self._snapLine(x1, width)
                         x2 = x1
+                    r, g, b, a = self._cairoColor(borderColor, 1.0)
+                    ctx.set_source_rgba(r, g, b, a)
                     ctx.set_line_width(width)
                     ctx.move_to(x1, y1)
                     ctx.line_to(x2, y2)

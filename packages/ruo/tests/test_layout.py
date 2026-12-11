@@ -481,3 +481,35 @@ def test_grid_auto_flow_column() -> None:
     assert frameOf(second) == Frame(0, 50, 10, 10)
     assert frameOf(third) == Frame(50, 0, 10, 10)
     assert frameOf(fourth) == Frame(50, 50, 10, 10)
+
+
+def test_flex_row_distributes_space_after_per_side_border_and_padding() -> None:
+    first = Box(style=Style(flexGrow=1))
+    second = Box(style=Style(flexGrow=1))
+    root = Box(
+        style=Style(
+            width=600,
+            display="flex",
+            flexDirection="row",
+            padding=20,
+            gap=10,
+            borderTopWidth=10,
+            borderRightWidth=20,
+            borderBottomWidth=30,
+            borderLeftWidth=40,
+        ),
+        children=[first, second],
+    )
+
+    run(root, 600, 600)
+
+    assert frameOf(root).width == 600
+    assert frameOf(first).x == 60
+    assert frameOf(first).width == 245
+    assert frameOf(second).x == 315
+    assert frameOf(second).width == 245
+    childrenWidth = frameOf(first).width + frameOf(second).width
+    gap = 10
+    padding = 40
+    border = 60
+    assert childrenWidth + gap + padding + border == frameOf(root).width
