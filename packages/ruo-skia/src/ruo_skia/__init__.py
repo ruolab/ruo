@@ -366,6 +366,7 @@ class SkiaBackend:
         self._paintScroll: tuple[float, float] = (0.0, 0.0)
         self._scrollY = 0.0
         self._documentExtent = Size(0, 0)
+        self._documentScrollbarStyle = Style()
         self._lastViewport: tuple[float, float] = (0, 0)
         self._animations: dict[int, dict[str, _Animation]] = {}
         self._animated: dict[int, dict[str, Any]] = {}
@@ -792,30 +793,42 @@ class SkiaBackend:
             if extent.width > width:
                 self._invalidate(Frame(0, max(height - 8, 0), width, 8))
 
-    def _fillScrollbarCairo(self, ctx: Any, bar: Scrollbar) -> None:
-        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
-            ctx.set_source_rgba(113 / 255, 113 / 255, 123 / 255, alpha)
-            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.width / 2)
+    def _fillScrollbarCairo(self, ctx: Any, bar: Scrollbar, style: Style | None = None) -> None:
+        scrollbarStyle = style or Style()
+        thumbColor, trackColor, thumbAlpha, trackAlpha = _scrollbarColors(scrollbarStyle)
+        customRadius = _scrollbarRadius(scrollbarStyle)
+        for frame, color, alpha in (
+            (bar.track, trackColor, trackAlpha),
+            (bar.thumb, thumbColor, thumbAlpha),
+        ):
+            red, green, blue, colorAlpha = self._cairoColor(color, alpha)
+            ctx.set_source_rgba(red, green, blue, colorAlpha)
+            radius = min(frame.width, frame.height) / 2 if customRadius is None else customRadius
+            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
             ctx.fill()
 
     def _drawDocumentScrollbarCairo(self, ctx: Any, width: float, height: float) -> None:
+        scrollbarStyle = self._documentScrollbarStyle
+        thickness = _scrollbarThickness(scrollbarStyle)
+        if thickness <= 0:
+            return
         bar = _scrollbar(
-            Frame(width - 8, 2, 4, height - 4),
+            Frame(width - thickness - 2, 2, thickness, height - 4),
             self._documentExtent.height,
             height,
             self._scrollY,
         )
         if bar is not None:
-            self._fillScrollbarCairo(ctx, bar)
+            self._fillScrollbarCairo(ctx, bar, scrollbarStyle)
         bar = _scrollbar(
-            Frame(2, height - 8, width - 4, 4),
+            Frame(2, height - thickness - 2, width - 4, thickness),
             self._documentExtent.width,
             width,
             0.0,
             "x",
         )
         if bar is not None:
-            self._fillScrollbarCairo(ctx, bar)
+            self._fillScrollbarCairo(ctx, bar, scrollbarStyle)
 
     def _drawNodeScrollbarCairo(self, ctx: Any, node: _Node) -> None:
         style = self._style(node)
@@ -825,7 +838,9 @@ class SkiaBackend:
             return
         frame = node.frame
         content = self._contentExtent(node)
-        thickness = 4.0
+        thickness = _scrollbarThickness(style)
+        if thickness <= 0:
+            return
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -839,7 +854,7 @@ class SkiaBackend:
                 node.scrollY,
             )
             if bar is not None:
-                self._fillScrollbarCairo(ctx, bar)
+                self._fillScrollbarCairo(ctx, bar, style)
         if clipX in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -854,40 +869,58 @@ class SkiaBackend:
                 "x",
             )
             if bar is not None:
-                self._fillScrollbarCairo(ctx, bar)
+                self._fillScrollbarCairo(ctx, bar, style)
 
-    def _fillScrollbarSkia(self, canvas: Any, bar: Scrollbar) -> None:
+    def _fillScrollbarSkia(self, canvas: Any, bar: Scrollbar, style: Style | None = None) -> None:
         if skia is None:
             return
-        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
-            paint = skia.Paint(AntiAlias=True, Color=skia.Color(113, 113, 123, int(255 * alpha)))
+        scrollbarStyle = style or Style()
+        thumbColor, trackColor, thumbAlpha, trackAlpha = _scrollbarColors(scrollbarStyle)
+        customRadius = _scrollbarRadius(scrollbarStyle)
+        for frame, color, alpha in (
+            (bar.track, trackColor, trackAlpha),
+            (bar.thumb, thumbColor, thumbAlpha),
+        ):
+            paint = skia.Paint(
+                AntiAlias=True,
+                Color=self._skColor(color, alpha),
+            )
+            # Keep pill scrollbars by default; `scrollbarRadius` overrides both axes.
+            if customRadius is None:
+                radiusX = radiusY = min(frame.width, frame.height) / 2
+            else:
+                radiusX = radiusY = customRadius
             canvas.drawRRect(
                 skia.RRect.MakeRectXY(
                     skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height),
-                    frame.width / 2,
-                    frame.width / 2,
+                    radiusX,
+                    radiusY,
                 ),
                 paint,
             )
 
     def _drawDocumentScrollbarSkia(self, canvas: Any, width: float, height: float) -> None:
+        scrollbarStyle = self._documentScrollbarStyle
+        thickness = _scrollbarThickness(scrollbarStyle)
+        if thickness <= 0:
+            return
         bar = _scrollbar(
-            Frame(width - 8, 2, 4, height - 4),
+            Frame(width - thickness - 2, 2, thickness, height - 4),
             self._documentExtent.height,
             height,
             self._scrollY,
         )
         if bar is not None:
-            self._fillScrollbarSkia(canvas, bar)
+            self._fillScrollbarSkia(canvas, bar, scrollbarStyle)
         bar = _scrollbar(
-            Frame(2, height - 8, width - 4, 4),
+            Frame(2, height - thickness - 2, width - 4, thickness),
             self._documentExtent.width,
             width,
             0.0,
             "x",
         )
         if bar is not None:
-            self._fillScrollbarSkia(canvas, bar)
+            self._fillScrollbarSkia(canvas, bar, scrollbarStyle)
 
     def _drawNodeScrollbarSkia(self, canvas: Any, node: _Node) -> None:
         style = self._style(node)
@@ -897,7 +930,9 @@ class SkiaBackend:
             return
         frame = node.frame
         content = self._contentExtent(node)
-        thickness = 4.0
+        thickness = _scrollbarThickness(style)
+        if thickness <= 0:
+            return
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -911,7 +946,7 @@ class SkiaBackend:
                 node.scrollY,
             )
             if bar is not None:
-                self._fillScrollbarSkia(canvas, bar)
+                self._fillScrollbarSkia(canvas, bar, style)
         if clipX in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -926,7 +961,7 @@ class SkiaBackend:
                 "x",
             )
             if bar is not None:
-                self._fillScrollbarSkia(canvas, bar)
+                self._fillScrollbarSkia(canvas, bar, style)
 
     # -- transitions --------------------------------------------------------
 
@@ -2623,6 +2658,87 @@ class Scrollbar:
     axis: str
     track: Frame
     thumb: Frame
+
+
+def _scrollbarThickness(style: Style) -> float:
+    """Rendered scrollbar thickness in px, including CSS `scrollbar-width`."""
+    raw: Any = style.scrollbarWidth
+    if raw is None:
+        return 4.0
+    if isinstance(raw, bool):
+        return 4.0
+    if isinstance(raw, (int, float)):
+        return max(float(raw), 0.0)
+    value = str(raw).strip().lower()
+    if value in {"", "thin"}:
+        return 4.0
+    if value == "none":
+        return 0.0
+    if value in {"auto", "thick"}:
+        return 8.0
+    if value in {"0", "0px"}:
+        return 0.0
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)(px)?", value)
+    if match is not None:
+        return max(float(match.group(1)), 0.0)
+    return 4.0
+
+
+def _splitCssColorList(value: str) -> list[str]:
+    """Split a CSS color list without splitting inside `rgb(...)` / `var(...)`."""
+    parts: list[str] = []
+    current = ""
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        if char.isspace() and depth == 0:
+            if current:
+                parts.append(current)
+                current = ""
+        else:
+            current += char
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _scrollbarColors(style: Style) -> tuple[str, str, float, float]:
+    """Return thumb, track, thumb-alpha, track-alpha for scrollbar painting."""
+    rawColor = (style.scrollbarColor or "").strip()
+    rawLower = rawColor.lower()
+    parts = (
+        _splitCssColorList(rawColor)
+        if rawColor and rawLower not in {"auto", "none", "initial", "inherit", "unset"}
+        else []
+    )
+    customThumb = style.scrollbarThumbColor
+    customTrack = style.scrollbarTrackColor
+    thumbColor = customThumb or (parts[0] if parts else "#71717B")
+    trackColor = customTrack or (parts[1] if len(parts) > 1 else "#71717B")
+    customized = bool(rawColor and rawLower not in {"auto", "none", "initial", "inherit", "unset"})
+    customized = customized or bool(customThumb or customTrack)
+    thumbAlpha = 1.0 if customized else 0.55
+    trackAlpha = 1.0 if customized else 0.12
+    return thumbColor, trackColor, thumbAlpha, trackAlpha
+
+
+def _scrollbarRadius(style: Style) -> float | None:
+    """Optional scrollbar corner radius in px; `0` renders square corners."""
+    raw: Any = style.scrollbarRadius
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return max(float(raw), 0.0)
+    value = str(raw).strip().lower()
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)(px)?", value)
+    if match is None:
+        return None
+    return max(float(match.group(1)), 0.0)
 
 
 def _scrollbar(

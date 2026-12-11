@@ -8,6 +8,7 @@ renders HTML-like CSS widgets, and text is shaped by Pango.
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -28,6 +29,9 @@ from ruo_skia import (
     _parseTransforms,
     _resolveTransforms,
     _scrollbar,
+    _scrollbarColors,
+    _scrollbarRadius,
+    _scrollbarThickness,
     _stickyOffset,
     _svgIntrinsicSize,
     _transformMatrix,
@@ -214,12 +218,27 @@ class Painter:
         self.scrollY = scrollY
         self.paintScroll: tuple[float, float] = (scrollX, scrollY)
 
-    def _bar(self, snapshot: Any, bar: Any) -> None:
-        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
-            snapshot.append_color(
-                _rgba("#71717B", alpha),
-                self._rect(frame.x, frame.y, frame.width, frame.height),
-            )
+    def _bar(self, snapshot: Any, bar: Any, style: Style | None = None) -> None:
+        scrollbarStyle = style or Style()
+        thumbColor, trackColor, thumbAlpha, trackAlpha = _scrollbarColors(scrollbarStyle)
+        customRadius = _scrollbarRadius(scrollbarStyle)
+        for frame, color, alpha in (
+            (bar.track, trackColor, trackAlpha),
+            (bar.thumb, thumbColor, thumbAlpha),
+        ):
+            rect = self._rect(frame.x, frame.y, frame.width, frame.height)
+            renderedColor = _rgba(color, alpha)
+            if customRadius is None or customRadius <= 0:
+                snapshot.append_color(renderedColor, rect)
+                continue
+            from gi.repository import Gsk
+
+            rounded = Gsk.RoundedRect()
+            radius = min(customRadius, min(frame.width, frame.height) / 2)
+            rounded.init(rect, radius, radius)
+            snapshot.push_rounded_clip(rounded)
+            snapshot.append_color(renderedColor, rect)
+            snapshot.pop()
 
     def _scrollbar(self, snapshot: Any, node: Any) -> None:
         style = self._style(node)
@@ -229,7 +248,9 @@ class Painter:
             return
         frame = node.frame
         content = _contentExtent(node)
-        thickness = 4.0
+        thickness = _scrollbarThickness(style)
+        if thickness <= 0:
+            return
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -243,7 +264,7 @@ class Painter:
                 node.scrollY,
             )
             if bar is not None:
-                self._bar(snapshot, bar)
+                self._bar(snapshot, bar, style)
         if clipX in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -258,7 +279,7 @@ class Painter:
                 "x",
             )
             if bar is not None:
-                self._bar(snapshot, bar)
+                self._bar(snapshot, bar, style)
 
     def _scrollPort(self, node: Any) -> Frame:
         """The nearest scrollable ancestor box, or the widget viewport."""
@@ -573,7 +594,9 @@ class Painter:
         desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
         layout.set_font_description(desc)
         if width > 0:
-            layout.set_width(int(width * Pango.SCALE))
+            # CSS allows `Acme Inc` at exactly its natural width. Pango wraps
+            # at equality if we truncate to a smaller integer Pango unit.
+            layout.set_width(math.ceil(width * Pango.SCALE))
         layout.set_wrap(_pangoWrapMode(style))
 
         x = self._snap(frame.x + borderLeft + padLeft)
@@ -634,8 +657,13 @@ class Painter:
         snapshot.translate(Graphene.Point().init(x, y))
         snapshot.append_layout(layout, _rgba(color))
         snapshot.translate(Graphene.Point().init(-x, -y))
-        if focused:
-            caretX = self._snap(x + layout.get_pixel_size()[0] + 1)
+        if focused and bool(node.props.get("_caret", True)):
+            if value:
+                caretIndex = max(0, min(int(node.props.get("_caretIndex", len(value))), len(value)))
+                byteIndex = _charToByte(value, caretIndex)
+                caretX = self._snap(x + layout.index_to_x(byteIndex) / Pango.SCALE + 1)
+            else:
+                caretX = self._snap(x + 1)
             snapshot.append_color(
                 _rgba(style.color or "#FAFAFA"),
                 self._rect(caretX, frame.y + 3, 1, max(frame.height - 6, 0)),
@@ -750,25 +778,34 @@ def _make_view_class() -> Any:
             painter = Painter(self, self.scrollY, self.scrollX)
             painter.paint(snapshot, self.node)
             snapshot.restore()
+            rootStyle = painter._style(self.node)
+            thickness = _scrollbarThickness(rootStyle)
+            if thickness <= 0:
+                return
             if self.documentHeight > self.get_height():
                 bar = _scrollbar(
-                    Frame(self.get_width() - 8, 2, 4, self.get_height() - 4),
+                    Frame(
+                        self.get_width() - thickness - 2,
+                        2,
+                        thickness,
+                        self.get_height() - 4,
+                    ),
                     self.documentHeight,
                     self.get_height(),
                     self.scrollY,
                 )
                 if bar is not None:
-                    painter._bar(snapshot, bar)
+                    painter._bar(snapshot, bar, rootStyle)
             if self.documentWidth > self.get_width():
                 bar = _scrollbar(
-                    Frame(2, self.get_height() - 8, self.get_width() - 4, 4),
+                    Frame(2, self.get_height() - thickness - 2, self.get_width() - 4, thickness),
                     self.documentWidth,
                     self.get_width(),
                     self.scrollX,
                     "x",
                 )
                 if bar is not None:
-                    painter._bar(snapshot, bar)
+                    painter._bar(snapshot, bar, rootStyle)
 
     return RuoGskView
 
@@ -905,6 +942,15 @@ def run(
         view.set_hexpand(True)
         view.set_vexpand(True)
 
+        def blinkCaret() -> bool:
+            current = state.get("focused")
+            if current is not None and current.kind == "TextInput":
+                current.props["_caret"] = not bool(current.props.get("_caret", True))
+                view.queue_draw()
+            return True
+
+        state["caretTimer"] = GLib.timeout_add(530, blinkCaret)
+
         def clearRenderedSelection() -> None:
             previous = state.get("selectionNode")
             if previous is not None:
@@ -924,6 +970,8 @@ def run(
                     previous.props["onFocus"](False)
                 if focused is not None and callable(focused.props.get("onFocus")):
                     focused.props["onFocus"](True)
+                if focused is not None:
+                    focused.props["_caret"] = True
                 state["focused"] = focused
             rendered = next((item for item in reversed(hits) if _textSelectable(item)), None)
             shift = False
@@ -954,6 +1002,18 @@ def run(
                 handler = item.props.get("onPress")
                 if callable(handler):
                     handler()
+                    break
+                if item.kind == "Link" and item.props.get("href"):
+                    href = str(item.props["href"])
+                    if href:
+                        try:
+                            from gi.repository import Gio
+
+                            Gio.AppInfo.launch_default_for_uri(href, None)
+                        except Exception:
+                            # A renderer press handler remains available even if
+                            # no desktop URI handler is installed.
+                            pass
                     break
             view.queue_draw()
 
@@ -1022,6 +1082,7 @@ def run(
             focused = state.get("focused")
             if focused is None or focused.kind != "TextInput":
                 return False
+            focused.props["_caret"] = True
             handler = focused.props.get("onChange")
             if not callable(handler):
                 return False
@@ -1196,3 +1257,6 @@ def run(
 
     appGtk.connect("activate", onActivate)
     appGtk.run(None)
+    caretTimer = int(state.get("caretTimer", 0))
+    if caretTimer:
+        GLib.source_remove(caretTimer)

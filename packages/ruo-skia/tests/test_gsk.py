@@ -7,7 +7,12 @@ import pytest
 
 from ruo import Style
 from ruo.layout import Frame
-from ruo_skia import Scrollbar
+from ruo_skia import (
+    Scrollbar,
+    _scrollbarColors,
+    _scrollbarRadius,
+    _scrollbarThickness,
+)
 
 
 def test_gsk_thin_scrollbars_are_visible_on_light_and_dark(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,7 +57,11 @@ def test_gsk_scrollbar_thickness_is_thin(monkeypatch: pytest.MonkeyPatch) -> Non
 
     bars: list[Any] = []
     painter = gsk.Painter.__new__(gsk.Painter)
-    monkeypatch.setattr(painter, "_bar", lambda _snapshot, bar: bars.append(bar))
+    monkeypatch.setattr(
+        painter,
+        "_bar",
+        lambda _snapshot, bar, _style=None: bars.append(bar),
+    )
     monkeypatch.setattr(
         gsk,
         "_contentExtent",
@@ -70,3 +79,24 @@ def test_gsk_scrollbar_thickness_is_thin(monkeypatch: pytest.MonkeyPatch) -> Non
     vertical, horizontal = bars
     assert vertical.track.width == 4
     assert horizontal.track.height == 4
+
+
+def test_scrollbar_width_color_and_radius_customization() -> None:
+    assert _scrollbarThickness(Style(scrollbarWidth="thin")) == 4
+    assert _scrollbarThickness(Style(scrollbarWidth="auto")) == 8
+    assert _scrollbarThickness(Style(scrollbarWidth="none")) == 0
+    assert _scrollbarThickness(Style(scrollbarWidth="12px")) == 12
+    assert _scrollbarThickness(Style(scrollbarWidth=7)) == 7
+
+    assert _scrollbarColors(Style(scrollbarColor="red blue")) == ("red", "blue", 1.0, 1.0)
+    assert _scrollbarColors(Style(scrollbarColor="var(--thumb) var(--track)")) == (
+        "var(--thumb)",
+        "var(--track)",
+        1.0,
+        1.0,
+    )
+    assert _scrollbarColors(
+        Style(scrollbarThumbColor="#111111", scrollbarTrackColor="#EEEEEE")
+    ) == ("#111111", "#EEEEEE", 1.0, 1.0)
+    assert _scrollbarRadius(Style(scrollbarRadius="8px")) == 8
+    assert _scrollbarRadius(Style(scrollbarRadius=0)) == 0
