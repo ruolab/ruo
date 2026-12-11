@@ -10,6 +10,7 @@ from ruo import Style
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
+    GradientStop,
     SkiaBackend,
     _applyColorMatrix,
     _applyPoint,
@@ -27,6 +28,7 @@ from ruo_skia import (
     _parseShadows,
     _parseTransforms,
     _textLines,
+    _tiledStops,
     _transformMatrix,
 )
 
@@ -639,3 +641,35 @@ def test_invalid_gradients() -> None:
     assert _parseGradient("linear-gradient(red)") is None
     assert _parseGradient("#FF0000") is None
     assert _parseGradient(None) is None
+
+
+def test_parse_conic_gradient() -> None:
+    gradient = _parseGradient("conic-gradient(from 90deg at 25% 75%, red, blue 180deg)")
+
+    assert gradient is not None
+    assert gradient.kind == "conic"
+    assert gradient.angle == 90.0
+    assert gradient.positionX == pytest.approx(0.25)
+    assert gradient.positionY == pytest.approx(0.75)
+    assert [stop.offset for stop in gradient.stops] == pytest.approx([0.0, 0.5])
+
+
+def test_parse_repeating_gradient() -> None:
+    gradient = _parseGradient("repeating-linear-gradient(red 0%, blue 25%)")
+
+    assert gradient is not None
+    assert gradient.repeating is True
+    assert gradient.kind == "linear"
+
+
+def test_tiled_stops_repeat_the_pattern() -> None:
+    stops = (GradientStop(0.0, "red"), GradientStop(0.5, "blue"))
+
+    tiled = _tiledStops(stops)
+    assert [stop.offset for stop in tiled] == [0.0, 0.5, 0.5, 1.0]
+
+    shifted = _tiledStops((GradientStop(0.25, "#FF0000"), GradientStop(0.5, "#0000FF")))
+    offsets = [stop.offset for stop in shifted]
+    assert offsets == sorted(offsets)
+    assert offsets[0] == 0.0
+    assert offsets[-1] == 1.0
