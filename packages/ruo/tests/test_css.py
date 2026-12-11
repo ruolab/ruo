@@ -14,7 +14,7 @@ from ruo.css import (
     styleFromMapping,
     stylesheetFromCss,
 )
-from ruo.layout import Size
+from ruo.layout import Frame, Size
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
 
@@ -30,6 +30,58 @@ def test_style_from_mapping_expands_aliases_and_shorthands() -> None:
     assert style.borderWidth == "1px"
     assert style.borderStyle == "solid"
     assert style.borderColor == "red"
+
+
+def test_gap_shorthand() -> None:
+    single = styleFromMapping({"gap": "12px"})
+    double = styleFromMapping({"gap": "12px 24px"})
+
+    assert single is not None
+    assert double is not None
+    assert (single.rowGap, single.columnGap) == ("12px", "12px")
+    assert (double.rowGap, double.columnGap) == ("12px", "24px")
+
+
+def test_media_query_reflows_when_root_shrinks() -> None:
+    def frameOf(child: Node) -> Frame:
+        assert child.frame is not None
+        return child.frame
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        size=Size(1000, 300),
+        styles=stylesheetFromCss(
+            """
+            .card { display:flex; flex-direction:row; width:100%; gap:12px; }
+            .child { width:100px; height:20px; }
+            @media (max-width:600px) { .card { flex-direction:column; } }
+            """
+        ),
+    )
+    root.render(
+        View(
+            className="card",
+            children=[View(className="child"), View(className="child")],
+        )
+    )
+    card = container.children[0]
+    assert isinstance(card, Node)
+    children = [
+        child for child in card.children if isinstance(child, Node) and child.kind != "#text"
+    ]
+
+    assert card.props["style"].flexDirection == "row"
+    assert [frameOf(child).x for child in children] == [0.0, 112.0]
+    assert [frameOf(child).y for child in children] == [0.0, 0.0]
+
+    root.setSize(Size(400, 300))
+
+    assert card.props["style"].flexDirection == "column"
+    assert [frameOf(child).x for child in children] == [0, 0.0]
+    assert [frameOf(child).y for child in children] == [0, 32.0]
 
 
 def test_parse_selector() -> None:

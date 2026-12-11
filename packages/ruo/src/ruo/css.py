@@ -134,7 +134,6 @@ _SHORTHAND_FIELDS = {
     "margin": ("marginTop", "marginRight", "marginBottom", "marginLeft"),
     "padding": ("paddingTop", "paddingRight", "paddingBottom", "paddingLeft"),
     "inset": ("top", "right", "bottom", "left"),
-    "gap": ("rowGap", "columnGap"),
     "borderWidth": ("borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"),
     "borderColor": ("borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"),
 }
@@ -166,6 +165,16 @@ def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
     expanded: dict[str, Any] = {}
     for name, value in values.items():
         parts = _splitValues(value) if isinstance(value, str) else []
+        if name == "gap":
+            if len(parts) == 1:
+                expanded.setdefault("rowGap", parts[0])
+                expanded.setdefault("columnGap", parts[0])
+            elif len(parts) == 2:
+                expanded.setdefault("rowGap", parts[0])
+                expanded.setdefault("columnGap", parts[1])
+            else:
+                expanded[name] = value
+            continue
         if name not in _SHORTHAND_FIELDS or not 1 <= len(parts) <= 4:
             expanded[name] = value
             continue
