@@ -52,6 +52,7 @@ STYLE_ALIASES = {
     "place-items": "placeItems",
     "place-content": "placeContent",
     "background-color": "backgroundColor",
+    "background-image": "backgroundImage",
     "border-radius": "borderRadius",
     "border-width": "borderWidth",
     "border-color": "borderColor",
@@ -159,6 +160,11 @@ def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
             _SHORTHAND_FIELDS[name], (top, right, bottom, left), strict=True
         ):
             expanded.setdefault(fieldName, part)
+
+    background = expanded.pop("background", None)
+    if isinstance(background, str):
+        target = "backgroundImage" if "gradient(" in background.lower() else "backgroundColor"
+        expanded.setdefault(target, background)
 
     border = expanded.pop("border", None)
     if isinstance(border, str):

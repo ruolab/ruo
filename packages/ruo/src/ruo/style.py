@@ -161,6 +161,7 @@ class Style:
 
     # paint and text (forwarded to the backend)
     backgroundColor: str | None = None
+    backgroundImage: str | None = None
     color: str | None = None
     borderRadius: LengthInput = None
     cornerShape: CornerShape | None = None
