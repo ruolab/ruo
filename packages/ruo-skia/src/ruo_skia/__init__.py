@@ -1270,6 +1270,8 @@ class SkiaBackend:
             )
             canvas.clipRect(band, skia.ClipOp.kIntersect, True)
 
+        self._clipPathSkia(canvas, style, frame)
+
         for shadow in _parseShadows(style.boxShadow):
             if not shadow.inset:
                 continue
@@ -1328,6 +1330,69 @@ class SkiaBackend:
             edge(style.borderBottomWidth),
             edge(style.borderLeftWidth),
         )
+
+    def _clipPathSkia(self, canvas: Any, style: Style, frame: Frame) -> None:
+        clip = _parseClipPath(style.clipPath)
+        if clip is None or skia is None:
+            return
+
+        def length(value: tuple[float, bool], base: float) -> float:
+            return value[0] * base / 100 if value[1] else value[0]
+
+        path = skia.Path()
+        if clip.kind == "inset":
+            top = length(clip.values[0], frame.height)
+            right = length(clip.values[1], frame.width)
+            bottom = length(clip.values[2], frame.height)
+            left = length(clip.values[3], frame.width)
+            path.addRRect(
+                skia.RRect.MakeRectXY(
+                    skia.Rect.MakeXYWH(
+                        frame.x + left,
+                        frame.y + top,
+                        max(frame.width - left - right, 0.0),
+                        max(frame.height - top - bottom, 0.0),
+                    ),
+                    clip.radius,
+                    clip.radius,
+                )
+            )
+        elif clip.kind == "circle":
+            radius = (
+                length(clip.values[0], min(frame.width, frame.height))
+                if len(clip.values) > 2
+                else min(frame.width, frame.height) / 2
+            )
+            path.addCircle(
+                frame.x + length(clip.values[-2], frame.width),
+                frame.y + length(clip.values[-1], frame.height),
+                max(radius, 0.0),
+            )
+        elif clip.kind == "ellipse":
+            radiusX = (
+                length(clip.values[0], frame.width) if len(clip.values) > 2 else frame.width / 2
+            )
+            radiusY = (
+                length(clip.values[1], frame.height) if len(clip.values) > 3 else frame.height / 2
+            )
+            centerX = frame.x + length(clip.values[-2], frame.width)
+            centerY = frame.y + length(clip.values[-1], frame.height)
+            path.addOval(
+                skia.Rect.MakeXYWH(centerX - radiusX, centerY - radiusY, 2 * radiusX, 2 * radiusY)
+            )
+        else:
+            pairs = [
+                (
+                    length(clip.values[index], frame.width),
+                    length(clip.values[index + 1], frame.height),
+                )
+                for index in range(0, len(clip.values) - 1, 2)
+            ]
+            path.moveTo(frame.x + pairs[0][0], frame.y + pairs[0][1])
+            for pointX, pointY in pairs[1:]:
+                path.lineTo(frame.x + pointX, frame.y + pointY)
+            path.close()
+        canvas.clipPath(path, skia.ClipOp.kIntersect, True)
 
     def _drawBorders(self, canvas: Any, rect: Any, style: Style, radius: float) -> None:
         assert skia is not None
@@ -1596,6 +1661,68 @@ class SkiaBackend:
         ctx.arc(x + r, y + r, r, _math.pi, 3 * _math.pi / 2)
         ctx.close_path()
 
+    def _clipPathCairo(self, ctx: Any, style: Style, frame: Frame) -> None:
+        """Intersect the current clip with the CSS clip-path shape."""
+        clip = _parseClipPath(style.clipPath)
+        if clip is None:
+            return
+
+        def length(value: tuple[float, bool], base: float) -> float:
+            return value[0] * base / 100 if value[1] else value[0]
+
+        if clip.kind == "inset":
+            top = length(clip.values[0], frame.height)
+            right = length(clip.values[1], frame.width)
+            bottom = length(clip.values[2], frame.height)
+            left = length(clip.values[3], frame.width)
+            self._roundedRect(
+                ctx,
+                frame.x + left,
+                frame.y + top,
+                max(frame.width - left - right, 0.0),
+                max(frame.height - top - bottom, 0.0),
+                clip.radius,
+            )
+            ctx.clip()
+        elif clip.kind == "circle":
+            radius = (
+                length(clip.values[0], min(frame.width, frame.height))
+                if len(clip.values) > 2
+                else min(frame.width, frame.height) / 2
+            )
+            centerX = frame.x + length(clip.values[-2], frame.width)
+            centerY = frame.y + length(clip.values[-1], frame.height)
+            ctx.arc(centerX, centerY, max(radius, 0.0), 0, 2 * math.pi)
+            ctx.clip()
+        elif clip.kind == "ellipse":
+            radiusX = (
+                length(clip.values[0], frame.width) if len(clip.values) > 2 else frame.width / 2
+            )
+            radiusY = (
+                length(clip.values[1], frame.height) if len(clip.values) > 3 else frame.height / 2
+            )
+            centerX = frame.x + length(clip.values[-2], frame.width)
+            centerY = frame.y + length(clip.values[-1], frame.height)
+            ctx.save()
+            ctx.translate(centerX, centerY)
+            ctx.scale(max(radiusX, 0.0), max(radiusY, 0.0))
+            ctx.arc(0, 0, 1, 0, 2 * math.pi)
+            ctx.restore()
+            ctx.clip()
+        else:
+            pairs = [
+                (
+                    length(clip.values[index], frame.width),
+                    length(clip.values[index + 1], frame.height),
+                )
+                for index in range(0, len(clip.values) - 1, 2)
+            ]
+            ctx.move_to(frame.x + pairs[0][0], frame.y + pairs[0][1])
+            for pointX, pointY in pairs[1:]:
+                ctx.line_to(frame.x + pointX, frame.y + pointY)
+            ctx.close_path()
+            ctx.clip()
+
     def _paintGradientCairo(self, ctx: Any, frame: Frame, gradient: Gradient) -> None:
         """Fill the current path with a CSS gradient."""
         import cairo
@@ -1829,6 +1956,7 @@ class SkiaBackend:
                 frame.height if clipsY else 2e9,
             )
             ctx.clip()
+        self._clipPathCairo(ctx, style, frame)
         self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
         if style.backgroundColor:
             r, g, b, a = self._cairoColor(style.backgroundColor, 1.0)
@@ -2625,6 +2753,69 @@ def _parseGradient(value: Any) -> Gradient | None:
         positionY=positionY,
         repeating=repeating,
     )
+
+
+@dataclass(frozen=True)
+class ClipPath:
+    """A parsed CSS ``clip-path`` shape."""
+
+    kind: str
+    values: tuple[tuple[float, bool], ...] = ()
+    radius: float = 0.0
+
+
+def _clipValue(token: str) -> tuple[float, bool] | None:
+    text = token.strip().lower()
+    if text.endswith("%"):
+        with contextlib.suppress(ValueError):
+            return float(text[:-1]), True
+        return None
+    number = _lengthValue(text)
+    return (number, False) if number is not None else None
+
+
+def _parseClipPath(value: Any) -> ClipPath | None:
+    """Parse inset(), circle(), ellipse() or polygon() (others unsupported)."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"\s*(inset|circle|ellipse|polygon)\((.*)\)\s*", value, re.S | re.I)
+    if match is None:
+        return None
+    kind = match.group(1).lower()
+    body = match.group(2).strip()
+    if kind == "polygon":
+        body = re.sub(r"\b(evenodd|nonzero)\b", "", body, flags=re.I).strip()
+        values: list[tuple[float, bool]] = []
+        for pair in body.split(","):
+            for token in pair.split()[:2]:
+                parsed = _clipValue(token)
+                if parsed is not None:
+                    values.append(parsed)
+        if len(values) < 6:
+            return None
+        return ClipPath(kind, tuple(values))
+    if kind in ("circle", "ellipse"):
+        shape, _, positionText = body.partition("at")
+        radii = [parsed for token in shape.split() if (parsed := _clipValue(token)) is not None]
+        position = [
+            parsed for token in positionText.split() if (parsed := _clipValue(token)) is not None
+        ]
+        if not position:
+            position = [(0.5, True), (0.5, True)]
+        return ClipPath(kind, tuple(radii + position))
+    radius = 0.0
+    shape = body
+    if "round" in body:
+        shape, _, roundText = body.partition("round")
+        radius = _lengthValue(roundText.strip()) or 0.0
+    parts = [parsed for token in shape.split() if (parsed := _clipValue(token)) is not None]
+    if not parts:
+        return None
+    top = parts[0]
+    right = parts[1] if len(parts) > 1 else top
+    bottom = parts[2] if len(parts) > 2 else top
+    left = parts[3] if len(parts) > 3 else right
+    return ClipPath(kind, (top, right, bottom, left), radius)
 
 
 def _gradientColorAt(
