@@ -1,4 +1,4 @@
-"""Media host components and the ruoview:// protocol."""
+"""Media host components and the ruo:// protocol."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def mediaKind(src: str) -> str:
 
 @dataclass(frozen=True)
 class RuoViewUrl:
-    """A parsed ``ruoview://`` URL."""
+    """A parsed ``ruo://`` URL."""
 
     path: str
     query: dict[str, str] = field(default_factory=dict)
@@ -52,14 +52,14 @@ class RuoViewUrl:
 
 
 def parseRuoview(url: str) -> RuoViewUrl:
-    """Parse a ``ruoview://`` URL into a path, query and fragment."""
+    """Parse a ``ruo://`` URL into a path, query and fragment."""
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "ruoview":
-        raise ValueError(f"not a ruoview URL: {url}")
+    if parsed.scheme != "ruo":
+        raise ValueError(f"not a ruo URL: {url}")
     path = f"{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
     path = path.lstrip("/")
     if not path:
-        raise ValueError(f"ruoview URL without a path: {url}")
+        raise ValueError(f"ruo URL without a path: {url}")
     return RuoViewUrl(
         path=path,
         query=dict(urllib.parse.parse_qsl(parsed.query)),
@@ -68,19 +68,19 @@ def parseRuoview(url: str) -> RuoViewUrl:
 
 
 def resolveRuoview(url: str, base: str | Path | None = None) -> Path:
-    """Resolve a ``ruoview://`` URL to a path, refusing to escape *base*."""
+    """Resolve a ``ruo://`` URL to a path, refusing to escape *base*."""
     parsed = parseRuoview(url)
     root = Path(base or ".").resolve()
     target = (root / parsed.path).resolve()
     if target != root and root not in target.parents:
-        raise ValueError(f"ruoview URL escapes the app root: {url}")
+        raise ValueError(f"ruo URL escapes the app root: {url}")
     return target
 
 
 @component
 def Media(src: str, *, base: str | Path | None = None, **props: Any) -> Element:
     """Render the host component matching *src* (Video, Audio, Image or Embed)."""
-    if src.startswith("ruoview://"):
+    if src.startswith("ruo://"):
         document = resolveRuoview(src, base)
         return Embed(src=src, document=str(document), **props)
     kind = mediaKind(src)
