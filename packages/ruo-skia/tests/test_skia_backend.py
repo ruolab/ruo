@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Root, Style, View
+from ruo import Image, Root, Style, View
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
@@ -1014,6 +1014,60 @@ def test_parse_clip_path_polygon() -> None:
 def test_parse_clip_path_unsupported() -> None:
     assert _parseClipPath("url(#mask)") is None
     assert _parseClipPath(None) is None
+
+
+def test_render_svg_outputs_vector_shapes_not_png() -> None:
+    pytest.importorskip("skia")
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(120, 60))
+    root.render(
+        View(
+            style=Style(
+                width=120,
+                height=60,
+                backgroundColor="#111111",
+                borderWidth=2,
+                borderColor="red",
+                borderRadius=8,
+            ),
+            children=[],
+        )
+    )
+
+    raw = backend.renderSvg(rootNode, 120, 60)
+    output = raw.decode("utf-8")
+
+    assert raw.startswith(b"<?xml")
+    assert not raw.startswith(b"\x89PNG\r\n\x1a\n")
+    assert b"\x89PNG\r\n\x1a\n" not in raw
+    assert output.startswith("<?xml")
+    assert "<svg" in output
+    assert output.rstrip().endswith("</svg>")
+    assert "<image" not in output
+    assert "<path" in output or "<rect" in output
+
+
+def test_render_svg_keeps_inline_svg_icons_vector() -> None:
+    pytest.importorskip("skia")
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(24, 24))
+    markup = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+        'fill="none" stroke="red" stroke-width="1.8"><path d="M1 1h22v22H1z"/></svg>'
+    )
+    root.render(Image(src=markup, style=Style(width=24, height=24)))
+
+    output = backend.renderSvg(rootNode, 24, 24).decode("utf-8")
+
+    assert "<image" not in output
+    assert "data:image/png" not in output
+    assert 'viewBox="0 0 24 24"' in output
+    assert 'stroke="red"' in output
+    assert 'stroke-width="1.8"' in output
+    assert "<path" in output
+    assert 'id="img_0"' in output
 
 
 def test_per_side_border_widths_and_colors_render() -> None:
