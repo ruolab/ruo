@@ -271,9 +271,7 @@ class TogaBackend:
             if padding is not None:
                 with contextlib.suppress(Exception):
                     setattr(pack, f"padding_{edge.lower()}", int(padding))
-        if style.display == "none":
-            with contextlib.suppress(Exception):
-                pack.visibility = "hidden"
+        pack.display = "none" if style.display == "none" else "pack"
         self._applyCss(widget, style)
 
     def _applyTextStyle(self, label: toga.Label, style: Style) -> None:

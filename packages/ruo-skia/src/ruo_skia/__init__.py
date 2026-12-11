@@ -1731,6 +1731,7 @@ class SkiaBackend:
         if gradient.kind == "conic":
             self._paintConicCairo(ctx, frame, gradient, stops)
             return
+        pattern: cairo.Gradient
         if gradient.kind == "linear":
             radians = math.radians(gradient.angle)
             dx, dy = math.sin(radians), -math.cos(radians)

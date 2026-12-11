@@ -55,6 +55,9 @@ def test_display_none() -> None:
     node = backend.createInstance("View", {"style": Style(display="none")})
     assert node.style.display == "none"
 
+    backend.updateInstance(node, {"style": Style()}, {"style": Style(display="none")})
+    assert node.style.display == "pack"
+
 
 def test_set_frame_is_a_noop() -> None:
     backend = TogaBackend()
