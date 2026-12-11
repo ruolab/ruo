@@ -136,3 +136,13 @@ def test_scrollbar_width_color_and_radius_customization() -> None:
     ) == ("#111111", "#EEEEEE", 1.0, 1.0)
     assert _scrollbarRadius(Style(scrollbarRadius="8px")) == 8
     assert _scrollbarRadius(Style(scrollbarRadius=0)) == 0
+
+
+def test_text_input_clips_by_default_but_honors_visible() -> None:
+    from ruo_skia import _textInputClips
+
+    assert _textInputClips(Style()) is True
+    assert _textInputClips(Style(overflow="hidden")) is True
+    assert _textInputClips(Style(overflowX="scroll")) is True
+    assert _textInputClips(Style(overflow="visible")) is False
+    assert _textInputClips(Style(overflowY="visible")) is False

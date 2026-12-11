@@ -529,6 +529,13 @@ class SkiaBackend:
         lineHeight = (
             float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
         )
+        if skia is not None:
+            # Measure with the same shaper the Skia renderer draws with, so a
+            # line that fits during layout also fits when painted.
+            font = self._font(style)
+            lines = _textLines(text, maxWidth, font.measureText, style)
+            width = max((font.measureText(line) for line in lines), default=0.0)
+            return Size(width, max(len(lines), 1) * lineHeight)
         ctx = self._measureContext()
         if ctx is not None:
             import cairo
@@ -1673,18 +1680,18 @@ class SkiaBackend:
         metrics = font.getMetrics()
         y = self._snap(y0 - metrics.fAscent)
         x = self._snap(x)
-        words = text.split(" ")
-        line = ""
-        for word in words:
-            trial = word if not line else f"{line} {word}"
-            if maxWidth > 0 and font.measureText(trial) > maxWidth and line:
-                canvas.drawString(line, x, y, font, paint)
-                line = word
-                y += lineHeight
-            else:
-                line = trial
-        if line:
-            canvas.drawString(line, x, y, font, paint)
+        lines = _textLines(text, maxWidth, font.measureText, style)
+        align = (style.textAlign or "start").strip().lower()
+        for index, line in enumerate(lines):
+            if not line:
+                continue
+            lineWidth = font.measureText(line)
+            offset = 0.0
+            if align == "center":
+                offset = (maxWidth - lineWidth) / 2
+            elif align in {"right", "end"}:
+                offset = maxWidth - lineWidth
+            canvas.drawString(line, self._snap(x + offset), y + index * lineHeight, font, paint)
 
     def _drawImage(self, canvas: Any, node: _Node, style: Style, frame: Frame, rrect: Any) -> None:
         src = node.props.get("src")
@@ -1720,6 +1727,10 @@ class SkiaBackend:
         ascent, descent = -metrics.fAscent, metrics.fDescent
         y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
         x = self._snap(frame.x + 2)
+        clips = _textInputClips(style)
+        if clips:
+            canvas.save()
+            canvas.clipRect(skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height))
         if text:
             canvas.drawString(text, x, y, font, paint)
         if node.props.get("_focused") and node.props.get("_caret", True):
@@ -1730,6 +1741,8 @@ class SkiaBackend:
                 AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0), StrokeWidth=1
             )
             canvas.drawLine(caret_x, frame.y + 4, caret_x, frame.y + frame.height - 4, caret)
+        if clips:
+            canvas.restore()
 
     def _loadImage(self, src: str, frame: Frame) -> Any:
         if skia is None:
@@ -2482,6 +2495,11 @@ class SkiaBackend:
         ascent, descent = ctx.font_extents()[:2]
         x = self._snap(frame.x + 2)
         y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
+        clips = _textInputClips(style)
+        if clips:
+            ctx.save()
+            ctx.rectangle(frame.x, frame.y, frame.width, frame.height)
+            ctx.clip()
         if text:
             ctx.move_to(x, y)
             ctx.show_text(text)
@@ -2494,6 +2512,8 @@ class SkiaBackend:
             ctx.move_to(caret_x, frame.y + 4)
             ctx.line_to(caret_x, frame.y + frame.height - 4)
             ctx.stroke()
+        if clips:
+            ctx.restore()
 
 
 def _tagAttr(tag: str, name: str) -> str | None:
@@ -2658,6 +2678,12 @@ class Scrollbar:
     axis: str
     track: Frame
     thumb: Frame
+
+
+def _textInputClips(style: Style) -> bool:
+    """Inputs clip their text by default; explicit `visible` opts out."""
+    values = {style.overflow, style.overflowX, style.overflowY}
+    return "visible" not in values
 
 
 def _scrollbarThickness(style: Style) -> float:
@@ -3845,6 +3871,88 @@ def _splitWord(
     return None, word
 
 
+def _canBreakInsideWord(style: Style) -> bool:
+    overflowWrap = (style.overflowWrap or "normal").strip().lower()
+    wordBreak = (style.wordBreak or "normal").strip().lower()
+    return overflowWrap in {"anywhere", "break-word"} or wordBreak in {
+        "break-all",
+        "break-word",
+    }
+
+
+def _breakWord(
+    word: str,
+    limit: float,
+    measure: Callable[[str], float],
+    style: Style,
+) -> tuple[str, str] | None:
+    """Break an over-long word only where CSS allows it.
+
+    Prefers a real hyphen (always) or a soft hyphen (with `hyphens`), then
+    character breaks for `overflow-wrap: break-word|anywhere` and
+    `word-break: break-all`. Returns ``None`` when the word may overflow.
+    """
+    hyphenate = style.hyphens in ("manual", "auto")
+    for index in range(len(word) - 1, 0, -1):
+        marker = word[index - 1]
+        if marker == "-":
+            head, tail = word[:index], word[index:]
+        elif hyphenate and marker == "\u00ad":
+            head, tail = word[: index - 1] + "-", word[index:]
+        else:
+            continue
+        if measure(head) <= limit:
+            return head, tail
+    if not _canBreakInsideWord(style):
+        return None
+    low, high = 1, len(word) - 1
+    best = 0
+    while low <= high:
+        middle = (low + high) // 2
+        if measure(word[:middle]) <= limit:
+            best = middle
+            low = middle + 1
+        else:
+            high = middle - 1
+    if best == 0:
+        return None
+    return word[:best], word[best:]
+
+
+def _wrapParagraph(
+    paragraph: str,
+    limit: float,
+    measure: Callable[[str], float],
+    style: Style,
+    firstLineLimit: float,
+) -> list[str]:
+    """Greedy HTML-like line breaking: words move before they are split."""
+    lines: list[str] = []
+    line = ""
+    currentLimit = firstLineLimit
+    for word in paragraph.split(" "):
+        if not word:
+            continue
+        trial = word if not line else f"{line} {word}"
+        if measure(trial) <= currentLimit:
+            line = trial
+            continue
+        if line:
+            lines.append(line)
+            line = ""
+            currentLimit = limit
+        while measure(word) > currentLimit:
+            broken = _breakWord(word, currentLimit, measure, style)
+            if broken is None:
+                break
+            head, word = broken
+            lines.append(head)
+        line = word
+    if line or not lines:
+        lines.append(line)
+    return lines
+
+
 def _textLines(
     text: str,
     maxWidth: float,
@@ -3862,36 +3970,23 @@ def _textLines(
 
         measure = spaced
     whiteSpace = (style.whiteSpace or "normal").strip().lower()
-    paragraphs = text.split("\n") if whiteSpace in ("pre", "pre-wrap") else [" ".join(text.split())]
+    preserveNewlines = whiteSpace in ("pre", "pre-wrap", "pre-line", "break-spaces")
+    preserveSpaces = whiteSpace in ("pre", "pre-wrap", "break-spaces")
+    paragraphs = text.split("\n") if preserveNewlines else [text]
     wrap = whiteSpace not in ("nowrap", "pre") and maxWidth > 0
     indent = float(style.textIndent) if isinstance(style.textIndent, (int, float)) else 0.0
-    hyphenate = style.hyphens in ("manual", "auto")
     lines: list[str] = []
     firstLine = True
     for paragraph in paragraphs:
+        if not preserveSpaces:
+            paragraph = " ".join(paragraph.split())
         if not wrap:
             lines.append(paragraph)
             firstLine = False
             continue
-        line = ""
-        for word in paragraph.split(" "):
-            limit = maxWidth - (indent if firstLine else 0.0)
-            trial = word if not line else f"{line} {word}"
-            if measure(trial) > limit and line:
-                lines.append(line)
-                firstLine = False
-                line = word
-            else:
-                line = trial
-            limit = maxWidth - (indent if firstLine else 0.0)
-            while line and measure(line) > limit:
-                head, tail = _splitWord(line, limit, measure, hyphenate)
-                if head is None:
-                    break
-                lines.append(head)
-                firstLine = False
-                line = tail
-        lines.append(line)
+        firstLineLimit = max(maxWidth - (indent if firstLine else 0.0), 0.0)
+        wrapped = _wrapParagraph(paragraph, maxWidth, measure, style, firstLineLimit)
+        lines.extend(wrapped)
         firstLine = False
     clamp = style.lineClamp
     if isinstance(clamp, int) and clamp > 0 and len(lines) > clamp:

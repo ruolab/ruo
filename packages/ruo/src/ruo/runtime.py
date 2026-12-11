@@ -673,8 +673,8 @@ def _reconcile(
     root: Root,
 ) -> Instance:
     if isinstance(element, str):
-        if parentKind != "Text":
-            raise TypeError("text children must be inside <Text>")
+        if parentKind not in {"Text", "Button", "Link"}:
+            raise TypeError("text children must be inside <Text>, <Button> or <Link>")
         if isinstance(instance, TextInstance):
             if instance.text != element:
                 root.host.updateText(instance.node, element)
