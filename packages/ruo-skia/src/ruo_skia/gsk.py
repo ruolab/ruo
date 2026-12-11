@@ -17,12 +17,15 @@ from ruo.layout import Frame, Size
 from ruo_skia import (
     _filterMatrix,
     _fontSize,
+    _hit,
+    _insetValue,
     _objectFitRect,
     _objectPosition,
     _outlineParts,
     _parseFilters,
     _parseGradient,
     _parseTransforms,
+    _stickyOffset,
     _svgIntrinsicSize,
 )
 
@@ -138,9 +141,25 @@ def _borderEdges(style: Style) -> tuple[float, float, float, float]:
 class Painter:
     """Paints a Ruo ``_Node`` tree into a ``Gtk.Snapshot``."""
 
-    def __init__(self, widget: Any) -> None:
+    def __init__(self, widget: Any, scrollY: float = 0.0) -> None:
         self.widget = widget
         self.scale = float(widget.get_scale_factor() or 1)
+        self.scrollY = scrollY
+        self.paintScroll: tuple[float, float] = (0.0, scrollY)
+
+    def _scrollPort(self, node: Any) -> Frame:
+        """The nearest scrollable ancestor box, or the widget viewport."""
+        item = getattr(node, "parent", None)
+        values = {"hidden", "scroll", "auto", "clip"}
+        while item is not None:
+            style = self._style(item)
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            if clipX in values or clipY in values:
+                frame: Frame = item.frame
+                return frame
+            item = getattr(item, "parent", None)
+        return Frame(0, 0, self.widget.get_width(), self.widget.get_height())
 
     # -- helpers ------------------------------------------------------------
 
@@ -176,6 +195,7 @@ class Painter:
         hasBox = frame.width > 0 and frame.height > 0 and opacity > 0
 
         pushed: list[str] = []
+        previousScroll = self.paintScroll
         if hasBox:
             rect = self._rect(frame.x, frame.y, frame.width, frame.height)
             radius = _px(style.borderRadius)
@@ -206,6 +226,35 @@ class Painter:
                 )
                 snapshot.push_clip(band)
                 pushed.append("clip")
+
+            if style.position == "sticky":
+                stickyX, stickyY = _stickyOffset(
+                    frame,
+                    node.parent.frame if getattr(node, "parent", None) is not None else frame,
+                    self.paintScroll[0],
+                    self.paintScroll[1],
+                    top=_insetValue(style.top),
+                    right=_insetValue(style.right),
+                    bottom=_insetValue(style.bottom),
+                    left=_insetValue(style.left),
+                    viewport=self._scrollPort(node),
+                )
+                if stickyX or stickyY:
+                    from gi.repository import Graphene
+
+                    snapshot.save()
+                    pushed.append("save")
+                    snapshot.translate(Graphene.Point().init(stickyX, stickyY))
+            if node.scrollX or node.scrollY:
+                from gi.repository import Graphene
+
+                snapshot.save()
+                pushed.append("save")
+                snapshot.translate(Graphene.Point().init(-node.scrollX, -node.scrollY))
+                self.paintScroll = (
+                    self.paintScroll[0] + node.scrollX,
+                    self.paintScroll[1] + node.scrollY,
+                )
 
             filterMatrix = _filterMatrix(_parseFilters(style.filter))
             if filterMatrix is not None and hasattr(snapshot, "push_color_matrix"):
@@ -324,6 +373,7 @@ class Painter:
                 snapshot.restore()
             else:
                 snapshot.pop()
+        self.paintScroll = previousScroll
 
     def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
         if not style.borderColor:
@@ -519,32 +569,20 @@ def _make_view_class() -> Any:
         def __init__(self) -> None:
             super().__init__()
             self.node: Any = None
+            self.scrollY: float = 0.0
 
         def do_snapshot(self, snapshot: Any) -> None:
-            if self.node is not None:
-                Painter(self).paint(snapshot, self.node)
+            if self.node is None:
+                return
+            from gi.repository import Graphene
+
+            snapshot.save()
+            if self.scrollY:
+                snapshot.translate(Graphene.Point().init(0, -self.scrollY))
+            Painter(self, self.scrollY).paint(snapshot, self.node)
+            snapshot.restore()
 
     return RuoGskView
-
-
-def _hit(node: Any, x: float, y: float) -> list[Any]:
-    hits: list[Any] = []
-
-    def walk(item: Any) -> None:
-        frame = item.frame
-        if (
-            frame.width > 0
-            and frame.height > 0
-            and frame.x <= x <= frame.x + frame.width
-            and frame.y <= y <= frame.y + frame.height
-        ):
-            hits.append(item)
-        for child in item.children:
-            if hasattr(child, "kind"):
-                walk(child)
-
-    walk(node)
-    return hits
 
 
 def _texts(node: Any) -> str:
@@ -572,7 +610,14 @@ def run(
     ViewClass = _make_view_class()
     backend = SkiaBackend()
     width, height = size
-    state: dict[str, Any] = {"node": None, "root": None, "focused": None, "hovered": None}
+    state: dict[str, Any] = {
+        "node": None,
+        "root": None,
+        "focused": None,
+        "hovered": None,
+        "scroll": 0.0,
+        "pointer": None,
+    }
 
     def mount() -> None:
         node = backend.createInstance("View", {"style": Style(width=width, height=height)})
@@ -597,7 +642,7 @@ def run(
             node = state["node"]
             if node is None:
                 return
-            hits = _hit(node, x, y)
+            hits = _hit(node, x, y + state["scroll"])
             focused = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
             previous = state.get("focused")
             if previous is not focused:
@@ -637,9 +682,10 @@ def run(
             node = state["node"]
             if node is None:
                 return
+            state["pointer"] = (x, y)
             target = None
             cursor = "default"
-            for item in reversed(_hit(node, x, y)):
+            for item in reversed(_hit(node, x, y + state["scroll"])):
                 if item.kind == "TextInput":
                     target, cursor = item, "text"
                     break
@@ -668,6 +714,40 @@ def run(
         motion.connect("motion", onMotion)
         view.add_controller(motion)
 
+        def onScroll(controller: Any, _dx: float, dy: float) -> bool:
+            unit = Gdk.ScrollUnit.WHEEL
+            with contextlib.suppress(Exception):
+                unit = controller.get_unit()
+            step = 48.0 if unit == Gdk.ScrollUnit.WHEEL else 1.0
+            delta = dy * step
+            pointer = state.get("pointer")
+            node = state["node"]
+            if pointer is not None and node is not None:
+                for item in reversed(_hit(node, pointer[0], pointer[1] + state["scroll"])):
+                    style = item.props.get("style")
+                    if not isinstance(style, Style):
+                        continue
+                    scrollY = style.overflowY if style.overflowY is not None else style.overflow
+                    if scrollY not in {"scroll", "auto"}:
+                        continue
+                    if backend.scrollBy(item, 0.0, delta):
+                        view.queue_draw()
+                        return True
+            root = state["root"]
+            maximum = 0.0
+            if root is not None:
+                maximum = max(root.contentSize.height - view.get_height(), 0.0)
+            value = min(max(state["scroll"] + delta, 0.0), maximum)
+            if value != state["scroll"]:
+                state["scroll"] = value
+                view.scrollY = value
+                view.queue_draw()
+            return True
+
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        wheel.connect("scroll", onScroll)
+        view.add_controller(wheel)
+
         def syncSize() -> bool:
             w, h = view.get_width(), view.get_height()
             root = state["root"]
@@ -677,6 +757,10 @@ def run(
                 if current.width != w or current.height != h:
                     node.props["style"] = Style(width=w, height=h)
                     root.setSize(Size(w, h))
+                    maximum = max(root.contentSize.height - h, 0.0)
+                    if state["scroll"] > maximum:
+                        state["scroll"] = maximum
+                        view.scrollY = maximum
                     view.queue_draw()
             return True
 
