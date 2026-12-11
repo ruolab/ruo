@@ -55,16 +55,20 @@ Si `git pull --ff-only` échoue parce que des changements locaux sont présents,
 - `transform` GSk affine complet 2D ; pas 3D.
 - `objectFit`, `objectPosition`, `Image`, media placeholders.
 - `cursor`, `pointerEvents`, `visibility`, `userSelect`, `wordBreak`, `overflowWrap`, `hyphens`, `whiteSpace`, `textTransform`, `textOverflow`, `lineClamp`, `textDecorationLine`, `letterSpacing`, `textIndent`, `lineHeight`, `fontFamily`, `fontSize`, `fontWeight`, `textAlign`, `textShadow`, etc. sous-ensemble.
+- `userSelect` **sélection rendu `Text` par défaut dans GSk**, sauf `user-select="none"`. Clic + `Shift` + clic + double-clic mot + flèches + `Shift` + flèches + `Home` / `End` + `Ctrl/Cmd+A`, `Ctrl/Cmd+C`, `Escape`. Rendu `_selectionRects` Pango + conversion UTF-8. `auto` / `text` / `all` / `contain`, `none`. `userSelect="all"` sur clic select all. **Pas** mouse-drag, cut / paste, `Ctrl+X`, `Ctrl+V`, IME, contexte menu, accessibility complet. Toga `Label.set_selectable`. Skia rendered `Text` pas encore sélection.
 - `user-select` Toga mapping vers `Gtk.Label.set_selectable` ; autres backends incomplets.
 - Text wrapping GSk `Pango.WrapMode.WORD` + `_pangoWrapMode`.
 - Motion : transitions + `@keyframes` + animation shorthand, durations, properties, timing, direction, fill, iteration, `playState` sous-ensemble ; verifier détails avant promettre.
 - Atomic Root `batch`, hooks `useState`, `useSignal`, `createSignal`, frame scheduling, incremental layout, damage repaint, caches.
+- **Root HTML-body-like `_applyLayout`.** Un seul top-level element sans `height` + sans `minHeight` reçoit `minHeight="100dvh"`. `minHeight`, `height`, `overflow`, `overflowX`, `overflowY` explicites sont préservés. Si rien n’est explicite, `overflowX`, `overflowY` `"auto"`. Contenu > viewport `scrollX` / `scrollY`, contenu > parent `scrollX`, `overflowX`. `dvh`, `100dvh`, responsive window enlarge / shrink `Root.setSize`. Pas `setFrame` renderer séparé. `renderSvg` n’injecte pas ces styles lui-même.
 
 ### Rendering
 
 - **GSk** : `ruo_skia.gsk.run`, GTK4 `GtkSnapshot`, vector render nodes + raster images mixed, HiDPI `scale`, scroll, transforms, shadows, filters, gradients, scrollbars, object fit, text Pango, per-side border, responsive. Pas SVG export GSk. Pas backdrop blur GSk.
 - **Skia** : `SkiaBackend`, `renderPng`, `renderSvg`, `renderPixels`, `renderPixelsIncremental`, `SkiaBackend.run`. Full pixel / PNG outputs + vector SVG sous-ensemble.
-- **`renderSvg`** : nouveau output SVG. Reutilise `_drawNode`, scrollbars. Inline SVG restauration en nested SVG. `id`, attrs, `viewBox`, `fill`, `stroke`, `stroke-width`, placement, dimensions preservés pour inline SVG testé. No PNG. Ne pas confondre output SVG avec CSS complet.
+- **`renderSvg`** : output SVG. Reutilise `_drawNode`, scrollbars. Inline SVG restauration en nested SVG. `id`, attrs, `viewBox`, `fill`, `stroke`, `stroke-width`, placement, dimensions preservés pour inline SVG testé. No PNG. Ne pas confondre output SVG avec CSS complet.
+- **`_SvgCanvas`.** Adapter renderSvg `saveLayer`→`save`, car raw Skia `SVGCanvas` droppe contenu dans `saveLayer`. Skia `SVGCanvas` **culls output outside `width`,`height` output bounds**. `renderSvg(width,height)` n’exporte pas automatiquement `root.contentSize`. Pour document complet : `renderSvg(width, int(root.contentSize.height))`, ajuste `width`,`height`, `viewBox`, scroll reset si besoin. Largeur contenu ajuster `width`. `renderSvg` ne render que contenu dans output viewport / bounds. Ce n’est pas `renderPng`, `renderPixels`. Opacity groups, blur, shadows, filters, backdrop peuvent rester incomplets / bitmap. Source PNG / JPEG / WebP restent `<image>` raster.
+- **`renderSvg` output root** `<svg width height>`, pas `viewBox` automatique. Pas `renderSvg` GSk / Cairo / Toga.
 - **Cairo** : `_renderPngCairo`, `_drawNodeCairo`, PNG, `_paintGradientCairo`, `_roundedRect`, `_clipPathCairo`, shadows, per-side border etc. Pas output SVG / PDF. Parité incomplète.
 - **Toga** : widgets natifs, `View`, `Text`, `TextInput`, `Button`, `Image`, `display`, `position`, layout basic, `userSelect`. Layout Ruo frames pas exact. CSS rendering incomplet. Toga 0.6 padding non supporté, shadows / borderRadius / backdropBlur / boxShadow etc. non mappés. Toga GTK3 par défaut, `TOGA_GTK=4` si installé.
 - **PNG** : `renderPng`, `renderPng(scale=2/4)`. Raster output, pas vector. `renderPng` ne satisfait pas demande no-PNG.
@@ -72,6 +76,18 @@ Si `git pull --ff-only` échoue parce que des changements locaux sont présents,
 - **SVG** : `renderSvg`, sources SVG sous-ensemble, pas `renderSvg` GSk / Cairo / Toga. Pas conversion automatique images raster en SVG.
 - **PDF** : pas implémenté.
 - **Web** : pas rendering web. Pas `ruo-web`. Un output SVG / PNG peut être affiché web mais pas rendu par un renderer web Ruo.
+
+### Showcase `examples/showcase`
+
+- `Dashboard` user-modified **non touché**.
+- `examples/showcase/components/` : `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `Button`, `Badge`, `Input`, `Label`, `ComponentGallery`.
+- `examples/showcase/style.css` : vars `:root`, `@layer`, `@media`, `@supports`-compatible syntax non ajouté inutilement, card / header / title / description / content / footer / button + variants / badge / input / label, responsive shrink, `min-height`, `overflow`, `user-select`. Seulement propriétés supportées ; pas claim shadcn complet.
+- `main.py` rend `Dashboard` + `ComponentGallery` dans `.showcase-root`; `app`, `styles`.
+- `styles=stylesheetFromCss(ROOT / "style.css".read_text(...))` conceptuel ; implémentation `styles() -> StyleSheet`.
+- `GSk run(styles=styles | callable)`. `currentStyles`, `mount`, `StyleSheet`.
+- `watch` scan `.py` + `.css`, remount avec `currentStyles`, `@keyframes`, `@layer`, `@media`, `@container`, `@supports`. `mount` preserve current size, styles.
+- `@layer`, `@media`, `@container`, `@supports`, `@keyframes`, `@property`, `@font-face` ne pas promettre au-delà du parser.
+- **Rendered text** `Text`, `TextInput`, buttons inside `Text`, `userSelect`, `@media`, CSS external + inline. Raw string children require `<Text>`.
 
 ### PR / commits récents
 
@@ -143,7 +159,7 @@ git status --short
 ### Dernier résultat avant cette documentation
 
 ```text
-303 passed
+307 passed
 Success: no issues found in 45 source files
 61 files already formatted
 All checks passed!       # Ruff check excluant __init__.py local F401/E722

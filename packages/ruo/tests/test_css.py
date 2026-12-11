@@ -584,3 +584,59 @@ def test_nested_layers() -> None:
 
     # A nested layer is declared after its parent, so it wins.
     assert resolveStyleSheet(sheet, "card").color == "green"
+
+
+def test_root_body_explicit_min_height_and_overflow_are_preserved() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(400, 300))
+    root.render(
+        View(
+            style=Style(
+                minHeight="50dvh",
+                overflowX="hidden",
+                overflowY="scroll",
+            )
+        )
+    )
+
+    rootBox = root._rootBox
+    assert rootBox is not None
+    pageBox = rootBox.children[0]
+    assert pageBox.style.minHeight == "50dvh"
+    assert pageBox.style.overflowX == "hidden"
+    assert pageBox.style.overflowY == "scroll"
+
+
+def test_root_min_height_dvh_and_overflow_track_window_resize() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(400, 300))
+    root.render(View(children=[View(style=Style(width=100, height=100))]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    rootBox = root._rootBox
+    assert rootBox is not None
+    assert rootBox.style.minHeight == "100dvh"
+    assert rootBox.style.overflowX == "auto"
+    assert rootBox.style.overflowY == "auto"
+    assert root.contentSize.width >= 400
+    assert root.contentSize.height >= 300
+
+    root.setSize(Size(800, 600))
+    assert root.contentSize.width >= 800
+    assert root.contentSize.height >= 600
+    root.setSize(Size(400, 300))
+    assert root.contentSize.width >= 400
+    assert root.contentSize.height >= 300
+
+    root.render(View(children=[View(style=Style(width=2000, height=2000))]))
+    assert root.contentSize.width >= 2000
+    assert root.contentSize.height >= 2000
+    root.setSize(Size(800, 600))
+    assert root.contentSize.width >= 2000
+    assert root.contentSize.height >= 2000
+    root.render(View(children=[View(style=Style(width=100, height=100))]))
+    assert root.contentSize.width < 2000
+    assert root.contentSize.height < 2000

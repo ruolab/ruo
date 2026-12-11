@@ -336,6 +336,19 @@ class _Animation:
     toValue: Any
 
 
+class _SvgCanvas:
+    """SVG canvas adapter: Skia SVGCanvas drops content inside saveLayer."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+
+    def saveLayer(self, _bounds: Any, _paint: Any) -> int:
+        return int(self.target.save())
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.target, name)
+
+
 class SkiaBackend:
     """Ruo host backend that paints with Skia."""
 
@@ -585,12 +598,14 @@ class SkiaBackend:
         self._paintScroll = (0.0, 0.0)
         stream = skia.DynamicMemoryWStream()
         canvas = skia.SVGCanvas.Make(skia.Rect.MakeWH(width, height), stream)
+        svgCanvas = _SvgCanvas(canvas)
         sources: list[str | None] = []
         self._svgImageSources = sources
         try:
-            self._drawNode(canvas, node)
-            self._drawDocumentScrollbarSkia(canvas, width, height)
+            self._drawNode(svgCanvas, node)
+            self._drawDocumentScrollbarSkia(svgCanvas, width, height)
             canvas.flush()
+            del svgCanvas
             del canvas
             stream.flush()
             output = bytearray(stream.bytesWritten())

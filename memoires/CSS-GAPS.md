@@ -330,7 +330,7 @@ ABSENT        borderTopStyle borderRightStyle borderBottomStyle borderLeftStyle
 `clipPath` : `clip-path`, `_parseClipPath`, `inset`, `circle`, `ellipse`, `polygon`, sous-ensemble.
 `backgroundImage` : `background-image`, `_parseGradient`, gradients ; pas `url`.
 `borderStyle` : accepté `solid`, `dashed`, `dotted`, `double`, `none`, `hidden`, `border-style`, pas rendu.
-`userSelect` : `user-select`, Toga `set_selectable`, pas GSk / Skia.
+`userSelect` : `user-select`, Toga `set_selectable`, **GSk rendered `Text` selection** `_renderedText`, `_selectionRects`, `_textSelectable`, `_wordRange`, `Ctrl/Cmd+A`, `Ctrl/Cmd+C`, `Shift`, `Home`, `End`, `Escape`; pas mouse-drag / cut / paste / full IME. Skia rendered `Text` pas GSk level.
 `cursor` : `cursor`, inherited + runtime, pas rendu renderer.
 `pointerEvents` : `pointer-events`, `_hit`, `auto`, `none`, etc. sous-ensemble.
 

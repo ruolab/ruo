@@ -132,6 +132,7 @@ _LENGTH_UNITS = (
     "vh",
     "vmin",
     "vmax",
+    "dvh",
     "pt",
     "pc",
     "in",
@@ -152,6 +153,8 @@ def _unitToPx(value: float, unit: str, base: float, viewport: Size) -> float:
     if unit == "vw":
         return viewport.width * value / 100
     if unit == "vh":
+        return viewport.height * value / 100
+    if unit == "dvh":
         return viewport.height * value / 100
     if unit == "vmin":
         return min(viewport.width, viewport.height) * value / 100
@@ -407,7 +410,7 @@ class _Engine:
         text = value.strip().lower()
         if not (
             text.startswith(("calc(", "min(", "max(", "clamp("))
-            or any(unit in text for unit in ("vw", "vh", "vmin", "vmax"))
+            or any(unit in text for unit in ("vw", "vh", "vmin", "vmax", "dvh"))
         ):
             return None
         return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height))

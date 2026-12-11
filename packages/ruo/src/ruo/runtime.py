@@ -336,19 +336,30 @@ class Root:
             return
         boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance, self.host)
         self._boxByInstance = boxCache
-        # Like an HTML document, the root element fills the viewport unless it
-        # asks for an explicit height. Done before layout so children see it.
+        # Like an HTML body, the root element has at least a viewport height
+        # and scrolls on either axis when its content is larger. Explicit
+        # height, min-height and overflow settings are preserved.
         if len(boxes) == 1:
             top = boxes[0]
             base = top.sourceStyle if top.sourceStyle is not None else top.style
-            if base.height is None:
-                top.sourceStyle = base
-                top.style = dataclasses.replace(base, height=self.size.height)
-            elif top.sourceStyle is not None:
-                top.sourceStyle = None
-                top.style = base
+            top.sourceStyle = base
+            top.style = dataclasses.replace(
+                base,
+                minHeight=base.minHeight or (None if base.height is not None else "100dvh"),
+                overflowX=(
+                    base.overflowX if base.overflowX is not None else (base.overflow or "auto")
+                ),
+                overflowY=(
+                    base.overflowY if base.overflowY is not None else (base.overflow or "auto")
+                ),
+            )
             top.layoutKey = None
-        rootStyle = Style(width=self.size.width, height=self.size.height)
+        rootStyle = Style(
+            width=self.size.width,
+            minHeight="100dvh",
+            overflowX="auto",
+            overflowY="auto",
+        )
         rootBox = self._rootBox
         if not (
             rootBox is not None

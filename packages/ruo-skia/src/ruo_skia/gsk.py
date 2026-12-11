@@ -10,9 +10,9 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
-from ruo import Element, Root, Style
+from ruo import Element, Root, Style, StyleSheet
 from ruo.layout import Frame, Size
 from ruo_skia import (
     _contentExtent,
@@ -207,11 +207,12 @@ def _borderEdges(style: Style) -> tuple[float, float, float, float]:
 class Painter:
     """Paints a Ruo ``_Node`` tree into a ``Gtk.Snapshot``."""
 
-    def __init__(self, widget: Any, scrollY: float = 0.0) -> None:
+    def __init__(self, widget: Any, scrollY: float = 0.0, scrollX: float = 0.0) -> None:
         self.widget = widget
         self.scale = float(widget.get_scale_factor() or 1)
+        self.scrollX = scrollX
         self.scrollY = scrollY
-        self.paintScroll: tuple[float, float] = (0.0, scrollY)
+        self.paintScroll: tuple[float, float] = (scrollX, scrollY)
 
     def _bar(self, snapshot: Any, bar: Any) -> None:
         for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
@@ -554,13 +555,8 @@ class Painter:
                 _rgba(colors[3]), self._rect(frame.x, frame.y, left, frame.height)
             )
 
-    def _text(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
-        text = "".join(
-            child.text for child in node.children if getattr(child, "kind", "") == "#text"
-        )
-        if not text:
-            return
-        from gi.repository import Graphene, Pango
+    def _textLayout(self, text: str, style: Style, frame: Frame) -> tuple[Any, float, float]:
+        from gi.repository import Pango
 
         padTop = _side(style, "padding", "Top", "Vertical")
         padLeft = _side(style, "padding", "Left", "Horizontal")
@@ -582,6 +578,35 @@ class Painter:
 
         x = self._snap(frame.x + borderLeft + padLeft)
         y = self._snap(frame.y + borderTop + padTop)
+        return layout, x, y
+
+    def _textIndexAt(self, node: Any, x: float, y: float) -> int:
+        if node.frame is None:
+            return 0
+        style = self._style(node)
+        text = _renderedText(node)
+        layout, x0, y0 = self._textLayout(text, style, node.frame)
+        _inside, byteIndex, trailing = layout.xy_to_index(x - x0, y - y0)
+        index = _byteToChar(text, int(byteIndex)) + int(trailing or 0)
+        return max(0, min(index, len(text)))
+
+    def _text(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+        text = _renderedText(node)
+        if not text:
+            return
+        from gi.repository import Graphene
+
+        layout, x, y = self._textLayout(text, style, frame)
+        userSelect = (style.userSelect or "auto").strip().lower()
+        if userSelect != "none":
+            anchor = int(node.props.get("_selectionAnchor", 0))
+            focus = int(node.props.get("_selectionFocus", anchor))
+            if anchor != focus:
+                lower = min(anchor, focus)
+                upper = max(anchor, focus)
+                accent = _rgba("#7C5CFF", 0.35)
+                for rectX, rectY, rectW, rectH in _selectionRects(layout, text, lower, upper, x, y):
+                    snapshot.append_color(accent, self._rect(rectX, rectY, rectW, rectH))
         snapshot.translate(Graphene.Point().init(x, y))
         snapshot.append_layout(layout, _rgba(style.color or "#FAFAFA"))
         snapshot.translate(Graphene.Point().init(-x, -y))
@@ -709,7 +734,9 @@ def _make_view_class() -> Any:
         def __init__(self) -> None:
             super().__init__()
             self.node: Any = None
+            self.scrollX: float = 0.0
             self.scrollY: float = 0.0
+            self.documentWidth: float = 0.0
             self.documentHeight: float = 0.0
 
         def do_snapshot(self, snapshot: Any) -> None:
@@ -718,9 +745,9 @@ def _make_view_class() -> Any:
             from gi.repository import Graphene
 
             snapshot.save()
-            if self.scrollY:
-                snapshot.translate(Graphene.Point().init(0, -self.scrollY))
-            painter = Painter(self, self.scrollY)
+            if self.scrollX or self.scrollY:
+                snapshot.translate(Graphene.Point().init(-self.scrollX, -self.scrollY))
+            painter = Painter(self, self.scrollY, self.scrollX)
             painter.paint(snapshot, self.node)
             snapshot.restore()
             if self.documentHeight > self.get_height():
@@ -732,8 +759,80 @@ def _make_view_class() -> Any:
                 )
                 if bar is not None:
                     painter._bar(snapshot, bar)
+            if self.documentWidth > self.get_width():
+                bar = _scrollbar(
+                    Frame(2, self.get_height() - 10, self.get_width() - 4, 8),
+                    self.documentWidth,
+                    self.get_width(),
+                    self.scrollX,
+                    "x",
+                )
+                if bar is not None:
+                    painter._bar(snapshot, bar)
 
     return RuoGskView
+
+
+def _renderedText(node: Any) -> str:
+    return "".join(child.text for child in node.children if getattr(child, "kind", "") == "#text")
+
+
+def _textSelectable(node: Any | None) -> TypeGuard[Any]:
+    if node is None or getattr(node, "kind", "") != "Text":
+        return False
+    style = node.props.get("style")
+    if not isinstance(style, Style):
+        return True
+    return (style.userSelect or "auto").strip().lower() != "none"
+
+
+def _wordRange(text: str, index: int) -> tuple[int, int]:
+    if not text:
+        return 0, 0
+    position = max(0, min(index, len(text) - 1))
+    if not (text[position].isalnum() or text[position] == "_"):
+        return position, min(position + 1, len(text))
+    start = position
+    end = position + 1
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+        start -= 1
+    while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+        end += 1
+    return start, end
+
+
+def _charToByte(text: str, index: int) -> int:
+    return len(text[: max(0, min(index, len(text)))].encode("utf-8"))
+
+
+def _byteToChar(text: str, byteIndex: int) -> int:
+    data = text.encode("utf-8")
+    byteIndex = max(0, min(byteIndex, len(data)))
+    return len(data[:byteIndex].decode("utf-8", errors="ignore"))
+
+
+def _selectionRects(
+    layout: Any, text: str, start: int, end: int, x: float, y: float
+) -> list[tuple[float, float, float, float]]:
+    """Selection rectangles in document coordinates for a Pango layout."""
+    from gi.repository import Pango
+
+    rects: list[tuple[float, float, float, float]] = []
+    lower = max(0, min(start, end, len(text)))
+    upper = max(lower, min(max(start, end), len(text)))
+    for index in range(lower, upper):
+        strong, _weak = layout.get_cursor_pos(_charToByte(text, index))
+        nextStrong, _nextWeak = layout.get_cursor_pos(_charToByte(text, index + 1))
+        left = x + strong.x / Pango.SCALE
+        top = y + strong.y / Pango.SCALE
+        height = max(strong.height / Pango.SCALE, 1.0)
+        if strong.y == nextStrong.y:
+            right = x + nextStrong.x / Pango.SCALE
+            width = max(right - left, 1.0)
+        else:
+            width = max(height * 0.35, 1.0)
+        rects.append((left, top, width, height))
+    return rects
 
 
 def _texts(node: Any) -> str:
@@ -748,6 +847,7 @@ def run(
     title: str = "Ruo",
     size: tuple[int, int] = (800, 600),
     watch: Path | None = None,
+    styles: StyleSheet | Callable[[], StyleSheet] | None = None,
 ) -> None:
     """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window."""
     import gi
@@ -766,13 +866,29 @@ def run(
         "root": None,
         "focused": None,
         "hovered": None,
-        "scroll": 0.0,
+        "selectionNode": None,
+        "scrollX": 0.0,
+        "scrollY": 0.0,
         "pointer": None,
     }
 
+    def currentStyles() -> StyleSheet:
+        if styles is None:
+            return StyleSheet(classes={})
+        return styles() if callable(styles) else styles
+
     def mount() -> None:
-        node = backend.createInstance("View", {"style": Style(width=width, height=height)})
-        root = Root(backend, node, size=Size(width, height))
+        previousRoot = state.get("root")
+        currentSize = previousRoot.size if isinstance(previousRoot, Root) else Size(width, height)
+        node = backend.createInstance(
+            "View", {"style": Style(width=currentSize.width, height=currentSize.height)}
+        )
+        root = Root(
+            backend,
+            node,
+            size=currentSize,
+            styles=currentStyles(),
+        )
         element = app() if callable(app) else app
         root.render(element)
         state["node"] = node
@@ -789,11 +905,18 @@ def run(
         view.set_hexpand(True)
         view.set_vexpand(True)
 
-        def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
+        def clearRenderedSelection() -> None:
+            previous = state.get("selectionNode")
+            if previous is not None:
+                previous.props["_selectionAnchor"] = 0
+                previous.props["_selectionFocus"] = 0
+            state["selectionNode"] = None
+
+        def onClick(gesture: Any, pressCount: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
-            hits = _hit(node, x, y + state["scroll"])
+            hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
             focused = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
             previous = state.get("focused")
             if previous is not focused:
@@ -802,6 +925,31 @@ def run(
                 if focused is not None and callable(focused.props.get("onFocus")):
                     focused.props["onFocus"](True)
                 state["focused"] = focused
+            rendered = next((item for item in reversed(hits) if _textSelectable(item)), None)
+            shift = False
+            with contextlib.suppress(Exception):
+                shift = bool(gesture.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
+            selectionNode = state.get("selectionNode")
+            shiftAnchor = None
+            if shift and rendered is not None and selectionNode is rendered:
+                shiftAnchor = int(getattr(rendered, "props", {}).get("_selectionAnchor", 0))
+            clearRenderedSelection()
+            if rendered is not None:
+                renderedText = _renderedText(rendered)
+                painter = Painter(view, state["scrollY"], state["scrollX"])
+                index = painter._textIndexAt(rendered, x + state["scrollX"], y + state["scrollY"])
+                anchor = index if shiftAnchor is None else shiftAnchor
+                style = rendered.props.get("style")
+                userSelect = (
+                    style.userSelect if isinstance(style, Style) and style.userSelect else "auto"
+                ).lower()
+                if userSelect == "all":
+                    anchor, index = 0, len(renderedText)
+                elif pressCount == 2:
+                    anchor, index = _wordRange(renderedText, index)
+                rendered.props["_selectionAnchor"] = anchor
+                rendered.props["_selectionFocus"] = index
+                state["selectionNode"] = rendered
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
@@ -809,7 +957,68 @@ def run(
                     break
             view.queue_draw()
 
-        def onKey(_controller: Any, keyval: int, _keycode: int, _mods: int) -> bool:
+        def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
+            selectionNode = state.get("selectionNode")
+            if _textSelectable(selectionNode):
+                text = _renderedText(selectionNode)
+                length = len(text)
+                anchor = int(selectionNode.props.get("_selectionAnchor", 0))
+                focus = int(selectionNode.props.get("_selectionFocus", anchor))
+                anchor = max(0, min(anchor, length))
+                focus = max(0, min(focus, length))
+                shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+                shortcut = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+                if shortcut and keyval in (Gdk.KEY_a, Gdk.KEY_A):
+                    anchor, focus = 0, length
+                    selectionNode.props["_selectionAnchor"] = anchor
+                    selectionNode.props["_selectionFocus"] = focus
+                    view.queue_draw()
+                    return True
+                if shortcut and keyval in (Gdk.KEY_c, Gdk.KEY_C):
+                    lower = min(anchor, focus)
+                    upper = max(anchor, focus)
+                    selected = text[lower:upper]
+                    if selected:
+                        display = Gdk.Display.get_default()
+                        if display is not None:
+                            display.get_clipboard().set_text(selected)
+                    return True
+                if keyval == Gdk.KEY_Left:
+                    focus = max(focus - 1, 0)
+                    if not shift:
+                        anchor = focus
+                    selectionNode.props["_selectionAnchor"] = anchor
+                    selectionNode.props["_selectionFocus"] = focus
+                    view.queue_draw()
+                    return True
+                if keyval == Gdk.KEY_Right:
+                    focus = min(focus + 1, length)
+                    if not shift:
+                        anchor = focus
+                    selectionNode.props["_selectionAnchor"] = anchor
+                    selectionNode.props["_selectionFocus"] = focus
+                    view.queue_draw()
+                    return True
+                if keyval == Gdk.KEY_Home:
+                    focus = 0
+                    if not shift:
+                        anchor = focus
+                    selectionNode.props["_selectionAnchor"] = anchor
+                    selectionNode.props["_selectionFocus"] = focus
+                    view.queue_draw()
+                    return True
+                if keyval == Gdk.KEY_End:
+                    focus = length
+                    if not shift:
+                        anchor = focus
+                    selectionNode.props["_selectionAnchor"] = anchor
+                    selectionNode.props["_selectionFocus"] = focus
+                    view.queue_draw()
+                    return True
+                if keyval == Gdk.KEY_Escape:
+                    clearRenderedSelection()
+                    view.queue_draw()
+                    return True
             focused = state.get("focused")
             if focused is None or focused.kind != "TextInput":
                 return False
@@ -836,7 +1045,7 @@ def run(
             state["pointer"] = (x, y)
             target = None
             cursor = "default"
-            for item in reversed(_hit(node, x, y + state["scroll"])):
+            for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
                 if item.kind == "TextInput":
                     target, cursor = item, "text"
                     break
@@ -865,35 +1074,51 @@ def run(
         motion.connect("motion", onMotion)
         view.add_controller(motion)
 
-        def onScroll(controller: Any, _dx: float, dy: float) -> bool:
+        def onScroll(controller: Any, dx: float, dy: float) -> bool:
             unit = Gdk.ScrollUnit.WHEEL
             with contextlib.suppress(Exception):
                 unit = controller.get_unit()
             step = 48.0 if unit == Gdk.ScrollUnit.WHEEL else 1.0
-            delta = dy * step
+            deltaX = dx * step
+            deltaY = dy * step
             pointer = state.get("pointer")
             node = state["node"]
             if pointer is not None and node is not None:
-                for item in reversed(_hit(node, pointer[0], pointer[1] + state["scroll"])):
+                hitX = pointer[0] + state["scrollX"]
+                hitY = pointer[1] + state["scrollY"]
+                for item in reversed(_hit(node, hitX, hitY)):
                     style = item.props.get("style")
                     if not isinstance(style, Style):
                         continue
+                    scrollX = style.overflowX if style.overflowX is not None else style.overflow
                     scrollY = style.overflowY if style.overflowY is not None else style.overflow
-                    if scrollY not in {"scroll", "auto"}:
+                    canX = scrollX in {"scroll", "auto"}
+                    canY = scrollY in {"scroll", "auto"}
+                    if not (canX or canY):
                         continue
-                    if backend.scrollBy(item, 0.0, delta):
+                    if backend.scrollBy(
+                        item,
+                        deltaX if canX else 0.0,
+                        deltaY if canY else 0.0,
+                    ):
                         view.queue_draw()
                         return True
             root = state["root"]
-            maximum = 0.0
+            maxX = 0.0
+            maxY = 0.0
             if root is not None:
-                maximum = max(root.contentSize.height - view.get_height(), 0.0)
-            value = min(max(state["scroll"] + delta, 0.0), maximum)
-            if root is not None:
+                maxX = max(root.contentSize.width - view.get_width(), 0.0)
+                maxY = max(root.contentSize.height - view.get_height(), 0.0)
+                view.documentWidth = root.contentSize.width
                 view.documentHeight = root.contentSize.height
-            if value != state["scroll"]:
-                state["scroll"] = value
-                view.scrollY = value
+            valueX = min(max(state["scrollX"] + deltaX, 0.0), maxX)
+            valueY = min(max(state["scrollY"] + deltaY, 0.0), maxY)
+            changed = valueX != state["scrollX"] or valueY != state["scrollY"]
+            state["scrollX"] = valueX
+            state["scrollY"] = valueY
+            view.scrollX = valueX
+            view.scrollY = valueY
+            if changed:
                 view.queue_draw()
             return True
 
@@ -910,11 +1135,16 @@ def run(
                 if current.width != w or current.height != h:
                     node.props["style"] = Style(width=w, height=h)
                     root.setSize(Size(w, h))
-                    maximum = max(root.contentSize.height - h, 0.0)
+                    maxX = max(root.contentSize.width - w, 0.0)
+                    maxY = max(root.contentSize.height - h, 0.0)
+                    view.documentWidth = root.contentSize.width
                     view.documentHeight = root.contentSize.height
-                    if state["scroll"] > maximum:
-                        state["scroll"] = maximum
-                        view.scrollY = maximum
+                    if state["scrollX"] > maxX:
+                        state["scrollX"] = maxX
+                        view.scrollX = maxX
+                    if state["scrollY"] > maxY:
+                        state["scrollY"] = maxY
+                        view.scrollY = maxY
                     view.queue_draw()
             return True
 
@@ -926,10 +1156,12 @@ def run(
             mtimes: dict[Path, float] = {}
 
             def snapshotFiles() -> dict[Path, float]:
+                files = [
+                    *watch.rglob("*.py"),
+                    *watch.rglob("*.css"),
+                ]
                 return {
-                    path: path.stat().st_mtime
-                    for path in watch.rglob("*.py")
-                    if "__pycache__" not in path.parts
+                    path: path.stat().st_mtime for path in files if "__pycache__" not in path.parts
                 }
 
             mtimes.update(snapshotFiles())

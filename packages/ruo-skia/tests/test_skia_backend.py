@@ -48,11 +48,17 @@ from ruo_skia import (
 )
 from ruo_skia.gsk import (
     _borderEdges,
+    _byteToChar,
+    _charToByte,
     _gskColorMatrix,
     _gskGradientBands,
     _gskMatrix,
     _gskShadows,
     _pangoWrapMode,
+    _renderedText,
+    _selectionRects,
+    _textSelectable,
+    _wordRange,
 )
 
 
@@ -1144,3 +1150,52 @@ def test_pango_wrap_mode_matches_css_word_breaking() -> None:
     assert _pangoWrapMode(Style(overflowWrap="normal")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="none")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="auto")) == Pango.WrapMode.WORD
+
+
+def test_rendered_text_selection_helpers_and_unicode() -> None:
+    backend = SkiaBackend()
+    textNode = backend.createInstance("Text", {"style": Style(userSelect="text")})
+    backend.appendChild(textNode, backend.createText("Ceci éé"))
+
+    assert _renderedText(textNode) == "Ceci éé"
+    assert _textSelectable(textNode)
+    assert not _textSelectable(backend.createInstance("Text", {"style": Style(userSelect="none")}))
+    assert not _textSelectable(backend.createInstance("View", {}))
+    assert _wordRange("Ceci multi_word éé", 7) == (5, 15)
+    assert _wordRange("Ceci multi-word éé", 10) == (10, 11)
+
+    unicodeText = "Ceci éé"
+    byteIndex = _charToByte(unicodeText, 5)
+    assert byteIndex == len(b"Ceci ")
+    assert _byteToChar(unicodeText, byteIndex) == 5
+    nextByte = _charToByte(unicodeText, 6)
+    assert nextByte == byteIndex + len("é".encode())
+    assert _byteToChar(unicodeText, nextByte) == 6
+
+
+def test_pango_selection_rects() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+    layout = Pango.Layout(context)
+    layout.set_text("Ceci est", -1)
+    rects = _selectionRects(layout, "Ceci est", 0, 4, 0.0, 0.0)
+
+    assert len(rects) == 4
+    assert all(width > 0 and height > 0 for _x, _y, width, height in rects)
+    assert _selectionRects(layout, "Ceci est", 4, 4, 0.0, 0.0) == []
+
+
+def test_horizontal_and_vertical_document_scrollbars() -> None:
+    horizontal = _scrollbar(Frame(2, 90, 96, 8), 200.0, 100.0, 50.0, "x")
+    vertical = _scrollbar(Frame(90, 2, 8, 96), 200.0, 100.0, 50.0)
+
+    assert horizontal is not None
+    assert horizontal.axis == "x"
+    assert vertical is not None
+    assert vertical.axis == "y"
+    assert horizontal.thumb.x > horizontal.track.x
+    assert vertical.thumb.y > vertical.track.y
