@@ -723,3 +723,34 @@ def test_scrollbar_minimum_thumb_and_horizontal() -> None:
     assert bar.axis == "x"
     assert bar.thumb.width == 24
     assert bar.thumb.x == 10
+
+
+def test_text_lines_letter_spacing_affects_wrapping() -> None:
+    assert _textLines("aa bb cc", 70, fakeMeasure, Style()) == ["aa bb", "cc"]
+    assert _textLines("aa bb cc", 70, fakeMeasure, Style(letterSpacing=5)) == [
+        "aa",
+        "bb",
+        "cc",
+    ]
+
+
+def test_text_lines_indent_shrinks_the_first_line() -> None:
+    assert _textLines("aa bb", 50, fakeMeasure, Style()) == ["aa bb"]
+    assert _textLines("aa bb", 50, fakeMeasure, Style(textIndent=30)) == ["aa", "bb"]
+
+
+def test_text_lines_clamps_to_max_lines() -> None:
+    lines = _textLines("aa bb cc dd", 25, fakeMeasure, Style(lineClamp=2))
+
+    assert len(lines) == 2
+    assert lines[0] == "aa"
+    assert lines[1].endswith("…")
+
+
+def test_text_lines_breaks_at_hyphens() -> None:
+    assert _textLines("aaa-bbb", 40, fakeMeasure, Style()) == ["aaa-", "bbb"]
+    assert _textLines("aaa\u00adbbb", 40, fakeMeasure, Style(hyphens="manual")) == [
+        "aaa-",
+        "bbb",
+    ]
+    assert _textLines("aaa\u00adbbb", 40, fakeMeasure, Style(hyphens="none")) == ["aaa\u00adbbb"]

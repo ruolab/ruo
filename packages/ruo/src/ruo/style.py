@@ -193,6 +193,10 @@ class Style:
     fontWeight: int | str | None = None
     lineHeight: float | int | str | None = None
     textAlign: TextAlign | None = None
+    textIndent: LengthInput = None
+    textShadow: str | None = None
+    lineClamp: int | None = None
+    hyphens: Literal["none", "manual", "auto"] | None = None
     letterSpacing: float | None = None
     textDecorationLine: str | None = None
     textDecorationColor: str | None = None
