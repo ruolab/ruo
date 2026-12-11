@@ -411,3 +411,38 @@ def test_shorthand_with_calc_expression() -> None:
     assert view.frame is not None
     assert view.frame.y == 15
     assert view.frame.x == 0
+
+
+def test_root_min_width_like_min_height_without_overwriting_explicit_settings() -> None:
+    root, _container = makeRoot()
+    root.render(
+        View(
+            style=Style(
+                minWidth="500px",
+                minHeight="200px",
+                overflow="hidden",
+                overflowX="auto",
+                overflowY="scroll",
+            )
+        )
+    )
+
+    assert root.contentSize.width >= 500
+    assert root._rootBox is not None
+    top = root._rootBox.children[0]
+    assert top.style.minWidth == "500px"
+    assert top.style.minHeight == "200px"
+    assert top.style.overflowX == "auto"
+    assert top.style.overflowY == "scroll"
+
+
+def test_root_min_width_dvw_and_min_height_dvh() -> None:
+    root, _container = makeRoot()
+    root.render(View(style=Style(minWidth="50dvw", minHeight="50dvh")))
+
+    assert root.contentSize.width >= root.size.width / 2
+    assert root.contentSize.height >= root.size.height / 2
+    assert root._rootBox is not None
+    top = root._rootBox.children[0]
+    assert top.style.minWidth == "50dvw"
+    assert top.style.minHeight == "50dvh"

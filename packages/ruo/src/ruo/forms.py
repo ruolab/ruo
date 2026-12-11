@@ -13,7 +13,7 @@ from typing import Any
 from ruo.element import Element, component, normalizeChildren
 from ruo.runtime import useState
 
-__all__ = ["Form", "FormState"]
+__all__ = ["Form", "FormState", "Label"]
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,9 @@ def Form(
     children: Any = (),
     render: Callable[[FormState], Any] | None = None,
     onSubmit: Callable[[Mapping[str, str]], None] | None = None,
+    className: str | None = None,
+    style: Any = None,
+    **props: Any,
 ) -> Element:
     """Collect named fields and submit them to *action*.
 
@@ -115,4 +118,43 @@ def Form(
         _wire(child, values, setValues, submit) if isinstance(child, Element) else child
         for child in normalizeChildren(content)
     )
-    return Element("View", {"_submit": submit}, wired)
+    renderedProps = {**props, "_submit": submit}
+    if className is not None:
+        renderedProps["className"] = className
+    if style is not None:
+        renderedProps["style"] = style
+    return Element("View", renderedProps, wired)
+
+
+def _labelChildren(children: Any) -> Any:
+    if children is None or isinstance(children, bool):
+        return []
+    if isinstance(children, str):
+        from ruo import Text
+
+        return Text(children=children)
+    if isinstance(children, (int, float)):
+        from ruo import Text
+
+        return Text(children=str(children))
+    if isinstance(children, (list, tuple)):
+        return [_labelChildren(child) for child in children]
+    return children
+
+
+@component
+def Label(
+    children: Any,
+    className: str | None = None,
+    style: Any = None,
+    **props: Any,
+) -> Element:
+    """Label for form fields; raw text children are rendered as `Text`."""
+    from ruo import View
+
+    return View(
+        children=_labelChildren(children),
+        className=className or "",
+        style=style,
+        **props,
+    )

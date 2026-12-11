@@ -188,6 +188,12 @@ class Style:
     overflow: Overflow | None = None
     overflowX: Overflow | None = None
     overflowY: Overflow | None = None
+    scrollbarWidth: str | int | float | None = None
+    scrollbarColor: str | None = None
+    scrollbarThumbColor: str | None = None
+    scrollbarTrackColor: str | None = None
+    scrollbarRadius: LengthInput = None
+    scrollbarGutter: str | None = None
     clipPath: str | None = None
     scrollSnapType: str | None = None
     scrollSnapAlign: str | None = None

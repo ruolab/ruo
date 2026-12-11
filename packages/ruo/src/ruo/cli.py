@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ruo.create import createApp
+from ruo.registry import addComponent, removeComponent
 from ruo.start import start
 
 __all__ = ["main"]
@@ -19,6 +20,19 @@ def buildParser() -> argparse.ArgumentParser:
 
     create = subcommands.add_parser("create", help="scaffold a new application")
     create.add_argument("name", help="application directory")
+
+    add = subcommands.add_parser("add", help="add shadcn-style components + dependencies")
+    add.add_argument("components", nargs="+", help="component names, e.g. button card")
+    add.add_argument("--cwd", default=".", help="project directory")
+    add.add_argument("--force", "--overwrite", action="store_true", help="overwrite existing files")
+    add.add_argument("--no-deps", action="store_true", help="do not add registry dependencies")
+    add.add_argument("--dry-run", action="store_true", help="show what would be added")
+
+    remove = subcommands.add_parser("remove", help="remove shadcn-style components")
+    remove.add_argument("components", nargs="+", help="component names")
+    remove.add_argument("--cwd", default=".", help="project directory")
+    remove.add_argument("--force", action="store_true", help="remove customized files")
+    remove.add_argument("--dry-run", action="store_true", help="show what would be removed")
 
     startCommand = subcommands.add_parser("start", help="run the app and reload on changes")
     startCommand.add_argument("--once", action="store_true", help="render once and exit")
@@ -45,6 +59,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Next steps:")
         print(f"  cd {args.name}")
         print("  uv run ruo start")
+        return 0
+    if args.command == "add":
+        result = addComponent(
+            list(args.components),
+            cwd=Path(args.cwd),
+            force=bool(args.force),
+            noDeps=bool(args.no_deps),
+            dryRun=bool(args.dry_run),
+        )
+        for path in result.added:
+            print(f"Added {path}")
+        for path in result.skipped:
+            print(f"Skipped existing {path}")
+        for name in result.registryDependencies:
+            print(f"Registry dependency {name}")
+        for name in result.dependencies:
+            print(f"Dependency {name}")
+        for name in result.devDependencies:
+            print(f"Dev dependency {name}")
+        return 0
+    if args.command == "remove":
+        removed = removeComponent(
+            list(args.components),
+            cwd=Path(args.cwd),
+            force=bool(args.force),
+            dryRun=bool(args.dry_run),
+        )
+        for path in removed:
+            print(f"Removed {path}")
         return 0
     if args.command == "start":
         return start(

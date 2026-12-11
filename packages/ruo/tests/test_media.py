@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from ruo import Root
+from ruo import Element, Root
 from ruo.layout import Size
 from ruo.media import Media, mediaKind, parseRuoview, resolveRuoview
 from ruo_test import HeadlessBackend, Node
@@ -66,3 +67,57 @@ def test_media_routes_ruo_to_embed(tmp_path: Path) -> None:
     assert isinstance(node, Node)
     assert node.kind == "Embed"
     assert node.props["document"] == str((tmp_path / "app/page").resolve())
+
+
+def test_custom_media_renderer_plugins_and_sources() -> None:
+    from ruo import Text
+    from ruo.media import registerMediaRenderer, unregisterMediaRenderer
+
+    def renderOffice(src: str, sources: list[Any], **props: Any) -> Element:
+        sourceName = src or str(sources[0].get("src", ""))
+        return Text(children=[f"office:{sourceName}"])
+
+    registerMediaRenderer(
+        "office",
+        renderOffice,
+        extensions=["docx", "xlsx", "pptx"],
+        mimeTypes=[
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ],
+    )
+    try:
+        rendered = Media(src="report.docx")
+        renderedOutput = (
+            rendered.type.fn(**rendered.props) if hasattr(rendered.type, "fn") else None
+        )
+        assert renderedOutput is not None
+        assert renderedOutput.type == "Text"
+        assert renderedOutput.children[0] == "office:report.docx"
+
+        renderedSources = Media(
+            sources=[
+                {
+                    "src": "slides.pptx",
+                    "type": (
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    ),
+                }
+            ],
+        )
+        renderedSourcesOutput = (
+            renderedSources.type.fn(**renderedSources.props)
+            if hasattr(renderedSources.type, "fn")
+            else None
+        )
+        assert renderedSourcesOutput is not None
+        assert renderedSourcesOutput.type == "Text"
+        assert renderedSourcesOutput.children[0] == "office:slides.pptx"
+
+        iptvRendered = Media(src="channels.m3u", renderer="office")
+        iptvOutput = (
+            iptvRendered.type.fn(**iptvRendered.props) if hasattr(iptvRendered.type, "fn") else None
+        )
+        assert iptvOutput is not None
+        assert iptvOutput.type == "Text"
+    finally:
+        assert unregisterMediaRenderer("office")

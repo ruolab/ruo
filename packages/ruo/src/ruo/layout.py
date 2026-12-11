@@ -133,6 +133,7 @@ _LENGTH_UNITS = (
     "vmin",
     "vmax",
     "dvh",
+    "dvw",
     "pt",
     "pc",
     "in",
@@ -156,6 +157,8 @@ def _unitToPx(value: float, unit: str, base: float, viewport: Size) -> float:
         return viewport.height * value / 100
     if unit == "dvh":
         return viewport.height * value / 100
+    if unit == "dvw":
+        return viewport.width * value / 100
     if unit == "vmin":
         return min(viewport.width, viewport.height) * value / 100
     if unit == "vmax":
