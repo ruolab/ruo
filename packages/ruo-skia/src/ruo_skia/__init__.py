@@ -571,6 +571,7 @@ class SkiaBackend:
         scale = max(float(scale), 0.5)
         self._scale = scale
         self._lastViewport = (width, height)
+        self._paintScroll = (0.0, 0.0)
         if skia is not None:
             surface = skia.Surface(int(width * scale), int(height * scale))
             canvas = surface.getCanvas()
@@ -1145,6 +1146,27 @@ class SkiaBackend:
                 elif transform.kind == "skewY":
                     canvas.skew(0, math.tan(math.radians(transform.x)))
             canvas.translate(-centerX, -centerY)
+        if style.position == "sticky":
+            stickyX, stickyY = _stickyOffset(
+                frame,
+                node.parent.frame if node.parent is not None else frame,
+                self._paintScroll[0],
+                self._paintScroll[1],
+                top=_insetValue(style.top),
+                right=_insetValue(style.right),
+                bottom=_insetValue(style.bottom),
+                left=_insetValue(style.left),
+                viewport=self._scrollPort(node),
+            )
+            if stickyX or stickyY:
+                canvas.translate(stickyX, stickyY)
+        previousScroll = self._paintScroll
+        if node.scrollX or node.scrollY:
+            canvas.translate(-node.scrollX, -node.scrollY)
+            self._paintScroll = (
+                previousScroll[0] + node.scrollX,
+                previousScroll[1] + node.scrollY,
+            )
         for shadow in _parseShadows(style.boxShadow):
             if shadow.inset:
                 continue
@@ -1196,6 +1218,30 @@ class SkiaBackend:
                     canvas.drawRRect(rrect, skia.Paint(AntiAlias=True, Shader=shader))
 
         self._drawBorders(canvas, rect, style, radius)
+
+        outlineWidth, outlineColor = _outlineParts(style)
+        if outlineWidth > 0:
+            outlinePaint = skia.Paint(
+                AntiAlias=True,
+                Color=self._skColor(outlineColor or style.color or "#FAFAFA"),
+            )
+            for outline in (
+                skia.Rect.MakeXYWH(
+                    frame.x - outlineWidth,
+                    frame.y - outlineWidth,
+                    frame.width + 2 * outlineWidth,
+                    outlineWidth,
+                ),
+                skia.Rect.MakeXYWH(
+                    frame.x - outlineWidth,
+                    frame.y + frame.height,
+                    frame.width + 2 * outlineWidth,
+                    outlineWidth,
+                ),
+                skia.Rect.MakeXYWH(frame.x - outlineWidth, frame.y, outlineWidth, frame.height),
+                skia.Rect.MakeXYWH(frame.x + frame.width, frame.y, outlineWidth, frame.height),
+            ):
+                canvas.drawRect(outline, outlinePaint)
 
         if clipsX and clipsY:
             canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
@@ -1250,6 +1296,7 @@ class SkiaBackend:
             self._drawNode(canvas, child)
             self._drawNodeScrollbarSkia(canvas, child)
 
+        self._paintScroll = previousScroll
         canvas.restore()
 
     def _borderEdges(self, style: Style) -> tuple[float, float, float, float]:
@@ -1443,15 +1490,24 @@ class SkiaBackend:
             canvas.drawString(line, x, y, font, paint)
 
     def _drawImage(self, canvas: Any, node: _Node, style: Style, frame: Frame, rrect: Any) -> None:
-        del style, rrect
         src = node.props.get("src")
-        if not src:
+        if not src or skia is None:
             return
         image = self._loadImage(str(src), frame)
         if image is None:
             return
-        dst = skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height)
+        target = _objectFitRect(
+            frame,
+            float(image.width()),
+            float(image.height()),
+            style.objectFit,
+            _objectPosition(style.objectPosition),
+        )
+        dst = skia.Rect.MakeXYWH(target.x, target.y, target.width, target.height)
+        canvas.save()
+        canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
         canvas.drawImageRect(image, dst)
+        canvas.restore()
 
     def _drawTextInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
         assert skia is not None
@@ -1827,6 +1883,28 @@ class SkiaBackend:
                     ctx.stroke()
         ctx.new_path()
 
+        outlineWidth, outlineColor = _outlineParts(style)
+        if outlineWidth > 0:
+            red, green, blue, alpha = self._cairoColor(
+                outlineColor or style.color or "#FAFAFA", opacity
+            )
+            ctx.set_source_rgba(red, green, blue, alpha)
+            ctx.rectangle(
+                frame.x - outlineWidth,
+                frame.y - outlineWidth,
+                frame.width + 2 * outlineWidth,
+                outlineWidth,
+            )
+            ctx.rectangle(
+                frame.x - outlineWidth,
+                frame.y + frame.height,
+                frame.width + 2 * outlineWidth,
+                outlineWidth,
+            )
+            ctx.rectangle(frame.x - outlineWidth, frame.y, outlineWidth, frame.height)
+            ctx.rectangle(frame.x + frame.width, frame.y, outlineWidth, frame.height)
+            ctx.fill()
+
         if style.position == "sticky":
             stickyX, stickyY = _stickyOffset(
                 frame,
@@ -2007,10 +2085,21 @@ class SkiaBackend:
             return
         import cairo
 
+        style = self._style(node)
         srcText = str(src)
         scale = max(self._scale, 0.5)
-        deviceWidth = max(1, round(frame.width * scale))
-        deviceHeight = max(1, round(frame.height * scale))
+        intrinsic = self.measureImage(srcText)
+        if intrinsic is None:
+            intrinsic = Size(frame.width, frame.height)
+        target = _objectFitRect(
+            frame,
+            intrinsic.width,
+            intrinsic.height,
+            style.objectFit,
+            _objectPosition(style.objectPosition),
+        )
+        deviceWidth = max(1, round(target.width * scale))
+        deviceHeight = max(1, round(target.height * scale))
         key = (srcText, deviceWidth, deviceHeight)
         image = self._imageCache.get(key)
         if image is None:
@@ -2020,8 +2109,12 @@ class SkiaBackend:
             if len(self._imageCache) > 256:
                 self._imageCache.clear()
             self._imageCache[key] = image
+        rawRadius = style.borderRadius
+        radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         ctx.save()
-        ctx.translate(frame.x, frame.y)
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        ctx.clip()
+        ctx.translate(target.x, target.y)
         # The cached surface is at device resolution; undo the context scale.
         ctx.scale(1.0 / scale, 1.0 / scale)
         ctx.set_source_surface(image, 0, 0)
@@ -3374,6 +3467,80 @@ def _stickyOffset(
             top,
             bottom,
         ),
+    )
+
+
+def _outlineParts(style: Style) -> tuple[float, str | None]:
+    """(width, color) of an outline, from the shorthand and longhands."""
+    width = 0.0
+    if isinstance(style.outlineWidth, (int, float)):
+        width = float(style.outlineWidth)
+    elif isinstance(style.outlineWidth, str):
+        width = _lengthValue(style.outlineWidth) or 0.0
+    color = style.outlineColor
+    if isinstance(style.outline, str):
+        for token in _splitTokens(style.outline):
+            number = _lengthValue(token)
+            if number is not None:
+                width = number
+            elif _parseCssColor(token) is not None:
+                color = token
+    return width, color
+
+
+def _objectPosition(value: Any) -> tuple[float, float]:
+    """(x, y) fractions from a CSS ``object-position`` value."""
+    if not isinstance(value, str) or not value.strip():
+        return (0.5, 0.5)
+    x: float | None = None
+    y: float | None = None
+    for token in value.strip().lower().split():
+        if token in ("left", "right") and x is None:
+            x = 0.0 if token == "left" else 1.0
+        elif token in ("top", "bottom") and y is None:
+            y = 0.0 if token == "top" else 1.0
+        elif token == "center":
+            if x is None:
+                x = 0.5
+            elif y is None:
+                y = 0.5
+        elif token.endswith("%"):
+            with contextlib.suppress(ValueError):
+                number = float(token[:-1]) / 100
+                if x is None:
+                    x = number
+                elif y is None:
+                    y = number
+    return (x if x is not None else 0.5, y if y is not None else 0.5)
+
+
+def _objectFitRect(
+    frame: Frame,
+    imageWidth: float,
+    imageHeight: float,
+    fit: str | None,
+    position: tuple[float, float] = (0.5, 0.5),
+) -> Frame:
+    """The drawn image box inside *frame* for a CSS ``object-fit``."""
+    if imageWidth <= 0 or imageHeight <= 0 or frame.width <= 0 or frame.height <= 0:
+        return frame
+    mode = (fit or "fill").lower()
+    if mode == "fill":
+        return frame
+    if mode == "none":
+        width, height = imageWidth, imageHeight
+    else:
+        scale = min(frame.width / imageWidth, frame.height / imageHeight)
+        if mode == "cover":
+            scale = max(frame.width / imageWidth, frame.height / imageHeight)
+        elif mode == "scale-down":
+            scale = min(scale, 1.0)
+        width, height = imageWidth * scale, imageHeight * scale
+    return Frame(
+        frame.x + (frame.width - width) * position[0],
+        frame.y + (frame.height - height) * position[1],
+        width,
+        height,
     )
 
 
