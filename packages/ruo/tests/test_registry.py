@@ -71,3 +71,23 @@ def test_unknown_component_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture
 
     assert main(["remove", "button", "--cwd", str(tmp_path)]) == 0
     assert not (tmp_path / "component" / "ui" / "button.py").exists()
+
+
+def test_component_docs_are_generated_from_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ruo.registry import renderComponentDocs
+
+    docs = renderComponentDocs()
+    assert "# Ruo components" in docs
+    assert "## button" in docs
+    assert "## card" in docs
+    assert "`component/ui/button.py`" in docs
+    assert "Registry dependencies: `utils`, `cva`" in docs
+
+    output = tmp_path / "COMPONENTS.md"
+    assert main(["docs", "--output", str(output)]) == 0
+    assert output.read_text(encoding="utf-8") == docs
+
+    assert main(["docs"]) == 0
+    assert capsys.readouterr().out.startswith("# Ruo components")
