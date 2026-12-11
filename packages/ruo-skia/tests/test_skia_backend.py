@@ -33,6 +33,7 @@ from ruo_skia import (
     _parseGradient,
     _parseShadows,
     _parseTransforms,
+    _resolveTransforms,
     _scrollbar,
     _snapOffset,
     _snapTargets,
@@ -42,6 +43,7 @@ from ruo_skia import (
     _tiledStops,
     _topScope,
     _transformMatrix,
+    _transformOrigin,
 )
 from ruo_skia.gsk import _gskColorMatrix, _gskGradientBands, _gskShadows
 
@@ -883,9 +885,31 @@ def test_object_fit_rect() -> None:
 
 
 def test_outline_parts() -> None:
-    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red")
-    assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00")) == (3.0, "#00FF00")
-    assert _outlineParts(Style()) == (0.0, None)
+    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0)
+    assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00", outlineOffset=2)) == (
+        3.0,
+        "#00FF00",
+        2.0,
+    )
+    assert _outlineParts(Style()) == (0.0, None, 0.0)
+
+
+def test_transform_origin() -> None:
+    frame = Frame(10, 20, 100, 50)
+
+    assert _transformOrigin(None, frame) == (60.0, 45.0)
+    assert _transformOrigin("left top", frame) == (10.0, 20.0)
+    assert _transformOrigin("50% 50%", frame) == (60.0, 45.0)
+    assert _transformOrigin("25% 100%", frame) == (35.0, 70.0)
+
+
+def test_percentage_translate() -> None:
+    transforms = _parseTransforms("translate(50%, 10px)")
+    assert transforms[0].percentX is True
+    assert transforms[0].percentY is False
+
+    resolved = _resolveTransforms(transforms, Frame(0, 0, 200, 100))
+    assert (resolved[0].x, resolved[0].y) == (100.0, 10.0)
 
 
 def test_snap_offset() -> None:
