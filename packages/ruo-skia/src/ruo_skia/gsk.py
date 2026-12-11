@@ -17,9 +17,13 @@ from ruo.layout import Frame, Size
 from ruo_skia import (
     _filterMatrix,
     _fontSize,
+    _objectFitRect,
+    _objectPosition,
+    _outlineParts,
     _parseFilters,
     _parseGradient,
     _parseTransforms,
+    _svgIntrinsicSize,
 )
 
 __all__ = ["run"]
@@ -280,6 +284,27 @@ class Painter:
 
             self._borders(snapshot, style, frame)
 
+            outlineWidth, outlineColor = _outlineParts(style)
+            if outlineWidth > 0:
+                outline = _rgba(outlineColor or style.color or "#FAFAFA")
+                for band in (
+                    (
+                        frame.x - outlineWidth,
+                        frame.y - outlineWidth,
+                        frame.width + 2 * outlineWidth,
+                        outlineWidth,
+                    ),
+                    (
+                        frame.x - outlineWidth,
+                        frame.y + frame.height,
+                        frame.width + 2 * outlineWidth,
+                        outlineWidth,
+                    ),
+                    (frame.x - outlineWidth, frame.y, outlineWidth, frame.height),
+                    (frame.x + frame.width, frame.y, outlineWidth, frame.height),
+                ):
+                    snapshot.append_color(outline, self._rect(*band))
+
             if node.kind == "Text":
                 self._text(snapshot, node, style, frame)
             elif node.kind == "TextInput":
@@ -405,10 +430,46 @@ class Painter:
         src = node.props.get("src")
         if not src:
             return
-        texture = self._texture(str(src), frame)
-        if texture is None:
+        style = self._style(node)
+        text = str(src)
+        path = Path(text)
+        if text.lstrip().startswith("<svg") or (path.is_file() and path.suffix.lower() == ".svg"):
+            markup = text if text.lstrip().startswith("<svg") else path.read_text()
+            intrinsic = _svgIntrinsicSize(markup)
+            target = (
+                frame
+                if intrinsic is None
+                else _objectFitRect(
+                    frame,
+                    intrinsic.width,
+                    intrinsic.height,
+                    style.objectFit,
+                    _objectPosition(style.objectPosition),
+                )
+            )
+            texture = self._texture(text, target)
+            if texture is not None:
+                snapshot.append_texture(
+                    texture, self._rect(target.x, target.y, target.width, target.height)
+                )
             return
-        snapshot.append_texture(texture, self._rect(frame.x, frame.y, frame.width, frame.height))
+        from gi.repository import Gdk
+
+        try:
+            texture = Gdk.Texture.new_from_filename(text)
+        except Exception:
+            return
+        intrinsic = Size(float(texture.get_width()), float(texture.get_height()))
+        target = _objectFitRect(
+            frame,
+            intrinsic.width,
+            intrinsic.height,
+            style.objectFit,
+            _objectPosition(style.objectPosition),
+        )
+        snapshot.append_texture(
+            texture, self._rect(target.x, target.y, target.width, target.height)
+        )
 
     def _texture(self, src: str, frame: Frame) -> Any:
         from gi.repository import Gdk

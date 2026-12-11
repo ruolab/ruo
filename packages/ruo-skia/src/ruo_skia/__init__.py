@@ -429,16 +429,7 @@ class SkiaBackend:
         path = Path(text)
         if text.lstrip().startswith("<svg") or (path.is_file() and path.suffix.lower() == ".svg"):
             markup = text if text.lstrip().startswith("<svg") else path.read_text()
-            viewBox = re.search(r"viewBox=\"([\d.\-\s]+)\"", markup)
-            if viewBox is not None:
-                parts = viewBox.group(1).split()
-                if len(parts) == 4:
-                    return Size(float(parts[2]), float(parts[3]))
-            width = re.search(r"width=\"([\d.]+)", markup)
-            height = re.search(r"height=\"([\d.]+)", markup)
-            if width is not None and height is not None:
-                return Size(float(width.group(1)), float(height.group(1)))
-            return None
+            return _svgIntrinsicSize(markup)
         if path.is_file() and skia is not None:
             image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(path.read_bytes()))
             if image is not None:
@@ -3519,6 +3510,20 @@ def _outlineParts(style: Style) -> tuple[float, str | None]:
             elif _parseCssColor(token) is not None:
                 color = token
     return width, color
+
+
+def _svgIntrinsicSize(markup: str) -> Size | None:
+    """Intrinsic size declared by an SVG: viewBox, or width/height."""
+    viewBox = re.search(r"viewBox=\"([\d.\-\s]+)\"", markup)
+    if viewBox is not None:
+        parts = viewBox.group(1).split()
+        if len(parts) == 4:
+            return Size(float(parts[2]), float(parts[3]))
+    width = re.search(r"width=\"([\d.]+)", markup)
+    height = re.search(r"height=\"([\d.]+)", markup)
+    if width is not None and height is not None:
+        return Size(float(width.group(1)), float(height.group(1)))
+    return None
 
 
 def _objectPosition(value: Any) -> tuple[float, float]:

@@ -37,6 +37,7 @@ from ruo_skia import (
     _snapOffset,
     _snapTargets,
     _stickyOffset,
+    _svgIntrinsicSize,
     _textLines,
     _tiledStops,
     _topScope,
@@ -937,3 +938,9 @@ def test_snap_scroll_respects_proximity() -> None:
     container.scrollY = 80
     assert backend.snapScroll(container) is False
     assert container.scrollY == 80
+
+
+def test_svg_intrinsic_size() -> None:
+    assert _svgIntrinsicSize('<svg viewBox="0 0 24 12"></svg>') == Size(24, 12)
+    assert _svgIntrinsicSize('<svg width="10" height="8"></svg>') == Size(10, 8)
+    assert _svgIntrinsicSize("<svg></svg>") is None
