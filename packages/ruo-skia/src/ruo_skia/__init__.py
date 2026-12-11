@@ -361,6 +361,7 @@ class SkiaBackend:
         self._cssAnimations: dict[int, _CssAnimation] = {}
         self._cssAnimated: dict[int, dict[str, Any]] = {}
         self._imageCache: dict[tuple[str, int, int], Any] = {}
+        self._svgImageSources: list[str | None] | None = None
         self._textCache: dict[tuple[Any, ...], list[str]] = {}
         self._measureCtx: Any = None
         self._measureReady = False
@@ -573,6 +574,32 @@ class SkiaBackend:
                 raise RuntimeError("failed to encode Skia image")
             return bytes(data)
         return self._renderPngCairo(node, width, height, scale)
+
+    def renderSvg(self, node: _Node, width: int, height: int) -> bytes:
+        """Render the tree to vector SVG bytes at CSS-pixel dimensions."""
+        if skia is None:
+            raise RuntimeError("SVG rendering requires skia-python")
+
+        self._scale = 1.0
+        self._lastViewport = (width, height)
+        self._paintScroll = (0.0, 0.0)
+        stream = skia.DynamicMemoryWStream()
+        canvas = skia.SVGCanvas.Make(skia.Rect.MakeWH(width, height), stream)
+        sources: list[str | None] = []
+        self._svgImageSources = sources
+        try:
+            self._drawNode(canvas, node)
+            self._drawDocumentScrollbarSkia(canvas, width, height)
+            canvas.flush()
+            del canvas
+            stream.flush()
+            output = bytearray(stream.bytesWritten())
+            stream.copyTo(output)
+            svg = bytes(output).decode("utf-8")
+            return _restoreInlineSvgs(svg, sources).encode("utf-8")
+        finally:
+            self._svgImageSources = None
+            stream.flush()
 
     def renderPixels(
         self, node: _Node, width: int, height: int, scale: float = 1.0
@@ -1636,16 +1663,33 @@ class SkiaBackend:
     def _loadImage(self, src: str, frame: Frame) -> Any:
         if skia is None:
             return None
+        tracker = getattr(self, "_svgImageSources", None)
         # rasterize vectors at device resolution so icons stay crisp on HiDPI
         scaled = Frame(frame.x, frame.y, frame.width * self._scale, frame.height * self._scale)
         if src.lstrip().startswith("<svg"):
-            return _rasterSvgMarkup(src, scaled)
+            image = _rasterSvgMarkup(src, scaled)
+            if image is None:
+                return None
+            if tracker is not None:
+                tracker.append(src)
+            return image
         path = Path(src)
         if path.is_file() and path.suffix.lower() == ".svg":
-            return _rasterSvgMarkup(path.read_text(), scaled)
+            markup = path.read_text()
+            image = _rasterSvgMarkup(markup, scaled)
+            if image is None:
+                return None
+            if tracker is not None:
+                tracker.append(markup)
+            return image
         if path.is_file():
             data = path.read_bytes()
-            return skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+            image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+            if image is None:
+                return None
+            if tracker is not None:
+                tracker.append(None)
+            return image
         return None
 
     # -- cairo fallback rendering ------------------------------------------
@@ -2379,6 +2423,41 @@ class SkiaBackend:
             ctx.move_to(caret_x, frame.y + 4)
             ctx.line_to(caret_x, frame.y + frame.height - 4)
             ctx.stroke()
+
+
+def _tagAttr(tag: str, name: str) -> str | None:
+    match = re.search(rf'\b{name}="([^"]+)"', tag)
+    return match.group(1) if match is not None else None
+
+
+def _restoreInlineSvgs(svg: str, sources: list[str | None]) -> str:
+    """Replace Skia's rasterized inline SVG images with nested vector SVG."""
+
+    def replace(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        imageId = _tagAttr(tag, "id")
+        if imageId is None or not imageId.startswith("img_"):
+            return tag
+        suffix = imageId[4:]
+        if not suffix.isdigit():
+            return tag
+        index = int(suffix)
+        if index >= len(sources) or sources[index] is None:
+            return tag
+        markup = sources[index]
+        if markup is None:
+            return tag
+        sourceMatch = re.search(r"<svg\b([^>]*)>(.*)</svg>", markup.strip(), re.I | re.S)
+        if sourceMatch is None:
+            return tag
+        attrs, inner = sourceMatch.groups()
+        for attr in ("width", "height", "x", "y", "id"):
+            attrs = re.sub(rf"\s{attr}\s*=\s*(\"[^\"]*\"|'[^']*')", "", attrs, flags=re.I)
+        width = _tagAttr(tag, "width") or "24"
+        height = _tagAttr(tag, "height") or "24"
+        return f'<svg id="{imageId}"{attrs} width="{width}" height="{height}">{inner}</svg>'
+
+    return re.sub(r"<image\b[^>]*/?>", replace, svg, flags=re.I)
 
 
 def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
