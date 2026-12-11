@@ -1834,6 +1834,10 @@ class SkiaBackend:
             style.whiteSpace,
             style.textTransform,
             style.textOverflow,
+            style.letterSpacing,
+            style.textIndent,
+            style.lineClamp,
+            style.hyphens,
         )
         lines = self._textCache.get(key)
         if lines is None:
@@ -1843,19 +1847,42 @@ class SkiaBackend:
             self._textCache[key] = lines
         align = style.textAlign or "start"
         decoration = style.textDecorationLine or ""
+        spacing = (
+            float(style.letterSpacing) if isinstance(style.letterSpacing, (int, float)) else 0.0
+        )
+        indent = float(style.textIndent) if isinstance(style.textIndent, (int, float)) else 0.0
+        shadows = _parseShadows(style.textShadow)
         for index, line in enumerate(lines):
             if not line:
                 continue
-            lineWidth = ctx.text_extents(line).width
+            lineWidth = ctx.text_extents(line).width + spacing * max(len(line) - 1, 0)
             offset = 0.0
             if align == "center":
                 offset = (maxWidth - lineWidth) / 2
             elif align in ("right", "end"):
                 offset = maxWidth - lineWidth
-            lineX = x + offset
+            lineX = x + offset + (indent if index == 0 else 0.0)
             lineY = y + index * lineHeight
-            ctx.move_to(lineX, lineY)
-            ctx.show_text(line)
+            for shadow in shadows:
+                sr, sg, sb, sa = self._cairoColor(shadow.color)
+                ctx.set_source_rgba(sr, sg, sb, sa)
+                for shadowX, shadowY in _blurOffsets(shadow.blur):
+                    ctx.move_to(
+                        lineX + shadow.offsetX + shadowX,
+                        lineY + shadow.offsetY + shadowY,
+                    )
+                    ctx.show_text(line)
+            ctx.set_source_rgba(r, g, b, a)
+            if spacing:
+                cursor = lineX
+                for char in line:
+                    ctx.move_to(cursor, lineY)
+                    ctx.show_text(char)
+                    ext = ctx.text_extents(char)
+                    cursor += (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + spacing
+            else:
+                ctx.move_to(lineX, lineY)
+                ctx.show_text(line)
             if "underline" in decoration or "line-through" in decoration:
                 ctx.set_line_width(1)
                 if "underline" in decoration:
@@ -3046,6 +3073,37 @@ def _ellipsize(line: str, maxWidth: float, measure: Callable[[str], float]) -> s
     return line[:low] + ellipsis
 
 
+def _blurOffsets(blur: float) -> list[tuple[float, float]]:
+    """A few offsets approximating a blurred text shadow."""
+    if blur <= 0:
+        return [(0.0, 0.0)]
+    offsets = [(0.0, 0.0)]
+    for step in range(4):
+        angle = math.pi / 2 * step
+        offsets.append((math.cos(angle) * blur / 2, math.sin(angle) * blur / 2))
+    return offsets
+
+
+def _splitWord(
+    word: str,
+    limit: float,
+    measure: Callable[[str], float],
+    hyphenate: bool,
+) -> tuple[str | None, str]:
+    """Split an over-long word at a hyphen (or soft hyphen) for wrapping."""
+    for index in range(len(word) - 1, 0, -1):
+        marker = word[index - 1]
+        if marker == "-":
+            head, tail = word[:index], word[index:]
+        elif hyphenate and marker == "\u00ad":
+            head, tail = word[: index - 1] + "-", word[index:]
+        else:
+            continue
+        if measure(head) <= limit:
+            return head, tail
+    return None, word
+
+
 def _textLines(
     text: str,
     maxWidth: float,
@@ -3054,23 +3112,50 @@ def _textLines(
 ) -> list[str]:
     """Break text into lines with HTML-like white-space, wrapping and ellipsis."""
     text = _transformText(text, style)
+    spacing = style.letterSpacing
+    if isinstance(spacing, (int, float)) and spacing:
+        baseMeasure = measure
+
+        def spaced(value: str) -> float:
+            return baseMeasure(value) + spacing * len(value)
+
+        measure = spaced
     whiteSpace = (style.whiteSpace or "normal").strip().lower()
     paragraphs = text.split("\n") if whiteSpace in ("pre", "pre-wrap") else [" ".join(text.split())]
     wrap = whiteSpace not in ("nowrap", "pre") and maxWidth > 0
+    indent = float(style.textIndent) if isinstance(style.textIndent, (int, float)) else 0.0
+    hyphenate = style.hyphens in ("manual", "auto")
     lines: list[str] = []
+    firstLine = True
     for paragraph in paragraphs:
         if not wrap:
             lines.append(paragraph)
+            firstLine = False
             continue
         line = ""
         for word in paragraph.split(" "):
+            limit = maxWidth - (indent if firstLine else 0.0)
             trial = word if not line else f"{line} {word}"
-            if measure(trial) > maxWidth and line:
+            if measure(trial) > limit and line:
                 lines.append(line)
+                firstLine = False
                 line = word
             else:
                 line = trial
+            limit = maxWidth - (indent if firstLine else 0.0)
+            while line and measure(line) > limit:
+                head, tail = _splitWord(line, limit, measure, hyphenate)
+                if head is None:
+                    break
+                lines.append(head)
+                firstLine = False
+                line = tail
         lines.append(line)
+        firstLine = False
+    clamp = style.lineClamp
+    if isinstance(clamp, int) and clamp > 0 and len(lines) > clamp:
+        lines = lines[:clamp]
+        lines[-1] = _ellipsize(lines[-1] + "…", maxWidth, measure)
     if style.textOverflow == "ellipsis":
         lines = [_ellipsize(line, maxWidth, measure) for line in lines]
     return lines
