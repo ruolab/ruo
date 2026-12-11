@@ -36,6 +36,7 @@ from ruo_skia import (
     _topScope,
     _transformMatrix,
 )
+from ruo_skia.gsk import _gskGradientBands
 
 
 def test_skia_backend_builds_tree_and_measures() -> None:
@@ -765,3 +766,23 @@ def test_backdrop_region_clips_to_viewport_and_damage() -> None:
     assert _backdropRegion(Frame(-10, -10, 30, 30), viewport) == Frame(0, 0, 20, 20)
     assert _backdropRegion(Frame(300, 0, 10, 10), viewport) is None
     assert _backdropRegion(frame, viewport, Frame(50, 0, 40, 100)) == Frame(50, 30, 40, 50)
+
+
+def test_gsk_gradient_bands() -> None:
+    gradient = _parseGradient("linear-gradient(90deg, red, blue)")
+    assert gradient is not None
+    bands = _gskGradientBands(gradient, Frame(0, 0, 100, 20), count=4)
+
+    assert len(bands) == 4
+    assert bands[0][1] == Frame(0, 0, 25.5, 20)
+    assert bands[0][0][0] == pytest.approx(0.875)
+    assert bands[-1][0][2] == pytest.approx(0.875)
+
+    reversedGradient = _parseGradient("linear-gradient(270deg, red, blue)")
+    assert reversedGradient is not None
+    reversedBands = _gskGradientBands(reversedGradient, Frame(0, 0, 100, 20), count=4)
+    assert reversedBands[0][1] == Frame(75, 0, 25.5, 20)
+
+    diagonal = _parseGradient("linear-gradient(45deg, red, blue)")
+    assert diagonal is not None
+    assert len(_gskGradientBands(diagonal, Frame(0, 0, 100, 20))) == 1
