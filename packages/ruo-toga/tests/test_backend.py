@@ -59,6 +59,18 @@ def test_display_none() -> None:
     assert node.style.display == "pack"
 
 
+def test_user_select_toggles_native_label_selectability() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("Text", {"style": Style(userSelect="none")})
+    label = node.children[0]
+    native = label._impl.native
+    assert native is not None
+    assert not native.get_selectable()
+
+    backend.updateInstance(node, {"style": Style(userSelect="text")}, {})
+    assert native.get_selectable()
+
+
 def test_set_frame_is_a_noop() -> None:
     backend = TogaBackend()
     node = backend.createInstance("View", {})
