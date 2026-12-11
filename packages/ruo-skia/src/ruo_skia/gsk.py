@@ -14,7 +14,7 @@ from typing import Any
 
 from ruo import Element, Root, Style
 from ruo.layout import Frame, Size
-from ruo_skia import _fontSize
+from ruo_skia import _fontSize, _parseFilters, _parseGradient, _parseTransforms
 
 __all__ = ["run"]
 
@@ -38,6 +38,50 @@ def _rgba(value: str | None, opacity: float = 1.0) -> Any:
 
 def _px(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def _gskGradientBands(
+    gradient: Any, frame: Frame, count: int = 32
+) -> list[tuple[tuple[float, float, float, float], Frame]]:
+    """Approximate a gradient with axis-aligned color bands.
+
+    A diagonal gradient falls back to a single band of its middle color: Gtk
+    snapshots only append rectangles, so bands are the only portable approx.
+    """
+    from ruo_skia import _gradientColorAt
+
+    stops = gradient.stops
+    if len(stops) < 2:
+        return []
+    angle = gradient.angle % 360
+    if angle not in (0.0, 90.0, 180.0, 270.0):
+        return [(_gradientColorAt(stops, 0.5), frame)]
+    horizontal = angle in (90.0, 270.0)
+    reverse = angle in (0.0, 270.0)
+    length = frame.width if horizontal else frame.height
+    step = length / count
+    bands = []
+    for index in range(count):
+        position = (index + 0.5) / count
+        if reverse:
+            position = 1 - position
+        color = _gradientColorAt(stops, position)
+        start = frame.x if horizontal else frame.y
+        offset = length - (index + 1) * step if reverse else index * step
+        if horizontal:
+            band = Frame(start + offset, frame.y, step + 0.5, frame.height)
+        else:
+            band = Frame(frame.x, start + offset, frame.width, step + 0.5)
+        bands.append((color, band))
+    return bands
+
+
+def _rgbaColor(color: tuple[float, float, float, float]) -> Any:
+    from gi.repository import Gdk
+
+    rgba = Gdk.RGBA()
+    rgba.red, rgba.green, rgba.blue, rgba.alpha = color
+    return rgba
 
 
 def _side(style: Style, prefix: str, side: str, axis: str) -> float:
@@ -138,6 +182,39 @@ class Painter:
             if style.backgroundColor:
                 snapshot.append_color(_rgba(style.backgroundColor), rect)
 
+            gradient = _parseGradient(style.backgroundImage)
+            if gradient is not None:
+                for color, band in _gskGradientBands(gradient, frame):
+                    snapshot.append_color(
+                        _rgbaColor(color),
+                        self._rect(band.x, band.y, band.width, band.height),
+                    )
+
+            blur = next(
+                (entry.value for entry in _parseFilters(style.filter) if entry.kind == "blur"),
+                0.0,
+            )
+            if blur > 0 and hasattr(snapshot, "push_blur"):
+                snapshot.push_blur(blur)
+                pushed.append("blur")
+
+            offsetX = sum(
+                transform.x
+                for transform in _parseTransforms(style.transform)
+                if transform.kind == "translate"
+            )
+            offsetY = sum(
+                transform.y
+                for transform in _parseTransforms(style.transform)
+                if transform.kind == "translate"
+            )
+            if (offsetX or offsetY) and hasattr(snapshot, "save"):
+                from gi.repository import Graphene
+
+                snapshot.save()
+                pushed.append("save")
+                snapshot.translate(Graphene.Point().init(offsetX, offsetY))
+
             self._borders(snapshot, style, frame)
 
             if node.kind == "Text":
@@ -154,8 +231,11 @@ class Painter:
         for child in children:
             self.paint(snapshot, child)
 
-        for _ in pushed:
-            snapshot.pop()
+        for tag in reversed(pushed):
+            if tag == "save":
+                snapshot.restore()
+            else:
+                snapshot.pop()
 
     def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
         if not style.borderColor:
