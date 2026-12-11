@@ -22,10 +22,12 @@ __all__ = [
     "STYLE_ALIASES",
     "CSSRule",
     "Condition",
+    "ContainerQuery",
     "Environment",
     "Keyframe",
     "Keyframes",
     "Selector",
+    "parseContainerQuery",
     "parseCss",
     "parseCssDocument",
     "parseMediaQuery",
@@ -331,6 +333,44 @@ class Environment:
 
 
 @dataclass(frozen=True)
+class ContainerQuery:
+    """A parsed ``@container`` condition."""
+
+    condition: Condition
+    name: str | None = None
+
+
+def _containerFeature(text: str) -> Condition | None:
+    text = text.strip().lower()
+    text = re.sub(r"\b(inline-size|inline)\b", "width", text)
+    text = re.sub(r"\b(block-size|block)\b", "height", text)
+    return _mediaFeature(text)
+
+
+def parseContainerQuery(text: str) -> ContainerQuery | None:
+    """Parse ``name (min-width: 400px) and (...)``."""
+    text = text.strip().lower()
+    if not text:
+        return None
+    name = None
+    match = re.match(r"([a-z_][\w-]*)\s*(.*)", text)
+    if match is not None and not text.startswith("("):
+        name = match.group(1)
+        text = match.group(2).strip()
+    condition = None
+    for token in re.findall(r"\([^)]*\)", text):
+        feature = _containerFeature(token[1:-1])
+        if feature is None:
+            return None
+        condition = (
+            feature if condition is None else Condition("and", left=condition, right=feature)
+        )
+    if condition is None:
+        return None
+    return ContainerQuery(condition, name)
+
+
+@dataclass(frozen=True)
 class Condition:
     """A media or supports condition, evaluated against the viewport."""
 
@@ -572,6 +612,7 @@ class CSSRule:
     important: frozenset[str] = frozenset()
     media: Condition | None = None
     supports: Condition | None = None
+    containers: tuple[ContainerQuery, ...] = ()
 
     @property
     def specificity(self) -> tuple[int, int, int]:
@@ -642,7 +683,7 @@ def parseCssDocument(text: str) -> tuple[list[CSSRule], dict[str, Keyframes]]:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     counter = [0]
     keyframes: dict[str, Keyframes] = {}
-    rules = _parseRules(text, None, None, counter, keyframes)
+    rules = _parseRules(text, None, None, (), counter, keyframes)
     return rules, keyframes
 
 
@@ -685,6 +726,7 @@ def _parseRules(
     text: str,
     media: Condition | None,
     supports: Condition | None,
+    containers: tuple[ContainerQuery, ...],
     counter: list[int],
     keyframes: dict[str, Keyframes],
 ) -> list[CSSRule]:
@@ -703,6 +745,7 @@ def _parseRules(
             name = name.strip().lower()
             nestedMedia = media
             nestedSupports = supports
+            nestedContainers = containers
             if name in ("keyframes", "-webkit-keyframes"):
                 parsed = _parseKeyframes(conditionText.strip(), body)
                 if parsed is not None:
@@ -718,9 +761,23 @@ def _parseRules(
                 if condition is None:
                     continue
                 nestedSupports = _combine(supports, condition)
+            elif name == "container":
+                query = parseContainerQuery(conditionText)
+                if query is None:
+                    continue
+                nestedContainers = (*containers, query)
             else:
                 continue
-            rules.extend(_parseRules(body, nestedMedia, nestedSupports, counter, keyframes))
+            rules.extend(
+                _parseRules(
+                    body,
+                    nestedMedia,
+                    nestedSupports,
+                    nestedContainers,
+                    counter,
+                    keyframes,
+                )
+            )
             continue
         declarations, important = parseDeclarations(body)
         if not declarations:
@@ -737,6 +794,7 @@ def _parseRules(
                     important=frozenset(important),
                     media=media,
                     supports=supports,
+                    containers=containers,
                 )
             )
             counter[0] += 1
@@ -772,6 +830,8 @@ def resolveStyleSheet(
     elementId: str | None = None,
     viewport: Size | None = None,
     environment: Environment | None = None,
+    container: Size | None = None,
+    containerNames: frozenset[str] = frozenset(),
 ) -> Style:
     """Apply the cascade of *sheet* for an element, then its inline classes."""
     classes = frozenset((className or "").split())
@@ -790,6 +850,16 @@ def resolveStyleSheet(
             continue
         if rule.supports is not None and not rule.supports.test(Size(0, 0), environment):
             continue
+        if rule.containers:
+            if container is None:
+                continue
+            if any(
+                query.name is not None and query.name not in containerNames
+                for query in rule.containers
+            ):
+                continue
+            if not all(query.condition.test(container, environment) for query in rule.containers):
+                continue
         rules.append(rule)
     if not rules:
         return base
