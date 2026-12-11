@@ -45,6 +45,7 @@ from ruo_skia import (
     _topScope,
     _transformMatrix,
     _transformOrigin,
+    _transitionDuration,
 )
 from ruo_skia.gsk import (
     _borderEdges,
@@ -1199,3 +1200,12 @@ def test_horizontal_and_vertical_document_scrollbars() -> None:
     assert vertical.axis == "y"
     assert horizontal.thumb.x > horizontal.track.x
     assert vertical.thumb.y > vertical.track.y
+
+
+def test_transition_duration_css_units() -> None:
+    assert _transitionDuration(Style(transition="all 150ms")) == 0.15
+    assert _transitionDuration(Style(transition="all 0.15s")) == 0.15
+    assert _transitionDuration(Style(transitionDuration="150ms")) == 0.15
+    assert _transitionDuration(Style(transitionDuration="0.15s")) == 0.15
+    assert _transitionDuration(Style(transitionDuration=150)) == 0.15
+    assert _transitionDuration(Style(transitionDuration=0.15)) == 0.00015

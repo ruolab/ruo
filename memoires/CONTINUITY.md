@@ -80,7 +80,11 @@ Si `git pull --ff-only` échoue parce que des changements locaux sont présents,
 ### Showcase `examples/showcase`
 
 - `Dashboard` user-modified **non touché**.
-- `examples/showcase/components/` : `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `Button`, `Badge`, `Input`, `Label`, `ComponentGallery`.
+- `examples/showcase/component/ui/` : `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction`, `Button`, `buttonVariants`, `Badge`, `badgeVariants`, `Input`, `Label`.
+- `examples/showcase/component/example.py` : `ComponentGallery`.
+- `examples/showcase/utils/` : `cn`, `clsx`, `twMerge`, `mergeClasses`, `ClassValue`, `renderChildren`, `tailwindCss`.
+- `@layer`, `@media`, `@supports`-compatible syntax non ajouté inutilement, utility classes Tailwind CSS sous-ensemble généré (`flex`, `grid`, `p-*`, `m-*`, `gap`, `w/h`, `min/max`, `rounded`, `border`, `bg`, `text`, `font`, `shadow`, `overflow`, `transition`, `duration`, etc.), pas Tailwind complet ni shadcn complet. Pseudo-classes `hover`, `focus`, `active`, `disabled`, `dark`, responsive `md`, `sm`, `@container`, `asChild`, `Slot`, `cva`, Radix non ajoutés.
+- Scrollbars Skia + Cairo + GSk **visibles + thin 4 px**, `#71717B`, track `.12`, thumb `.55`, horizontale + verticale, document + scrollable containers, clair + sombre. Scrollbars document Skia/Cairo X track + Y, scroll horizontal document Skia incomplet; pas `scrollbarWidth`, `scrollbarColor`, `scrollbarGutter`, `scrollbarStyle`.
 - `examples/showcase/style.css` : vars `:root`, `@layer`, `@media`, `@supports`-compatible syntax non ajouté inutilement, card / header / title / description / content / footer / button + variants / badge / input / label, responsive shrink, `min-height`, `overflow`, `user-select`. Seulement propriétés supportées ; pas claim shadcn complet.
 - `main.py` rend `Dashboard` + `ComponentGallery` dans `.showcase-root`; `app`, `styles`.
 - `styles=stylesheetFromCss(ROOT / "style.css".read_text(...))` conceptuel ; implémentation `styles() -> StyleSheet`.
@@ -162,10 +166,10 @@ git status --short
 ### Dernier résultat avant cette documentation
 
 ```text
-308 passed
-Success: no issues found in 45 source files
-61 files already formatted
-All checks passed!       # Ruff check excluant __init__.py local F401/E722
+325 passed
+Success: no issues found in 49 source files
+72 files already formatted
+All checks passed!       # Ruff check excluant les erreurs __init__.py préexistantes F401/E722
 ```
 
 Skips absents quand Toga + Cairo + Xvfb + Skia sont installés. Sans dépendances optionnelles, attendus : `toga`, `cairo`, `test_render`, etc.; ne pas compter skip comme test effectif.

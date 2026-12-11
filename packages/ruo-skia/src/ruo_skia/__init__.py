@@ -786,21 +786,33 @@ class SkiaBackend:
             return
         self._documentExtent = extent
         width, height = self._lastViewport
-        if width > 0 and height > 0 and extent.height > height:
-            self._invalidate(Frame(max(width - 12, 0), 0, 12, height))
+        if width > 0 and height > 0:
+            if extent.height > height:
+                self._invalidate(Frame(max(width - 8, 0), 0, 8, height))
+            if extent.width > width:
+                self._invalidate(Frame(0, max(height - 8, 0), width, 8))
 
     def _fillScrollbarCairo(self, ctx: Any, bar: Scrollbar) -> None:
-        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
-            ctx.set_source_rgba(1.0, 1.0, 1.0, alpha)
+        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
+            ctx.set_source_rgba(113 / 255, 113 / 255, 123 / 255, alpha)
             self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.width / 2)
             ctx.fill()
 
     def _drawDocumentScrollbarCairo(self, ctx: Any, width: float, height: float) -> None:
         bar = _scrollbar(
-            Frame(width - 10, 2, 8, height - 4),
+            Frame(width - 8, 2, 4, height - 4),
             self._documentExtent.height,
             height,
             self._scrollY,
+        )
+        if bar is not None:
+            self._fillScrollbarCairo(ctx, bar)
+        bar = _scrollbar(
+            Frame(2, height - 8, width - 4, 4),
+            self._documentExtent.width,
+            width,
+            0.0,
+            "x",
         )
         if bar is not None:
             self._fillScrollbarCairo(ctx, bar)
@@ -813,7 +825,7 @@ class SkiaBackend:
             return
         frame = node.frame
         content = self._contentExtent(node)
-        thickness = 6.0
+        thickness = 4.0
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -847,8 +859,8 @@ class SkiaBackend:
     def _fillScrollbarSkia(self, canvas: Any, bar: Scrollbar) -> None:
         if skia is None:
             return
-        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
-            paint = skia.Paint(AntiAlias=True, Color=skia.Color(255, 255, 255, int(255 * alpha)))
+        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
+            paint = skia.Paint(AntiAlias=True, Color=skia.Color(113, 113, 123, int(255 * alpha)))
             canvas.drawRRect(
                 skia.RRect.MakeRectXY(
                     skia.Rect.MakeXYWH(frame.x, frame.y, frame.width, frame.height),
@@ -860,10 +872,19 @@ class SkiaBackend:
 
     def _drawDocumentScrollbarSkia(self, canvas: Any, width: float, height: float) -> None:
         bar = _scrollbar(
-            Frame(width - 10, 2, 8, height - 4),
+            Frame(width - 8, 2, 4, height - 4),
             self._documentExtent.height,
             height,
             self._scrollY,
+        )
+        if bar is not None:
+            self._fillScrollbarSkia(canvas, bar)
+        bar = _scrollbar(
+            Frame(2, height - 8, width - 4, 4),
+            self._documentExtent.width,
+            width,
+            0.0,
+            "x",
         )
         if bar is not None:
             self._fillScrollbarSkia(canvas, bar)
@@ -876,7 +897,7 @@ class SkiaBackend:
             return
         frame = node.frame
         content = self._contentExtent(node)
-        thickness = 6.0
+        thickness = 4.0
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -2543,7 +2564,7 @@ def _transitionDuration(style: Style) -> float | None:
     if match is None:
         return None
     value = float(match.group(1))
-    return value / 1000.0 if match.group(2) == "s" else value
+    return value if match.group(2) == "s" else value / 1000.0
 
 
 def _transitionProperties(style: Style) -> set[str] | None:

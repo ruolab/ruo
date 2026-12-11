@@ -215,9 +215,9 @@ class Painter:
         self.paintScroll: tuple[float, float] = (scrollX, scrollY)
 
     def _bar(self, snapshot: Any, bar: Any) -> None:
-        for frame, alpha in ((bar.track, 0.05), (bar.thumb, 0.28)):
+        for frame, alpha in ((bar.track, 0.12), (bar.thumb, 0.55)):
             snapshot.append_color(
-                _rgba("#FFFFFF", alpha),
+                _rgba("#71717B", alpha),
                 self._rect(frame.x, frame.y, frame.width, frame.height),
             )
 
@@ -229,7 +229,7 @@ class Painter:
             return
         frame = node.frame
         content = _contentExtent(node)
-        thickness = 6.0
+        thickness = 4.0
         if clipY in {"scroll", "auto"}:
             bar = _scrollbar(
                 Frame(
@@ -752,7 +752,7 @@ def _make_view_class() -> Any:
             snapshot.restore()
             if self.documentHeight > self.get_height():
                 bar = _scrollbar(
-                    Frame(self.get_width() - 10, 2, 8, self.get_height() - 4),
+                    Frame(self.get_width() - 8, 2, 4, self.get_height() - 4),
                     self.documentHeight,
                     self.get_height(),
                     self.scrollY,
@@ -761,7 +761,7 @@ def _make_view_class() -> Any:
                     painter._bar(snapshot, bar)
             if self.documentWidth > self.get_width():
                 bar = _scrollbar(
-                    Frame(2, self.get_height() - 10, self.get_width() - 4, 8),
+                    Frame(2, self.get_height() - 8, self.get_width() - 4, 4),
                     self.documentWidth,
                     self.get_width(),
                     self.scrollX,
