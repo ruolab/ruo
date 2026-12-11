@@ -1270,41 +1270,62 @@ class _Engine:
         )
         align, justify = self._itemsAlignment(box.style)
 
+        rowTracks = (
+            self._tracks(box.style.gridTemplateRows, contentH or 0.0)
+            if box.style.gridTemplateRows
+            else []
+        )
+        columnFlow = bool(rowTracks) and (box.style.gridAutoFlow or "").startswith("column")
+        placements: list[tuple[Box, int, int]] = []
+        if columnFlow:
+            rows = len(rowTracks)
+            for index, child in enumerate(items):
+                placements.append((child, index % rows, index // rows))
+        else:
+            for index, child in enumerate(items):
+                placements.append((child, index // columns, index % columns))
+        neededColumns = max((column for _child, _row, column in placements), default=0) + 1
+        if neededColumns > len(tracks):
+            remaining = max(contentW - sum(tracks) - colGap * max(len(tracks) - 1, 0), 0.0)
+            extra = neededColumns - len(tracks)
+            share = max((remaining - colGap * extra) / extra, 0.0)
+            tracks.extend([share] * extra)
+            columns = len(tracks)
+        neededRows = max((row for _child, row, _column in placements), default=0) + 1
+
         records: list[_GridItem] = []
-        rowHeights: list[float] = []
-        for rowIndex, start in enumerate(range(0, len(items), columns)):
-            row = items[start : start + columns]
-            rowH = 0.0
-            for index, child in enumerate(row):
-                cellW = tracks[index]
-                marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
-                itemJustify = self._alignName(child.style.justifySelf or justify)
-                explicit = self._resolveBoxSize(child.style.width, child, cellW)
-                if itemJustify == "stretch" and explicit is None:
-                    width = max(cellW - marginL - marginR, 0.0)
-                elif explicit is not None:
-                    width = min(explicit, max(cellW - marginL - marginR, 0.0))
-                else:
-                    width = min(
-                        self._intrinsicWidth(child, cellW),
-                        max(cellW - marginL - marginR, 0.0),
-                    )
-                size = self._box(child, 0, 0, width, None, cellW, contentH or 0.0)
-                records.append(
-                    _GridItem(
-                        child,
-                        rowIndex,
-                        index,
-                        width,
-                        size.height,
-                        marginT,
-                        marginR,
-                        marginB,
-                        marginL,
-                    )
+        rowHeights: list[float] = [0.0] * neededRows
+        for child, rowIndex, columnIndex in placements:
+            cellW = tracks[columnIndex]
+            marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
+            itemJustify = self._alignName(child.style.justifySelf or justify)
+            explicit = self._resolveBoxSize(child.style.width, child, cellW)
+            if itemJustify == "stretch" and explicit is None:
+                width = max(cellW - marginL - marginR, 0.0)
+            elif explicit is not None:
+                width = min(explicit, max(cellW - marginL - marginR, 0.0))
+            else:
+                width = min(
+                    self._intrinsicWidth(child, cellW),
+                    max(cellW - marginL - marginR, 0.0),
                 )
-                rowH = max(rowH, size.height + marginT + marginB)
-            rowHeights.append(rowH)
+            size = self._box(child, 0, 0, width, None, cellW, contentH or 0.0)
+            records.append(
+                _GridItem(
+                    child,
+                    rowIndex,
+                    columnIndex,
+                    width,
+                    size.height,
+                    marginT,
+                    marginR,
+                    marginB,
+                    marginL,
+                )
+            )
+            rowHeights[rowIndex] = max(rowHeights[rowIndex], size.height + marginT + marginB)
+        for index in range(min(len(rowTracks), neededRows)):
+            rowHeights[index] = rowTracks[index]
 
         alignContent, justifyContent = self._contentAlignment(box.style)
         totalH = sum(rowHeights) + rowGap * max(len(rowHeights) - 1, 0)
