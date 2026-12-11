@@ -350,6 +350,7 @@ class SkiaBackend:
         self._damage: list[Frame] = []
         self._fullDamage = True
         self._paintClip: Frame | None = None
+        self._paintScroll: tuple[float, float] = (0.0, 0.0)
         self._scrollY = 0.0
         self._documentExtent = Size(0, 0)
         self._lastViewport: tuple[float, float] = (0, 0)
@@ -626,6 +627,7 @@ class SkiaBackend:
         ctx.scale(scale, scale)
         self._paintClip = None
         scroll = self._scrollY
+        self._paintScroll = (0.0, scroll)
         if self._fullDamage:
             ctx.set_operator(cairo.OPERATOR_CLEAR)
             ctx.paint()
@@ -674,6 +676,24 @@ class SkiaBackend:
             self._scrollY = y
             self._fullDamage = True
             self._damage.clear()
+
+    def _scrollPort(self, node: _Node) -> Frame:
+        """The nearest scrollable ancestor box, or the window viewport."""
+        item = node.parent
+        top: _Node | None = node
+        while item is not None:
+            style = self._style(item)
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            values = {"hidden", "scroll", "auto", "clip"}
+            if clipX in values or clipY in values:
+                return item.frame
+            top = item
+            item = item.parent
+        width, height = self._lastViewport
+        if width <= 0 or height <= 0:
+            return top.frame if top is not None else node.frame
+        return Frame(0, 0, width, height)
 
     def _contentExtent(self, node: _Node) -> Size:
         """The extent of a container's descendants, relative to its origin."""
@@ -1004,6 +1024,7 @@ class SkiaBackend:
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
         ctx = cairo.Context(surface)
         ctx.scale(scale, scale)
+        self._paintScroll = (0.0, 0.0)
         self._drawNodeCairo(ctx, node)
         self._drawDocumentScrollbarCairo(ctx, width, height)
         buf = BytesIO()
@@ -1806,9 +1827,29 @@ class SkiaBackend:
                     ctx.stroke()
         ctx.new_path()
 
+        if style.position == "sticky":
+            stickyX, stickyY = _stickyOffset(
+                frame,
+                node.parent.frame if node.parent is not None else frame,
+                self._paintScroll[0],
+                self._paintScroll[1],
+                top=_insetValue(style.top),
+                right=_insetValue(style.right),
+                bottom=_insetValue(style.bottom),
+                left=_insetValue(style.left),
+                viewport=self._scrollPort(node),
+            )
+            if stickyX or stickyY:
+                ctx.translate(stickyX, stickyY)
+
         previousClip = self._paintClip
+        previousScroll = self._paintScroll
         if node.scrollX or node.scrollY:
             ctx.translate(-node.scrollX, -node.scrollY)
+            self._paintScroll = (
+                previousScroll[0] + node.scrollX,
+                previousScroll[1] + node.scrollY,
+            )
             if previousClip is not None:
                 self._paintClip = Frame(
                     previousClip.x + node.scrollX,
@@ -1842,6 +1883,7 @@ class SkiaBackend:
         if filters:
             self._filterStack.pop()
         self._paintClip = previousClip
+        self._paintScroll = previousScroll
         ctx.restore()
 
     def _drawTextCairo(
@@ -3253,6 +3295,88 @@ def _clipped(frame: Frame | None, clip: Frame | None) -> Frame | None:
     return Frame(x0, y0, x1 - x0, y1 - y0)
 
 
+def _insetValue(value: Any) -> float | None:
+    """A sticky inset as a number, or ``None``."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        return _lengthValue(value)
+    return None
+
+
+def _stickyOffset(
+    frame: Frame,
+    containing: Frame,
+    scrollX: float,
+    scrollY: float,
+    *,
+    top: float | None = None,
+    right: float | None = None,
+    bottom: float | None = None,
+    left: float | None = None,
+    viewport: Frame | None = None,
+) -> tuple[float, float]:
+    """Clamped offset that keeps a sticky box inside its scrollport.
+
+    *frame* and *containing* are in document coordinates; *scrollX/Y* are the
+    offsets of the ancestor scroll containers; *viewport* is the scrollport
+    before scrolling (defaults to *containing*).
+    """
+    port = viewport if viewport is not None else containing
+    portX = port.x + scrollX
+    portY = port.y + scrollY
+
+    def axis(
+        position: float,
+        size: float,
+        containerPosition: float,
+        containerSize: float,
+        portPosition: float,
+        portSize: float,
+        startInset: float | None,
+        endInset: float | None,
+    ) -> float:
+        lower = float("-inf")
+        upper = float("inf")
+        if startInset is not None:
+            lower = portPosition + startInset - position
+        if endInset is not None:
+            upper = portPosition + portSize - endInset - size - position
+        offset = 0.0
+        if offset < lower:
+            offset = lower
+        if offset > upper:
+            offset = upper
+        minimum = containerPosition - position
+        maximum = containerPosition + containerSize - size - position
+        if minimum > maximum:
+            minimum = maximum
+        return min(max(offset, minimum), maximum)
+
+    return (
+        axis(
+            frame.x,
+            frame.width,
+            containing.x,
+            containing.width,
+            portX,
+            port.width,
+            left,
+            right,
+        ),
+        axis(
+            frame.y,
+            frame.height,
+            containing.y,
+            containing.height,
+            portY,
+            port.height,
+            top,
+            bottom,
+        ),
+    )
+
+
 def _backdropRegion(frame: Frame, viewport: Frame, clip: Frame | None = None) -> Frame | None:
     """The visible part of a node's backdrop, in device coordinates."""
     region = _clipped(frame, viewport)
@@ -3261,11 +3385,35 @@ def _backdropRegion(frame: Frame, viewport: Frame, clip: Frame | None = None) ->
     return region
 
 
+def _scrollPortOf(node: _Node) -> Frame:
+    """The nearest scrollable ancestor frame, or the topmost ancestor."""
+    item = node.parent
+    top: _Node = node
+    values = {"hidden", "scroll", "auto", "clip"}
+    while item is not None:
+        style = item.props.get("style")
+        if isinstance(style, Style):
+            clipX = style.overflowX if style.overflowX is not None else style.overflow
+            clipY = style.overflowY if style.overflowY is not None else style.overflow
+            if clipX in values or clipY in values:
+                return item.frame
+        top = item
+        item = item.parent
+    return top.frame
+
+
 def _hit(node: _Node, x: float, y: float) -> list[_Node]:
     """Hit-test in paint order (bottom to top); callers iterate reversed."""
     hits: list[_Node] = []
 
-    def visit(item: _Node, clip: Frame | None, pointX: float, pointY: float) -> None:
+    def visit(
+        item: _Node,
+        clip: Frame | None,
+        pointX: float,
+        pointY: float,
+        scrollX: float,
+        scrollY: float,
+    ) -> None:
         if item.kind == "#text":
             return
         style = item.props.get("style")
@@ -3278,7 +3426,27 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
                 centerY = item.frame.y + item.frame.height / 2
                 matrix = _invert(_transformMatrix(transforms, centerX, centerY))
                 pointX, pointY = _applyPoint(matrix, pointX, pointY)
-        frame = _clipped(item.frame, clip)
+        stickyX = 0.0
+        stickyY = 0.0
+        if isinstance(style, Style) and style.position == "sticky":
+            stickyX, stickyY = _stickyOffset(
+                item.frame,
+                item.parent.frame if item.parent is not None else item.frame,
+                scrollX,
+                scrollY,
+                top=_insetValue(style.top),
+                right=_insetValue(style.right),
+                bottom=_insetValue(style.bottom),
+                left=_insetValue(style.left),
+                viewport=_scrollPortOf(item),
+            )
+        shifted = Frame(
+            item.frame.x + stickyX,
+            item.frame.y + stickyY,
+            item.frame.width,
+            item.frame.height,
+        )
+        frame = _clipped(shifted, clip)
         if (
             frame is not None
             and frame.width > 0
@@ -3300,29 +3468,31 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
                 if frame is None:
                     return
                 band = Frame(
-                    frame.x if clipsX else -1e9,
-                    frame.y if clipsY else -1e9,
-                    frame.width if clipsX else 2e9,
-                    frame.height if clipsY else 2e9,
+                    shifted.x if clipsX else -1e9,
+                    shifted.y if clipsY else -1e9,
+                    shifted.width if clipsX else 2e9,
+                    shifted.height if clipsY else 2e9,
                 )
                 childClip = _clipped(band, clip)
                 if childClip is None:
                     return
-        scrollX = item.scrollX
-        scrollY = item.scrollY
-        if (scrollX or scrollY) and childClip is not None:
+        scrollX += item.scrollX
+        scrollY += item.scrollY
+        if (item.scrollX or item.scrollY) and childClip is not None:
             childClip = Frame(
-                childClip.x + scrollX,
-                childClip.y + scrollY,
+                childClip.x + item.scrollX,
+                childClip.y + item.scrollY,
                 childClip.width,
                 childClip.height,
             )
+        pointX = pointX - stickyX + item.scrollX
+        pointY = pointY - stickyY + item.scrollY
         children = [child for child in item.children if isinstance(child, _Node)]
         children.sort(key=_zIndex)
         for child in children:
-            visit(child, childClip, pointX + scrollX, pointY + scrollY)
+            visit(child, childClip, pointX, pointY, scrollX, scrollY)
 
-    visit(node, None, x, y)
+    visit(node, None, x, y, 0.0, 0.0)
     return hits
 
 
