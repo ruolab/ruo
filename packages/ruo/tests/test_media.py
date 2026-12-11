@@ -1,4 +1,4 @@
-"""Tests for the media components and the ruoview protocol."""
+"""Tests for the media components and the ruo protocol."""
 
 from __future__ import annotations
 
@@ -27,16 +27,16 @@ def test_media_kind_from_extension() -> None:
 
 
 def test_parse_ruoview() -> None:
-    parsed = parseRuoview("ruoview://app/settings?tab=1#top")
+    parsed = parseRuoview("ruo://app/settings?tab=1#top")
 
     assert parsed.path == "app/settings"
     assert parsed.query == {"tab": "1"}
     assert parsed.fragment == "top"
 
-    with pytest.raises(ValueError, match="not a ruoview"):
+    with pytest.raises(ValueError, match="not a ruo"):
         parseRuoview("https://example.com")
     with pytest.raises(ValueError, match="without a path"):
-        parseRuoview("ruoview://")
+        parseRuoview("ruo://")
 
 
 def test_resolve_ruoview_stays_inside(tmp_path: Path) -> None:
@@ -44,9 +44,9 @@ def test_resolve_ruoview_stays_inside(tmp_path: Path) -> None:
     page = tmp_path / "app" / "page.ruo"
     page.write_text("")
 
-    assert resolveRuoview("ruoview://app/page.ruo", tmp_path) == page.resolve()
+    assert resolveRuoview("ruo://app/page.ruo", tmp_path) == page.resolve()
     with pytest.raises(ValueError, match="escapes"):
-        resolveRuoview("ruoview://../secret", tmp_path)
+        resolveRuoview("ruo://../secret", tmp_path)
 
 
 def test_media_renders_the_matching_host() -> None:
@@ -58,9 +58,9 @@ def test_media_renders_the_matching_host() -> None:
     assert node.kind == "Video"
 
 
-def test_media_routes_ruoview_to_embed(tmp_path: Path) -> None:
+def test_media_routes_ruo_to_embed(tmp_path: Path) -> None:
     root, container = makeRoot()
-    root.render(Media(src="ruoview://app/page", base=tmp_path))
+    root.render(Media(src="ruo://app/page", base=tmp_path))
 
     node = container.children[0]
     assert isinstance(node, Node)
