@@ -1648,14 +1648,26 @@ def _lanAddress() -> str:
 
 
 def _printQr(url: str) -> None:
-    """Print a QR code for *url* when segno is installed."""
+    """Print a fixed-size QR code for *url* when segno is installed.
+
+    A fixed version keeps every QR the same size whatever the URL, and a
+    quiet zone of blank cells separates it from the surrounding text.
+    """
     try:
         import segno
     except ImportError:
         return
-    matrix = [list(row) for row in segno.make(url, error="m").matrix]
+    try:
+        code = segno.make(url, error="m", version=3)
+    except Exception:  # too long for the fixed version
+        code = segno.make(url, error="m")
+    matrix = [list(row) for row in code.matrix]
+    quiet = 2
+    width = len(matrix) + 2 * quiet
+    blank = [0] * width
+    matrix = [blank] * quiet + [[0] * quiet + row + [0] * quiet for row in matrix] + [blank] * quiet
     if len(matrix) % 2:
-        matrix.append([0] * len(matrix[0]))
+        matrix.append(blank)
     blocks = {(0, 0): " ", (1, 0): "▄", (0, 1): "▀", (1, 1): "█"}
     lines = []
     for index in range(0, len(matrix), 2):
