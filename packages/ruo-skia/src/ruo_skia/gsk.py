@@ -12,6 +12,7 @@ import math
 import os
 import queue
 import re
+import socket
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -1634,6 +1635,18 @@ def _selectionRanges(
     return spans
 
 
+def _lanAddress() -> str:
+    """The local network address, for other devices on the same network."""
+    with contextlib.suppress(OSError):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 9))  # no packet is sent
+            return str(probe.getsockname()[0])
+        finally:
+            probe.close()
+    return "127.0.0.1"
+
+
 def _printQr(url: str) -> None:
     """Print a QR code for *url* when segno is installed."""
     try:
@@ -1977,15 +1990,18 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
-        elif key in ("h", "?"):
-            menu()
         elif key == "q":
             state["quit"] = True
             app = state.get("app")
             if app is not None:
                 app.quit()
+            return
+        elif key in ("h", "?"):
+            menu()
+            return
+        menu()
 
-    def openWeb(host: str = "127.0.0.1", stateKey: str = "webUrl", qr: bool = True) -> None:
+    def openWeb(host: str = "0.0.0.0", stateKey: str = "webUrl", qr: bool = True) -> None:
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
         if state.get(stateKey):
             log(f"web: {state[stateKey]}")
@@ -1999,9 +2015,11 @@ def run(
 
         def announce(url: str) -> None:
             state[stateKey] = url
-            log(f"web: {url}")
+            log(f"web: {url.replace('0.0.0.0', '127.0.0.1')}")
+            if host == "0.0.0.0":
+                log(f"web (network): http://{_lanAddress()}:{url.rsplit(':', 1)[-1]}")
             if qr:
-                _printQr(url)
+                _printQr(url.replace("0.0.0.0", _lanAddress()))
 
         def work() -> None:
             try:
@@ -2747,8 +2765,13 @@ def run(
 
     restoreKeys = _installKeyCommands(commands.put)
     try:
+        if watch is not None:
+            # Dev server: the web view (and its QR) is available from the start.
+            openWeb()
         menu()
         openWindow()
+        if not state.get("quit"):
+            menu()
         # The dev server outlives its window: keep handling commands until q.
         while not state.get("quit"):
             key = commands.get()
