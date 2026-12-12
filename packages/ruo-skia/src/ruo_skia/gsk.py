@@ -7,12 +7,10 @@ renders HTML-like CSS widgets, and text is shaped by Pango.
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import math
 import os
 import re
-import signal
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -20,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
+from ruo.devkeys import installKeyCommands as _installKeyCommands
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
@@ -27,6 +26,7 @@ from ruo_skia import (
     _contentExtent,
     _cornerRadii,
     _cursorFor,
+    _dragHandler,
     _filterMatrix,
     _fontSize,
     _hit,
@@ -1628,75 +1628,6 @@ def _selectionRanges(
     return spans
 
 
-def _installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
-    """Read single keys from the terminal (Expo-style dev commands).
-
-    Returns a function restoring the terminal settings.
-    """
-    try:
-        if not sys.stdin.isatty():
-            return lambda: None
-        import termios
-        import threading
-        import tty
-    except (ImportError, ValueError, OSError):
-        return lambda: None
-    try:
-        fd = sys.stdin.fileno()
-        saved = termios.tcgetattr(fd)
-        tty.setcbreak(fd)
-    except (termios.error, OSError):
-        return lambda: None
-    stop = threading.Event()
-    restored = False
-
-    def restore() -> None:
-        """Put the terminal back in its original mode (idempotent)."""
-        nonlocal restored
-        if restored:
-            return
-        restored = True
-        stop.set()
-        with contextlib.suppress(Exception):
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-
-    def loop() -> None:
-        import select
-
-        try:
-            while not stop.is_set():
-                ready, _w, _x = select.select([fd], [], [], 0.25)
-                if not ready:
-                    continue
-                data = os.read(fd, 1)
-                if not data:
-                    break
-                handle(data.decode(errors="ignore"))
-        except OSError:
-            pass
-        finally:
-            restore()
-
-    threading.Thread(target=loop, name="ruo-keys", daemon=True).start()
-    # Ctrl+C, window close or SIGTERM (from a relaunch) must never leave the
-    # user's terminal in cbreak mode.
-    atexit.register(restore)
-    previous = signal.getsignal(signal.SIGTERM)
-
-    def onTerminate(signum: int, frame: Any) -> None:
-        restore()
-        if previous is signal.SIG_IGN:
-            return
-        if callable(previous):
-            previous(signum, frame)
-            return
-        raise SystemExit(128 + signum)
-
-    with contextlib.suppress(ValueError, OSError):
-        signal.signal(signal.SIGTERM, onTerminate)
-    return restore
-
-
 def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
     """Successive trees that mount *element*'s children a few at a time.
 
@@ -2041,7 +1972,14 @@ def run(
 
         def work() -> None:
             try:
-                serve(app, styles=styles, port=0, size=(width, height), onReady=announce)
+                serve(
+                    app,
+                    styles=styles,
+                    port=0,
+                    size=(width, height),
+                    watch=watch,
+                    onReady=announce,
+                )
             except Exception as error:  # a busy port or a broken app must not kill the window
                 log(f"web error: {error}")
 
@@ -2528,8 +2466,23 @@ def run(
 
         def onDragBegin(_gesture: Any, startX: float, startY: float) -> None:
             state["dragStart"] = (startX, startY)
+            node = state["node"]
+            handler = None
+            if node is not None:
+                handler = _dragHandler(
+                    _hit(node, startX + state["scrollX"], startY + state["scrollY"])
+                )
+            state["dragHandler"] = handler
+            if handler is not None and callable(handler.props.get("onDragStart")):
+                handler.props["onDragStart"](startX + state["scrollX"], startY + state["scrollY"])
 
         def onDragUpdate(_gesture: Any, offsetX: float, offsetY: float) -> None:
+            handler = state.get("dragHandler")
+            if handler is not None:
+                if callable(handler.props.get("onDrag")):
+                    handler.props["onDrag"](offsetX, offsetY)
+                view.queue_draw()
+                return
             start = state.get("dragStart")
             dragging = state.get("dragging")
             anchor = state.get("dragAnchor")
@@ -2553,6 +2506,10 @@ def run(
             view.queue_draw()
 
         def onDragEnd(_gesture: Any, _offsetX: float, _offsetY: float) -> None:
+            handler = state.get("dragHandler")
+            state["dragHandler"] = None
+            if handler is not None and callable(handler.props.get("onDragEnd")):
+                handler.props["onDragEnd"]()
             state["dragging"] = None
             state["dragStart"] = None
 
