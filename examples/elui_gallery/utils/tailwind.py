@@ -67,6 +67,9 @@ _COLORS = {
     "border": "var(--border)",
     "input": "var(--input)",
     "ring": "var(--ring)",
+    "success": "var(--success)",
+    "warning": "var(--warning)",
+    "brand": "var(--brand)",
 }
 
 _MAX_WIDTHS: dict[str, str] = {
@@ -92,7 +95,9 @@ def _px(value: float) -> str:
 
 
 def _cls(name: str, body: str) -> str:
-    return f".{name} {{ {body} }}"
+    # `.gap-1.5` would mean class `gap-1` + class `5`: escape CSS-special characters.
+    selector = name.replace(".", "\\.").replace("/", "\\/")
+    return f".{selector} {{ {body} }}"
 
 
 def _spacingUtilities() -> list[str]:
@@ -209,7 +214,47 @@ def _colorUtilities() -> list[str]:
                 _cls(f"scrollbar-track-{name}", f"scrollbar-track-color: {value};"),
             ]
         )
+        if name == "transparent":
+            continue
+        for alpha in (10, 20, 30, 40, 50, 60, 70, 80, 90):
+            if name == "black":
+                mixed = f"rgba(0, 0, 0, {alpha / 100:g})"
+            elif name == "white":
+                mixed = f"rgba(255, 255, 255, {alpha / 100:g})"
+            else:
+                mixed = f"color-mix(in srgb, {value} {alpha}%, transparent)"
+            rules.append(_cls(f"bg-{name}/{alpha}", f"background-color: {mixed};"))
     return rules
+
+
+def _extraUtilities() -> list[str]:
+    """Utilities used by the ELUI registry that the core subset lacked."""
+    return [
+        _cls("inline-flex", "display: inline-flex;"),
+        _cls("inline-block", "display: inline-block;"),
+        _cls("top-full", "top: 100%;"),
+        _cls("bottom-full", "bottom: 100%;"),
+        _cls("left-full", "left: 100%;"),
+        _cls("right-full", "right: 100%;"),
+        _cls("z-10", "z-index: 10;"),
+        _cls("z-20", "z-index: 20;"),
+        _cls("z-30", "z-index: 30;"),
+        _cls("z-40", "z-index: 40;"),
+        _cls("z-50", "z-index: 50;"),
+        _cls("border-dashed", "border-style: dashed;"),
+        _cls("border-solid", "border-style: solid;"),
+        _cls("object-cover", "object-fit: cover;"),
+        _cls("object-contain", "object-fit: contain;"),
+        _cls("rounded-t-sm", "border-top-left-radius: 4px; border-top-right-radius: 4px;"),
+        _cls("rounded-t-md", "border-top-left-radius: 6px; border-top-right-radius: 6px;"),
+        _cls("rounded-t-lg", "border-top-left-radius: 8px; border-top-right-radius: 8px;"),
+        _cls("rounded-t-xl", "border-top-left-radius: 12px; border-top-right-radius: 12px;"),
+        _cls("rounded-b-md", "border-bottom-left-radius: 6px; border-bottom-right-radius: 6px;"),
+        _cls("underline-offset-4", "text-underline-offset: 4px;"),
+        _cls("opacity-40", "opacity: 0.4;"),
+        _cls("opacity-60", "opacity: 0.6;"),
+        ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
+    ]
 
 
 def tailwindCss() -> str:
@@ -407,4 +452,5 @@ def tailwindCss() -> str:
     rules.extend(_spacingUtilities())
     rules.extend(_sizingUtilities())
     rules.extend(_colorUtilities())
+    rules.extend(_extraUtilities())
     return "@layer utilities {\n" + "\n".join(rules) + "\n}\n"

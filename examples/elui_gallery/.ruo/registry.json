@@ -117,7 +117,7 @@
     },
     "elui/kbd": {
       "files": {
-        "component/ui/kbd.py": "0a9782444594f3c9b325903d1b3679deb4c0fe334679adcd0463058bcbad177d"
+        "component/ui/kbd.py": "5e83c234878c4f225cf64b03b0ffb920618d10f62fee5bc070bde8ce29c34c86"
       }
     },
     "elui/label": {
@@ -227,7 +227,7 @@
     },
     "tailwind": {
       "files": {
-        "utils/tailwind.py": "60c6a60ab4fd96759859efb5d184aeff43f003458c12a42bb92da401f71b527b"
+        "utils/tailwind.py": "c44964e22a135146cc7062fa53c2fbb8f8f4c7d3be84abbe405fb813c9699c6c"
       }
     },
     "utils": {

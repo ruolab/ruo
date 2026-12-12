@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from ruo import View
+from ruo.element import el
 from ruo.css import stylesheetFromCss
 from ruo_lang.import_hook import install
 from ruo_skia.gsk import run
@@ -22,7 +23,7 @@ def app():
 
     return View(
         style={"flex": 1, "backgroundColor": "#FFFFFF", "color": "#18181B"},
-        children=[Gallery()],
+        children=[el(Gallery)],
     )
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from ruo.svg import Svg, SvgCircle, SvgPath
 
 from component.ui.alert import Alert, AlertDescription, AlertTitle
@@ -159,10 +159,23 @@ def SampleIcon() -> Element:
 
 
 def Gallery() -> Element:
+    clicks, setClicks = useState(0)
+    inputValue, setInputValue = useState("")
+    textValue, setTextValue = useState("")
+    radioValue, setRadioValue = useState("a")
+    sliderValue, setSliderValue = useState(40)
+    switchOn, setSwitchOn = useState(True)
+    toggleOn, setToggleOn = useState(True)
+    toggleGroupValue, setToggleGroupValue = useState("a")
+    segmentValue, setSegmentValue = useState("b")
+    tabValue, setTabValue = useState("one")
+    collapsibleOpen, setCollapsibleOpen = useState(False)
+    commandQuery, setCommandQuery = useState("")
+    autocompleteValue, setAutocompleteValue = useState("")
     buttons = Section(
         "Button",
         [
-            <Button>Default</Button>,
+            <Button onPress={lambda: setClicks(clicks + 1)}>{f"Default ({clicks})"}</Button>,
             <Button variant="secondary">Secondary</Button>,
             <Button variant="outline">Outline</Button>,
             <Button variant="ghost">Ghost</Button>,
@@ -253,10 +266,10 @@ def Gallery() -> Element:
     inputs = Section(
         "Input, Textarea, Label, Field, InputGroup",
         [
-            <Input placeholder="Input par défaut" className="w-56" />,
+            <Input value={inputValue} onChange={setInputValue} placeholder="Input par défaut" className="w-56" />,
             <Input variant="filled" placeholder="Filled" className="w-56" />,
             <Input size="lg" placeholder="Large" className="w-56" />,
-            <Textarea placeholder="Textarea multiligne" className="w-56" />,
+            <Textarea value={textValue} onChange={setTextValue} placeholder="Textarea multiligne" className="w-56" />,
             <View style={{"flexDirection": "column", "gap": 6, "width": 240}}>
                 <Label>Label</Label>
                 <Field variant="card">
@@ -276,17 +289,17 @@ def Gallery() -> Element:
     controls = Section(
         "Radio, Slider, Switch, Segmented, Toggle",
         [
-            <RadioGroup items={OPTIONS} value="a" />,
+            <RadioGroup items={OPTIONS} value={radioValue} onChange={setRadioValue} />,
             <View style={{"width": 200}}>
-                <Slider value={40} />
+                <Slider value={sliderValue} onChange={setSliderValue} />
             </View>,
-            <Switch checked={True} />,
+            <Switch checked={switchOn} onCheckedChange={setSwitchOn} />,
             <Switch checked={False} />,
-            <SegmentedControl items={OPTIONS} value="b" />,
+            <SegmentedControl items={OPTIONS} value={segmentValue} onChange={setSegmentValue} />,
             <SegmentedControl items={OPTIONS} value="a" variant="pills" />,
-            <Toggle pressed={False}>Off</Toggle>,
-            <Toggle pressed={True}>On</Toggle>,
-            <ToggleGroup items={OPTIONS} value="a" />,
+            <Toggle pressed={toggleOn} onPressedChange={setToggleOn}>Toggle</Toggle>,
+            
+            <ToggleGroup items={OPTIONS} value={toggleGroupValue} onChange={setToggleGroupValue} />,
         ],
     )
 
@@ -294,10 +307,10 @@ def Gallery() -> Element:
         "Tabs, Collapsible",
         [
             <View style={{"width": 360}}>
-                <Tabs items={TABS} value="one" />
+                <Tabs items={TABS} value={tabValue} onChange={setTabValue} />
             </View>,
             <View style={{"width": 240}}>
-                <Collapsible trigger={<Text>Ouvrir</Text>} open={True}>
+                <Collapsible trigger={<Text>Ouvrir</Text>} open={collapsibleOpen} onOpenChange={setCollapsibleOpen}>
                     <Text>Contenu repliable.</Text>
                 </Collapsible>
             </View>,
@@ -307,8 +320,8 @@ def Gallery() -> Element:
     palettes = Section(
         "Command, Autocomplete",
         [
-            <Command items={COMMANDS} query="" className="w-72" />,
-            <Autocomplete items={OPTIONS} value="" open={True} className="w-72" />,
+            <Command items={COMMANDS} query={commandQuery} onQueryChange={setCommandQuery} className="w-72" />,
+            <Autocomplete items={OPTIONS} value={autocompleteValue} open={True} onValueChange={setAutocompleteValue} className="w-72" />,
         ],
     )
 

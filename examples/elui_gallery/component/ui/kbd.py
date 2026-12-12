@@ -16,7 +16,7 @@ KBD_VARIANTS = {
 }
 
 KBD_SIZES = {
-    "sm": "h-4 min-w-4 px-0.5 text-[10px]",
+    "sm": "h-4 min-w-4 px-0.5 text-xs",
     "default": "h-5 min-w-5 px-1 text-xs",
     "lg": "h-6 min-w-6 px-1.5 text-sm",
 }
