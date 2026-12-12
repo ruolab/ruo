@@ -22,6 +22,9 @@ def test_template_transforms_and_compiles(path: Path) -> None:
 def test_icon_template_keeps_its_icon_set() -> None:
     source = (TEMPLATES / "icon.pyt").read_text(encoding="utf-8")
     assert "ICON_NODES" in source
-    assert '"home"' in source
+    assert '"house"' in source, "Lucide icons"
     assert '"search"' in source
+    assert '"academic-cap"' in source, "Heroicons-only icons"
+    assert "strokeWidth: float = 1.5" in source, "Heroicons outline style"
     assert "def iconNames()" in source
+    assert source.count('": [') >= 2700

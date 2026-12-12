@@ -61,7 +61,7 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | Élément | Contenu |
 | --- | --- |
 | `elui/theme` | Jetons du thème ELUI (clair + sombre) dans `style.css` |
-| `elui/icon` | `Icon` + 53 icônes sur grille 24 × 24 (`Icon("home")`) |
+| `elui/icon` | `Icon` + 2 725 icônes sur grille 24 × 24 (`<Icon name="home" />`) |
 | `elui/button` | `Button`, `buttonVariants` |
 | `elui/badge` | `Badge`, `badgeVariants` |
 | `elui/card` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction` |
