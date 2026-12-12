@@ -376,6 +376,7 @@ def serve(
     size: tuple[int, int] = (1280, 800),
     onReady: Callable[[str], None] | None = None,
     watch: str | Path | None = None,
+    commands: bool = True,
 ) -> None:
     """Render *app* and serve it over HTTP until interrupted.
 
@@ -387,7 +388,7 @@ def serve(
     httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp))
     url = f"http://{host}:{httpd.server_address[1]}/"
     stop = threading.Event()
-    restoreKeys = _installCommands(webApp, httpd)
+    restoreKeys = _installCommands(webApp, httpd) if commands else (lambda: None)
     if watch is not None:
         watcher = threading.Thread(
             target=_watch, args=(webApp, Path(watch), stop), name="ruo-web-watch", daemon=True
