@@ -1,0 +1,74 @@
+"""Select primitive, shadcn-style."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from ruo import Element, Text, View
+from component.ui.icons import Check, ChevronDown
+from utils.cn import cn
+
+
+def Select(
+    items: list[dict[str, Any]] | None = None,
+    value: str = "",
+    placeholder: str = "Select...",
+    open: bool = False,
+    onOpenChange: Callable[[bool], None] | None = None,
+    onChange: Callable[[str], None] | None = None,
+    className: str = "",
+) -> Element:
+    """A controlled dropdown list of options."""
+    entries = items or []
+    current = next((entry for entry in entries if str(entry["value"]) == value), None)
+
+    def toggle() -> None:
+        if onOpenChange is not None:
+            onOpenChange(not open)
+
+    def choose(nextValue: str) -> None:
+        if onChange is not None:
+            onChange(nextValue)
+        if onOpenChange is not None:
+            onOpenChange(False)
+
+    options: list[Element] = []
+    if open:
+        for entry in entries:
+            entryValue = str(entry["value"])
+            selected = entryValue == value
+            marker: list[Any] = [Check(size=14)] if selected else []
+            options.append(
+                <View
+                    key={entryValue}
+                    onPress={lambda v=entryValue: choose(v)}
+                    className={cn(
+                        "flex flex-row items-center justify-between px-3 py-2 text-sm",
+                        selected and "bg-accent text-accent-foreground" or "",
+                    )}
+                >
+                    <Text>{str(entry.get("label", entryValue))}</Text>
+                    {marker}
+                </View>
+            )
+
+    return (
+        <View className={cn("relative flex flex-col gap-1", className)}>
+            <View
+                onPress={toggle}
+                className="flex h-9 flex-row items-center justify-between rounded-md border border-input px-3"
+            >
+                <Text
+                    className={cn(
+                        "text-sm",
+                        current is None and "text-muted-foreground" or "text-foreground",
+                    )}
+                >
+                    {str(current.get("label", value)) if current is not None else placeholder}
+                </Text>
+                <ChevronDown size={16} />
+            </View>
+            {options}
+        </View>
+    )

@@ -84,6 +84,14 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/tabs` | `Tabs` |
 | `elui/breadcrumb` | `Breadcrumb`, `BreadcrumbList`, `BreadcrumbItem`, `BreadcrumbLink`, `BreadcrumbPage`, `BreadcrumbSeparator` |
 | `elui/pagination` | `Pagination`, `PaginationLink`, `PaginationPrevious`, `PaginationNext`, `PaginationEllipsis` |
+| `elui/dialog` | `Dialog`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogClose` |
+| `elui/select` | `Select` |
+| `elui/table` | `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption` |
+| `elui/tooltip` | `Tooltip` |
+| `elui/popover` | `Popover` |
+| `elui/toast` | `Toast`, `ToastTitle`, `ToastDescription`, `ToastAction` |
+| `elui/accordion` | `Accordion` |
+| `elui/calendar` | `Calendar` |
 
 ## Utilisation
 

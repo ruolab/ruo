@@ -1,0 +1,72 @@
+"""Table primitives, shadcn-style."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element, Text, View
+from utils.cn import cn
+from utils.renderChildren import renderChildren
+
+
+def Table(children: Any, className: str = "") -> Element:
+    return <View className={cn("flex w-full flex-col text-sm", className)}>{renderChildren(children)}</View>
+
+
+def TableHeader(children: Any, className: str = "") -> Element:
+    return (
+        <View className={cn("flex flex-col border-b border-border", className)}>
+            {renderChildren(children)}
+        </View>
+    )
+
+
+def TableBody(children: Any, className: str = "") -> Element:
+    return <View className={cn("flex flex-col", className)}>{renderChildren(children)}</View>
+
+
+def TableFooter(children: Any, className: str = "") -> Element:
+    return (
+        <View className={cn("flex flex-col border-t border-border bg-muted/50", className)}>
+            {renderChildren(children)}
+        </View>
+    )
+
+
+def TableRow(children: Any, className: str = "") -> Element:
+    return (
+        <View
+            className={cn(
+                "flex flex-row items-center border-b border-border last:border-b-0",
+                className,
+            )}
+        >
+            {renderChildren(children)}
+        </View>
+    )
+
+
+def TableHead(children: Any, className: str = "") -> Element:
+    return (
+        <View className={cn("flex flex-1 flex-row items-center px-3 py-2", className)}>
+            <Text className="text-xs font-medium text-muted-foreground">
+                {renderChildren(children)}
+            </Text>
+        </View>
+    )
+
+
+def TableCell(children: Any, className: str = "") -> Element:
+    return (
+        <View className={cn("flex flex-1 flex-row items-center px-3 py-2", className)}>
+            {renderChildren(children)}
+        </View>
+    )
+
+
+def TableCaption(children: Any, className: str = "") -> Element:
+    return (
+        <Text className={cn("py-2 text-xs text-muted-foreground", className)}>
+            {renderChildren(children)}
+        </Text>
+    )
