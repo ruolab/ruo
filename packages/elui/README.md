@@ -107,6 +107,20 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/scroll-area` | `ScrollArea`, `ScrollBar` |
 | `elui/aspect-ratio` | `AspectRatio` |
 | `elui/hover-card` | `HoverCard` |
+| `elui/menubar` | `Menubar`, `MenubarMenu`, `MenubarItem`, `MenubarLabel`, `MenubarSeparator`, `MenubarShortcut` |
+| `elui/navigation-menu` | `NavigationMenu`, `NavigationMenuList`, `NavigationMenuItem`, `NavigationMenuTrigger`, `NavigationMenuContent`, `NavigationMenuLink` |
+| `elui/context-menu` | `ContextMenu`, `ContextMenuItem`, `ContextMenuLabel`, `ContextMenuSeparator`, `ContextMenuShortcut` |
+| `elui/toolbar` | `Toolbar`, `ToolbarGroup`, `ToolbarButton`, `ToolbarToggleGroup`, `ToolbarSeparator`, `ToolbarLink` |
+| `elui/resizable` | `ResizablePanelGroup`, `ResizablePanel`, `ResizableHandle` |
+| `elui/sidebar` | `Sidebar`, `SidebarHeader`, `SidebarContent`, `SidebarFooter`, `SidebarGroup`, `SidebarGroupLabel`, `SidebarItem` |
+| `elui/chart` | `ChartContainer`, `BarChart`, `LineChart`, `ChartLegend` |
+| `elui/carousel` | `Carousel` |
+| `elui/data-table` | `DataTable` |
+| `elui/form` | `Form`, `FormField`, `FormItem`, `FormLabel`, `FormControl`, `FormDescription`, `FormMessage`, `FormSubmit` |
+| `elui/date-picker` | `DatePicker` |
+| `elui/number-field` | `NumberField` |
+| `elui/segmented-control` | `SegmentedControl` |
+| `elui/meter` | `Meter` |
 
 ## Utilisation
 

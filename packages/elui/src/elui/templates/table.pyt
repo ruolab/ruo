@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ruo import Element, Text, View
@@ -33,9 +34,14 @@ def TableFooter(children: Any, className: str = "") -> Element:
     )
 
 
-def TableRow(children: Any, className: str = "") -> Element:
+def TableRow(
+    children: Any,
+    onPress: Callable[[], None] | None = None,
+    className: str = "",
+) -> Element:
     return (
         <View
+            onPress={onPress}
             className={cn(
                 "flex flex-row items-center border-b border-border last:border-b-0",
                 className,
