@@ -102,7 +102,7 @@ _HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ruo</title>
 <style>
-  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; font-family: "Adwaita Sans", system-ui, sans-serif; }
   #app { height: 100%; }
   [data-ruo-press] { cursor: pointer; }
   [data-ruo-text] { display: inline; }
@@ -133,9 +133,20 @@ function renderNode(node) {
   let el;
   switch (node.kind) {
     case "Text": el = document.createElement("span"); break;
-    case "Input": el = document.createElement("input"); break;
+    case "Input":
+    case "TextInput": el = document.createElement("input"); break;
     case "Button": el = document.createElement("button"); break;
     case "Link": el = document.createElement("a"); break;
+    case "Image":
+      el = document.createElement("span");
+      if (node.src && node.src.trim().startsWith("<svg")) {
+        el.innerHTML = node.src;
+      } else if (node.src) {
+        const img = document.createElement("img");
+        img.src = node.src;
+        el.appendChild(img);
+      }
+      break;
     default: el = document.createElement("div");
   }
   if (node.css) el.setAttribute("style", css(node.css));
@@ -147,7 +158,7 @@ function renderNode(node) {
       sendEvent(node.id, "press");
     });
   }
-  if (node.kind === "Input") {
+  if (node.kind === "Input" || node.kind === "TextInput") {
     el.value = node.value || "";
     el.placeholder = node.placeholder || "";
     if (node.change) {
