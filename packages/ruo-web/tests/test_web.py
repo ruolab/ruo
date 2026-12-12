@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -155,3 +156,60 @@ def test_app_tree_spans_the_viewport() -> None:
     assert root["css"]["min-width"] == "100vw"
     assert root["css"]["min-height"] == "100dvh"
     assert (tree["css"]["width"], tree["css"]["height"]) == ("100vw", "100dvh")
+
+
+def test_rebuild_is_atomic() -> None:
+    from ruo_web.server import WebApp
+
+    state = {"broken": False}
+
+    def App() -> Element:
+        if state["broken"]:
+            raise RuntimeError("boom")
+        return View(children=[Text(children=["ok"])])
+
+    webApp = WebApp(App)
+    webApp.render()
+    before = webApp.currentTree()
+
+    state["broken"] = True
+    assert webApp.rebuild() is False
+    # The failed rebuild left the previous tree untouched.
+    assert webApp.currentTree() == before
+
+    state["broken"] = False
+    assert webApp.rebuild() is True
+    assert webApp.currentTree()["children"][0]["kind"] == "View"
+
+
+def test_watch_rebuilds_after_a_settled_change(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    from ruo_web.server import _watch
+
+    source = tmp_path / "app.py"
+    source.write_text("x = 1\n")
+
+    class FakeWebApp:
+        def __init__(self) -> None:
+            self.rebuilds = 0
+
+        def rebuild(self) -> bool:
+            self.rebuilds += 1
+            return True
+
+    fake = FakeWebApp()
+    stop = threading.Event()
+    thread = threading.Thread(target=_watch, args=(fake, tmp_path, stop), kwargs={"interval": 0.05})
+    thread.start()
+    try:
+        time.sleep(0.1)
+        source.write_text("x = 2\n")
+        deadline = time.time() + 5
+        while fake.rebuilds == 0 and time.time() < deadline:
+            time.sleep(0.02)
+        assert fake.rebuilds == 1
+    finally:
+        stop.set()
+        thread.join(timeout=2)
