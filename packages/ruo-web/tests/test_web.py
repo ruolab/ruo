@@ -1,0 +1,124 @@
+"""Tests for the web backend and its HTTP server."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.request
+from collections.abc import Callable
+from typing import Any
+
+from ruo_web import WebBackend, serialize
+from ruo_web.server import serve
+
+from ruo import Element, Text, View, useState
+from ruo.element import el
+from ruo.style import Style
+
+
+def test_backend_builds_a_serializable_tree() -> None:
+    backend = WebBackend()
+    root = backend.createInstance("View", {"style": Style(padding=8, backgroundColor="#FFF")})
+    button = backend.createInstance("Button", {"onPress": lambda: None, "style": Style(width=20)})
+    backend.appendChild(root, button)
+    backend.appendChild(button, backend.createText("ok"))
+
+    tree = serialize(root)
+    assert tree["kind"] == "View"
+    assert tree["css"] == {"padding": 8, "background-color": "#FFF"}
+    child = tree["children"][0]
+    assert child["kind"] == "Button"
+    assert child["press"] is True
+    assert child["children"][0]["text"] == "ok"
+
+
+def test_backend_press_and_change_dispatch_handlers() -> None:
+    backend = WebBackend()
+    presses: list[str] = []
+    values: list[str] = []
+    button = backend.createInstance("Button", {"onPress": lambda: presses.append("hit")})
+    field = backend.createInstance("Input", {"onChange": values.append})
+
+    assert backend.press(button.id)
+    assert backend.change(field.id, "abc")
+    assert presses == ["hit"]
+    assert values == ["abc"]
+    assert not backend.press(field.id)
+
+
+def _readEvent(stream: Any) -> dict[str, Any]:
+    """Next SSE event payload, skipping the blank separator lines."""
+    while True:
+        line = stream.readline()
+        if line.startswith(b"data: "):
+            payload: dict[str, Any] = json.loads(line[len(b"data: ") :])
+            return payload
+
+
+def _find(tree: dict[str, Any], predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    if predicate(tree):
+        return tree
+    for child in tree.get("children", []):
+        found = _find(child, predicate)
+        if found:
+            return found
+    return {}
+
+
+def _texts(tree: dict[str, Any]) -> list[str]:
+    if "text" in tree:
+        return [tree["text"]]
+    return [text for child in tree.get("children", []) for text in _texts(child)]
+
+
+def test_server_streams_the_tree_and_handles_events() -> None:
+    presses: list[str] = []
+
+    def App() -> Element:
+        count, setCount = useState(0)
+
+        def press() -> None:
+            presses.append("hit")
+            setCount(count + 1)
+
+        return View(
+            children=[
+                el("Button", onPress=press, children=[Text(children=[f"count {count}"])]),
+            ]
+        )
+
+    url_holder: list[str] = []
+    thread = threading.Thread(
+        target=serve,
+        kwargs={"app": el(App), "port": 0, "onReady": url_holder.append},
+        daemon=True,
+    )
+    thread.start()
+    while not url_holder:
+        time.sleep(0.01)
+    url = url_holder[0]
+
+    with urllib.request.urlopen(url, timeout=2) as response:
+        page = response.read().decode()
+    assert "EventSource" in page and "renderNode" in page
+
+    events = urllib.request.urlopen(url + "events", timeout=5)
+    tree = _readEvent(events)
+    button = _find(tree, lambda item: item.get("press") is True)
+    assert button, "no pressable node in the tree"
+
+    request = urllib.request.Request(
+        url + "event",
+        data=json.dumps({"id": button["id"], "type": "press"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        assert json.loads(response.read()) == {"ok": True}
+
+    # The updated tree is streamed to the connected client.
+    updated = _readEvent(events)
+    assert presses == ["hit"]
+    assert "count 1" in _texts(updated)
+    events.close()
