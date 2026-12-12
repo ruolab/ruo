@@ -14,6 +14,7 @@ re-renders, and the new tree is streamed to every connected browser.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -62,6 +63,9 @@ class WebApp:
         )
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
         self.lock = threading.Lock()
+        # Renders happen from HTTP handlers and the reload thread: serialize
+        # them so a tree is never half-updated.
+        self.renderLock = threading.Lock()
 
     def rebuild(self) -> bool:
         """Render a fresh tree and swap it in only when it fully succeeds.
@@ -70,28 +74,29 @@ class WebApp:
         complete new one is ready, and a broken module leaves the old app
         running instead of a half-updated one.
         """
-        backend = WebBackend()
-        container = backend.createInstance(
-            "Root",
-            {"style": __import__("ruo").style.Style(width="100vw", height="100dvh")},
-        )
-        root = Root(
-            backend,
-            container,
-            size=Size(*self.size),
-            styles=self.styles() if callable(self.styles) else self.styles,
-        )
-        try:
-            element = self.app() if callable(self.app) else self.app
-            root.render(element)
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
-            return False
-        self.backend = backend
-        self.container = container
-        self.root = root
-        self.publish()
-        return True
+        with self.renderLock:
+            backend = WebBackend()
+            container = backend.createInstance(
+                "Root",
+                {"style": __import__("ruo").style.Style(width="100vw", height="100dvh")},
+            )
+            root = Root(
+                backend,
+                container,
+                size=Size(*self.size),
+                styles=self.styles() if callable(self.styles) else self.styles,
+            )
+            try:
+                element = self.app() if callable(self.app) else self.app
+                root.render(element)
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                return False
+            self.backend = backend
+            self.container = container
+            self.root = root
+            self.publish()
+            return True
 
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
@@ -138,8 +143,9 @@ class WebApp:
         elif kind == "change":
             changed = self.backend.change(nodeId, str(payload.get("value") or ""))
         if changed:
-            self.render()
-            self.publish()
+            with self.renderLock:
+                self.render()
+                self.publish()
 
 
 _HTML = """<!doctype html>
@@ -381,6 +387,7 @@ def serve(
     httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp))
     url = f"http://{host}:{httpd.server_address[1]}/"
     stop = threading.Event()
+    restoreKeys = _installCommands(webApp, httpd)
     if watch is not None:
         watcher = threading.Thread(
             target=_watch, args=(webApp, Path(watch), stop), name="ruo-web-watch", daemon=True
@@ -394,7 +401,41 @@ def serve(
         pass
     finally:
         stop.set()
+        restoreKeys()
         httpd.server_close()
+
+
+def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> Callable[[], None]:
+    """Expo-style keys for the web dev server: reload, help, quit."""
+    from ruo.devkeys import installKeyCommands
+
+    def menu() -> None:
+        rows = [("r", "reload"), ("h", "show all commands"), ("q", "quit")]
+        colors = sys.stderr.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
+        lines = [""]
+        for key, label in rows:
+            shown = f"\x1b[1;36m{key}\x1b[0m" if colors else key
+            lines.append(f"  \u203a Press {shown} \u2502 {label}")
+        lines.append("")
+        print("\n".join(lines), file=sys.stderr, flush=True)
+
+    def command(key: str) -> None:
+        key = key.lower()
+        if key == "r":
+            started = time.perf_counter()
+            if webApp.rebuild():
+                elapsed = (time.perf_counter() - started) * 1000
+                print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
+            else:
+                print("[ruo] reload failed - keeping the previous app", file=sys.stderr, flush=True)
+        elif key in ("h", "?"):
+            menu()
+        elif key == "q":
+            httpd.shutdown()
+
+    restore = installKeyCommands(command)
+    menu()
+    return restore
 
 
 def _snapshot(root: Path) -> dict[Path, float]:
