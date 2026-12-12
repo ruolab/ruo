@@ -1490,6 +1490,38 @@ def run(
         def clearRenderedSelection() -> None:
             applyTextSelection(None, None)
 
+        def textPointAt(x: float, y: float) -> tuple[Any, int] | None:
+            """The selectable text under the pointer and the index inside it."""
+            node = state.get("node")
+            if node is None:
+                return None
+            painter = Painter(view, state["scrollY"], state["scrollX"])
+            for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
+                if _textSelectable(item):
+                    return item, painter._textIndexAt(
+                        item, x + state["scrollX"], y + state["scrollY"]
+                    )
+            return None
+
+        def nearestTextPoint(x: float, y: float) -> tuple[Any, int] | None:
+            """The text point under the pointer, or the document edge it passed."""
+            point = textPointAt(x, y)
+            if point is not None:
+                return point
+            node = state.get("node")
+            nodes = _selectableTexts(node) if node is not None else []
+            if not nodes:
+                return None
+            docY = y + state["scrollY"]
+            firstFrame = getattr(nodes[0], "frame", None)
+            last = nodes[-1]
+            lastFrame = getattr(last, "frame", None)
+            if firstFrame is not None and docY < firstFrame.y:
+                return (nodes[0], 0)
+            if lastFrame is not None and docY > lastFrame.y + lastFrame.height:
+                return (last, len(_renderedText(last)))
+            return None
+
         def applyTextSelection(start: tuple[Any, int] | None, end: tuple[Any, int] | None) -> None:
             """Select the text between two points, across every Text between them."""
             node = state.get("node")
@@ -1771,11 +1803,8 @@ def run(
                     )
                 elif _textSelectable(dragging):
                     anchor = state.get("dragAnchor")
-                    point = (
-                        dragging,
-                        painter._textIndexAt(dragging, x + state["scrollX"], y + state["scrollY"]),
-                    )
-                    if anchor is not None:
+                    point = nearestTextPoint(x, y)
+                    if anchor is not None and point is not None:
                         applyTextSelection(anchor, point)
                 view.queue_draw()
                 return
@@ -1835,11 +1864,9 @@ def run(
                     y + state["scrollY"],
                 )
             elif _textSelectable(dragging):
-                point = (
-                    dragging,
-                    painter._textIndexAt(dragging, x + state["scrollX"], y + state["scrollY"]),
-                )
-                applyTextSelection(anchor, point)
+                point = nearestTextPoint(x, y)
+                if point is not None:
+                    applyTextSelection(anchor, point)
             view.queue_draw()
 
         def onDragEnd(_gesture: Any, _offsetX: float, _offsetY: float) -> None:
