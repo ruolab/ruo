@@ -34,12 +34,14 @@ from ruo_skia import (
     _hit,
     _insetValue,
     _isSvgSource,
+    _lengthValue,
     _maskPositionPair,
     _maskSizePair,
     _maskTiles,
     _objectFitRect,
     _objectPosition,
     _outlineParts,
+    _parseBorderImage,
     _parseFilters,
     _parseGradient,
     _parseMaskLayers,
@@ -1837,6 +1839,15 @@ def _selectionRanges(
     return spans
 
 
+def _link(url: str) -> str:
+    """Underline a URL in a color when the terminal supports it."""
+    if not sys.stderr.isatty() or os.environ.get("TERM", "") in ("", "dumb"):
+        return url
+    if "NO_COLOR" in os.environ:
+        return url
+    return f"\x1b[4;36m{url}\x1b[0m"
+
+
 def _lanAddress() -> str:
     """The local network address, for other devices on the same network."""
     with contextlib.suppress(OSError):
@@ -2191,9 +2202,9 @@ def run(
         port = webPort()
         url = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
         _printQr(url)
-        log(url)
+        log(_link(url))
         if state.get("webUrl"):
-            log(f"web: {state['webUrl']}")
+            log(f"web: {_link(str(state['webUrl']))}")
         menu()
 
     def webPort() -> str:
@@ -2252,9 +2263,6 @@ def run(
 
         def announce(url: str) -> None:
             state[stateKey] = url.replace("0.0.0.0", _lanAddress())
-            log(f"web: {url.replace('0.0.0.0', '127.0.0.1')}")
-            if host == "0.0.0.0":
-                log(f"web (network): {state[stateKey]}")
             ready.set()
 
         def work() -> None:
