@@ -328,8 +328,6 @@ _DIRECTION_PAIRS = (
 
 # Inline values that Ruo's block/flex/grid layout can approximate.
 _DISPLAY_APPROXIMATIONS: dict[str, str] = {
-    "inline": "block",
-    "inline-block": "block",
     "inline-flex": "flex",
     "inline-grid": "grid",
     "inline-table": "block",
@@ -561,6 +559,21 @@ def _styleFromDict(style: Mapping[str, Any]) -> Style:
     values = _expandShorthands(values)
     display = values.get("display")
     if isinstance(display, str):
+        originalDisplay = display.strip().lower()
+        if originalDisplay == "table-cell":
+            verticalAlign = str(values.get("verticalAlign") or "").strip().lower()
+            alignSelf = {
+                "top": "flex-start",
+                "middle": "center",
+                "bottom": "flex-end",
+                "baseline": "flex-start",
+                "sub": "flex-end",
+                "super": "flex-start",
+                "text-top": "flex-start",
+                "text-bottom": "flex-end",
+            }.get(verticalAlign)
+            if alignSelf is not None:
+                values.setdefault("alignSelf", alignSelf)
         normalizedDisplay = _DISPLAY_APPROXIMATIONS.get(display.strip().lower())
         if normalizedDisplay is not None:
             values["display"] = normalizedDisplay
@@ -749,9 +762,42 @@ def _skipSpace(text: str, index: int) -> int:
 
 def _readName(text: str, index: int) -> tuple[str, int]:
     start = index
-    while index < len(text) and (text[index].isalnum() or text[index] in ("_", "-", "\\")):
-        index += 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            # A CSS escape keeps the escaped character inside the identifier.
+            index += 1
+            hexMatch = _HEX_ESCAPE.match(text, index)
+            index = hexMatch.end() if hexMatch is not None else index + 1
+            continue
+        if char.isalnum() or char in ("_", "-"):
+            index += 1
+            continue
+        break
     return text[start:index], index
+
+
+_HEX_ESCAPE = re.compile(r"[0-9a-fA-F]{1,6}\s?")
+
+
+def _unescapeName(name: str) -> str:
+    """Decode CSS identifier escapes: ``gap-1\\.5`` -> ``gap-1.5``."""
+    output: list[str] = []
+    index = 0
+    while index < len(name):
+        char = name[index]
+        if char != "\\" or index + 1 >= len(name):
+            output.append(char)
+            index += 1
+            continue
+        hexMatch = _HEX_ESCAPE.match(name, index + 1)
+        if hexMatch is not None:
+            output.append(chr(int(hexMatch.group(0).strip(), 16)))
+            index = hexMatch.end()
+        else:
+            output.append(name[index + 1])
+            index += 2
+    return "".join(output)
 
 
 def _readQuoted(text: str, index: int) -> tuple[str, int]:
@@ -873,6 +919,7 @@ def _parseSelectorAt(text: str, index: int) -> tuple[Selector | None, int, bool]
         matched = True
     elif index < len(text) and (text[index].isalnum() or text[index] in ("_", "-")):
         tag, index = _readName(text, index)
+        tag = _unescapeName(tag)
         matched = bool(tag)
 
     while index < len(text):
@@ -881,13 +928,14 @@ def _parseSelectorAt(text: str, index: int) -> tuple[Selector | None, int, bool]
             name, index = _readName(text, index + 1)
             if not name:
                 return None, index, matched
-            classes.add(name)
+            classes.add(_unescapeName(name))
             matched = True
             continue
         if char == "#":
             elementId, index = _readName(text, index + 1)
             if not elementId:
                 return None, index, matched
+            elementId = _unescapeName(elementId)
             matched = True
             continue
         if char == "[":
@@ -2094,6 +2142,7 @@ class CSSDocument:
     scrollTimelines: Mapping[str, Timeline] = field(default_factory=dict)
     viewTimelines: Mapping[str, Timeline] = field(default_factory=dict)
     positionTries: Mapping[str, PositionTry] = field(default_factory=dict)
+    fontFeatureValues: Mapping[str, Any] = field(default_factory=dict)
 
 
 def parseCssFull(text: str, base: Any = None) -> CSSDocument:
@@ -2114,6 +2163,7 @@ def parseCssFull(text: str, base: Any = None) -> CSSDocument:
         scrollTimelines=dict(state.scrollTimelines),
         viewTimelines=dict(state.viewTimelines),
         positionTries=dict(state.positionTries),
+        fontFeatureValues=dict(state.fontFeatureValues),
     )
 
 
@@ -2233,6 +2283,7 @@ class _ParseState:
     scrollTimelines: dict[str, Timeline] = field(default_factory=dict)
     viewTimelines: dict[str, Timeline] = field(default_factory=dict)
     positionTries: dict[str, PositionTry] = field(default_factory=dict)
+    fontFeatureValues: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     base: Any = None
     depth: int = 0
     seen: set[str] = field(default_factory=set)
@@ -2439,6 +2490,14 @@ def _parseRules(
                 if tryName:
                     state.positionTries[tryName] = PositionTry(tryName, dict(declarations))
                 continue
+            elif name == "font-feature-values":
+                familyName = conditionText.strip().strip("'\"").lower()
+                if familyName:
+                    values = _parseFontFeatureValues(body)
+                    existing = state.fontFeatureValues.setdefault(familyName, {})
+                    for featureKind, entries in values.items():
+                        existing.setdefault(featureKind, {}).update(entries)
+                continue
             else:
                 continue
             rules.extend(
@@ -2480,6 +2539,25 @@ def _parseRules(
                 state.startingRules.append(rule)
             state.counter += 1
     return rules
+
+
+def _parseFontFeatureValues(body: str) -> dict[str, dict[str, str]]:
+    """Nested ``@styleset { name: value; }`` blocks of ``@font-feature-values``."""
+    values: dict[str, dict[str, str]] = {}
+    index = 0
+    while index < len(body):
+        match = re.search(r"@([\w-]+)\s*\{", body[index:])
+        if match is None:
+            break
+        brace = index + match.end() - 1
+        end = _matchingBrace(body, brace)
+        declarations, _important = parseDeclarations(body[brace + 1 : end])
+        kind = match.group(1).lower()
+        values.setdefault(kind, {}).update(
+            {name.strip(): value.strip() for name, value in declarations.items()}
+        )
+        index = end + 1
+    return values
 
 
 def _parseScopePrelude(text: str) -> tuple[Selector | None, Selector | None]:
@@ -2536,6 +2614,7 @@ def stylesheetFromCss(text: str, base: Any = None) -> StyleSheet:
         scrollTimelines=document.scrollTimelines,
         viewTimelines=document.viewTimelines,
         positionTries=document.positionTries,
+        fontFeatureValues=document.fontFeatureValues,
     )
 
 

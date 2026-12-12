@@ -709,3 +709,15 @@ def test_color_scheme_alias() -> None:
     style = styleFromMapping({"color-scheme": "dark"})
     assert style is not None
     assert style.colorScheme == "dark"
+
+
+def _selectorClasses(text: str) -> frozenset[str]:
+    selector = parseSelector(text)
+    assert selector is not None
+    return selector.classes
+
+
+def test_selector_escapes_are_unescaped() -> None:
+    assert _selectorClasses(r".gap-1\.5") == frozenset({"gap-1.5"})
+    assert _selectorClasses(r".bg-muted\/50") == frozenset({"bg-muted/50"})
+    assert _selectorClasses(r".\31 0") == frozenset({"10"})
