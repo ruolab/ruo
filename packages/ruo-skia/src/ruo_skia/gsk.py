@@ -26,6 +26,7 @@ from ruo.source import readSourceBytes
 from ruo_skia import (
     _contentExtent,
     _cornerRadii,
+    _cursorFor,
     _filterMatrix,
     _fontSize,
     _hit,
@@ -1245,7 +1246,13 @@ def _ensureDesktopEntry(appId: str, icon: str | Path, title: str) -> Path:
     return path
 
 
+_VIEW_CLASS: Any = None
+
+
 def _make_view_class() -> Any:
+    global _VIEW_CLASS
+    if _VIEW_CLASS is not None:
+        return _VIEW_CLASS
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -1331,7 +1338,8 @@ def _make_view_class() -> Any:
                 if bar is not None:
                     painter._bar(snapshot, bar, rootStyle)
 
-    return RuoGskView
+    _VIEW_CLASS = RuoGskView
+    return _VIEW_CLASS
 
 
 def _renderedText(node: Any) -> str:
@@ -1853,8 +1861,13 @@ def run(
     decorated: bool = True,
     titlebar: Any | None = None,
     icon: str | Path | None = None,
+    appId: str = "dev.ruo.gsk",
 ) -> None:
-    """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window."""
+    """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window.
+
+    *appId* names the GApplication instance: one running app per id. Dev
+    launches give each project its own id so they can run side by side.
+    """
     import gi
 
     from ruo_skia import SkiaBackend
@@ -1864,7 +1877,7 @@ def run(
     from gi.repository import Gdk, GLib, Gtk
 
     if icon is not None:
-        _ensureDesktopEntry("dev.ruo.gsk", icon, title)
+        _ensureDesktopEntry(appId, icon, title)
     ViewClass = _make_view_class()
     backend = SkiaBackend()
     # Layout must measure with the same engine that paints below (Pango), or
@@ -2104,7 +2117,7 @@ def run(
         appElement = app() if callable(app) else app
         initialElement = _shellElement(appElement)
     safeMount(initialElement)
-    appGtk = Gtk.Application(application_id="dev.ruo.gsk")
+    appGtk = Gtk.Application(application_id=appId)
 
     def onActivate(application: Gtk.Application) -> None:
         window = Gtk.ApplicationWindow(application=application, title=title)
@@ -2449,11 +2462,11 @@ def run(
             if node is None:
                 return
             state["pointer"] = (x, y)
+            painter = Painter(view, state["scrollY"], state["scrollX"])
             dragging = state.get("dragging")
             if dragging is not None:
                 # dragging is only set between press and release, so no
                 # button-state query is needed (some backends report none).
-                painter = Painter(view, state["scrollY"], state["scrollX"])
                 if dragging.kind == "Input" and dragging.frame is not None:
                     dragging.props["_caretIndex"] = painter._textInputIndexAt(
                         dragging,
@@ -2489,6 +2502,8 @@ def run(
                 if item.kind == "Link" and item.props.get("href"):
                     target, cursor = item, "pointer"
                     break
+            if target is not None:
+                cursor = _cursorFor(painter._style(target), cursor)
             with contextlib.suppress(Exception):
                 view.set_cursor_from_name(cursor)
             if target is state.get("hovered"):
