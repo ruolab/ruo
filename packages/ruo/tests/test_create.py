@@ -15,7 +15,7 @@ def test_create_app(tmp_path: Path) -> None:
     assert (directory / "pyproject.toml").read_text().startswith('[project]\nname = "demo"')
     assert (directory / "app" / "index.py").is_file()
     assert (directory / "app" / "about.py").is_file()
-    assert (directory / "app" / "_layout.py").is_file()
+    assert (directory / "app" / "layout.py").is_file()
     assert "app/index.py" in (directory / "README.md").read_text()
 
 

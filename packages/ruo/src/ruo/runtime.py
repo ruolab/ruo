@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import inspect
 import operator
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -15,10 +16,13 @@ from typing import Any, cast
 from ruo.css import (
     Environment,
     MatchNode,
+    dynamicPseudoClasses,
     emptyStyle,
     hasContainerQueries,
     pseudoContent,
+    resolveStyleAndVariables,
     resolveStyleSheet,
+    selectorTraits,
     styleFromMapping,
 )
 from ruo.element import Component, Element, normalizeChildren
@@ -166,6 +170,7 @@ class ComponentInstance:
     mounted: list[Instance] = field(default_factory=list)
     contexts: dict[Context[Any], Any] = field(default_factory=dict)
     parent: ComponentInstance | None = None
+    matchNode: MatchNode | None = None
     suspensePendingIds: set[int] = field(default_factory=set)
     suspenseBoundaries: list[ComponentInstance] = field(default_factory=list)
     suspenseFallbackMounted: list[Instance] = field(default_factory=list)
@@ -320,6 +325,7 @@ def shallowEqual(first: Any, second: Any) -> bool:
 
 _currentComponent: ComponentInstance | None = None
 _currentOwner: ComponentInstance | None = None
+_pseudoStates: dict[int, set[str]] = {}
 
 
 class Signal[T]:
@@ -808,6 +814,7 @@ def _renderSuspenseChildren(instance: ComponentInstance, output: Any, root: Root
         instance.mounted,
         elements,
         root,
+        matchParent=instance.matchNode,
     )
     _syncSuspenseDisplay(instance, root)
 
@@ -851,6 +858,14 @@ class Root:
             define = getattr(host, "defineKeyframes", None)
             if callable(define):
                 define(name, keyframes)
+        defineFont = getattr(host, "defineFontFace", None)
+        if callable(defineFont):
+            for fontFace in getattr(self.styles, "fontFaces", ()):
+                descriptors = fontFace.descriptors
+                family = descriptors.get("font-family")
+                src = descriptors.get("src")
+                if isinstance(family, str) and isinstance(src, str):
+                    defineFont(family, src, descriptors)
         self.size = size or Size(0, 0)
         self.contentSize = Size(0, 0)
         self.pendingEffects: list[tuple[ComponentInstance, _EffectHook]] = []
@@ -987,12 +1002,19 @@ class Root:
                 ),
             )
             top.layoutKey = None
+            rootOverflowX = top.style.overflowX
+            rootOverflowY = top.style.overflowY
+        else:
+            rootOverflowX = "auto"
+            rootOverflowY = "auto"
+        # The root scrolls only when the app's root element allows it:
+        # overflow: hidden keeps the body strictly contained.
         rootStyle = Style(
             width=self.size.width,
             minWidth="100dvw",
             minHeight="100dvh",
-            overflowX="auto",
-            overflowY="auto",
+            overflowX=rootOverflowX,
+            overflowY=rootOverflowY,
         )
         rootBox = self._rootBox
         if not (
@@ -1181,10 +1203,20 @@ _LAYOUT_STYLE_FIELDS = tuple(
 )
 
 
+_styleLayoutKeys: dict[int, tuple[Style, tuple[Any, ...]]] = {}
+
+
 def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
     """The style fields layout depends on, ignoring paint-only ones."""
+    cached = _styleLayoutKeys.get(id(style))
+    if cached is not None and cached[0] is style:
+        return cached[1]
     values = vars(style)
-    return tuple(values[name] for name in _LAYOUT_STYLE_FIELDS)
+    key = tuple(values[name] for name in _LAYOUT_STYLE_FIELDS)
+    if len(_styleLayoutKeys) >= 4096:
+        _styleLayoutKeys.clear()
+    _styleLayoutKeys[id(style)] = (style, key)
+    return key
 
 
 def _boxLayoutKey(box: Box) -> tuple[Any, ...]:
@@ -1284,12 +1316,33 @@ def _fitContentStyle(style: Style) -> Style:
     return result
 
 
+def _pseudoStyle(
+    pseudoElement: str,
+    matchNode: MatchNode,
+    styles: StyleSheet,
+    viewport: Size | None,
+    environment: Environment | None,
+) -> Style:
+    matchNodeClasses = " ".join(matchNode.classes)
+    return resolveStyleSheet(
+        styles,
+        matchNodeClasses,
+        matchNode.kind,
+        matchNode.elementId,
+        viewport,
+        environment,
+        matchNode=matchNode,
+        pseudoElement=pseudoElement,
+    )
+
+
 def _matchNodeForElement(
     element: Element,
     parent: MatchNode | None = None,
     previousSiblings: tuple[MatchNode, ...] = (),
     siblingCount: int = 1,
     typeCount: int = 1,
+    withAttributes: bool = True,
 ) -> MatchNode:
     props = element.props
     kind = element.type if isinstance(element.type, str) else None
@@ -1297,7 +1350,9 @@ def _matchNodeForElement(
     classes = frozenset(str(className or "").split())
     rawId = props.get("id")
     elementId = rawId if isinstance(rawId, str) else None
-    attributes = {name: value for name, value in props.items() if name != "key"}
+    attributes = (
+        {name: value for name, value in props.items() if name != "key"} if withAttributes else {}
+    )
     rawPseudo = props.get("pseudo", props.get("_pseudo", ()))
     pseudo = set(rawPseudo) if isinstance(rawPseudo, (list, tuple, set, frozenset)) else set()
     if isinstance(rawPseudo, str):
@@ -1349,6 +1404,153 @@ def _matchNodeForElement(
     )
 
 
+def _matchScalar(value: Any) -> Any:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return type(value).__name__
+
+
+def _matchContentKey(element: Element, withAttributes: bool) -> tuple[Any, ...]:
+    """Cheap scalar fingerprint of everything a MatchNode derives from."""
+    props = element.props
+    className = props.get("className")
+    rawId = props.get("id")
+    rawPseudo = props.get("pseudo", props.get("_pseudo", ()))
+    if isinstance(rawPseudo, str):
+        pseudo: Any = rawPseudo
+    elif isinstance(rawPseudo, (list, tuple, set, frozenset)):
+        pseudo = tuple(sorted(str(item) for item in rawPseudo))
+    else:
+        pseudo = ()
+    flags = tuple(
+        bool(props.get(name))
+        for name in (
+            "hover",
+            "active",
+            "focus",
+            "focus-visible",
+            "focus-within",
+            "checked",
+            "disabled",
+            "required",
+            "read-only",
+            "valid",
+            "invalid",
+            "placeholder-shown",
+            "root",
+            "scope",
+        )
+    )
+    attributes: Any = ()
+    if withAttributes:
+        attributes = tuple(
+            sorted(
+                ((str(name), _matchScalar(value)) for name, value in props.items()),
+                key=lambda pair: pair[0],
+            )
+        )
+    empty = not any(isinstance(child, (Element, str)) and child != "" for child in element.children)
+    return (
+        element.type if isinstance(element.type, str) else None,
+        str(className or ""),
+        rawId if isinstance(rawId, str) else None,
+        pseudo,
+        flags,
+        attributes,
+        empty,
+        str(props.get("lang") or ""),
+        str(props.get("dir") or ""),
+        str(props.get("readOnly") or props.get("read-only") or ""),
+    )
+
+
+def _cachedMatchNode(
+    element: Element,
+    matchParent: MatchNode | None,
+    hostNode: Any,
+    withAttributes: bool,
+) -> MatchNode:
+    """Build a MatchNode once per unchanged element on a given parent."""
+    key = _matchContentKey(element, withAttributes)
+    cached: MatchNode | None = hostNode.props.get("_matchNode")
+    if (
+        cached is not None
+        and cached.parent is matchParent
+        and hostNode.props.get("_matchKey") == key
+    ):
+        return cached
+    node = _matchNodeForElement(element, matchParent, withAttributes=withAttributes)
+    hostNode.props["_matchKey"] = key
+    hostNode.props["_matchNode"] = node
+    return node
+
+
+def _withBackendPseudo(matchNode: MatchNode, node: Any) -> MatchNode:
+    extra = _pseudoStates.get(id(node), set())
+    if not extra:
+        return matchNode
+    return dataclasses.replace(matchNode, pseudo=matchNode.pseudo | frozenset(extra))
+
+
+def _injectPseudoEvents(
+    props: dict[str, Any],
+    node: Any,
+    root: Root,
+    dynamic: frozenset[str],
+) -> dict[str, Any]:
+    """Track runtime pseudo-classes only for states the stylesheet uses."""
+    if not dynamic:
+        return props
+    key = id(node)
+
+    if dynamic & {"hover"}:
+        originalOnHover = props.get("onHover")
+
+        def onHover(hovered: bool) -> None:
+            state = _pseudoStates.setdefault(key, set())
+            if hovered:
+                state.add("hover")
+            else:
+                state.discard("hover")
+            root.scheduleUpdate(None)
+            if callable(originalOnHover):
+                originalOnHover(hovered)
+
+        props["onHover"] = onHover
+
+    if dynamic & {"focus", "focus-visible", "focus-within"}:
+        originalOnFocus = props.get("onFocus")
+
+        def onFocus(focused: bool) -> None:
+            state = _pseudoStates.setdefault(key, set())
+            if focused:
+                state.update({"focus", "focus-visible", "focus-within"})
+            else:
+                state.difference_update({"focus", "focus-visible", "focus-within"})
+            root.scheduleUpdate(None)
+            if callable(originalOnFocus):
+                originalOnFocus(focused)
+
+        props["onFocus"] = onFocus
+
+    if dynamic & {"active"}:
+        originalOnPress = props.get("onPress")
+
+        def onPress() -> None:
+            state = _pseudoStates.setdefault(key, set())
+            state.add("active")
+            root.scheduleUpdate(None)
+            try:
+                if callable(originalOnPress):
+                    originalOnPress()
+            finally:
+                state.discard("active")
+                root.scheduleUpdate(None)
+
+        props["onPress"] = onPress
+    return props
+
+
 def _generatedPseudoElements(
     pseudoElement: str,
     matchNode: MatchNode,
@@ -1357,17 +1559,7 @@ def _generatedPseudoElements(
     kind = matchNode.kind
     if kind is None:
         return None
-    matchNodeClasses = " ".join(matchNode.classes)
-    pseudoStyle = resolveStyleSheet(
-        root.styles,
-        matchNodeClasses,
-        kind,
-        matchNode.elementId,
-        root.size,
-        root.environment,
-        matchNode=matchNode,
-        pseudoElement=pseudoElement,
-    )
+    pseudoStyle = _pseudoStyle(pseudoElement, matchNode, root.styles, root.size, root.environment)
     content = pseudoContent(
         root.styles,
         matchNode,
@@ -1380,17 +1572,140 @@ def _generatedPseudoElements(
     return Element("Text", {"style": pseudoStyle}, (content,))
 
 
+def _counterSystemSymbols(counterStyle: Any, sheet: StyleSheet) -> tuple[list[str], str, str, str]:
+    """(symbols, system, prefix, suffix) of a @counter-style definition."""
+    descriptors = counterStyle.descriptors
+    system = str(descriptors.get("system", "symbolic")).strip().lower()
+    rawSymbols = descriptors.get("symbols", "")
+    symbols = [
+        token.strip().strip("'\"") for token in _splitMarkerSymbols(rawSymbols) if token.strip()
+    ]
+    prefix = str(descriptors.get("prefix", "")).strip().strip("'\"")
+    suffix = str(descriptors.get("suffix", ". ")).strip().strip("'\"") or ". "
+    fallback = str(descriptors.get("fallback", "")).strip()
+    if not symbols and fallback in sheet.counterStyles:
+        return _counterSystemSymbols(sheet.counterStyles[fallback], sheet)
+    return symbols, system, prefix, suffix
+
+
+def _splitMarkerSymbols(value: Any) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    return re.findall(r"'[^']*'|\"[^\"]*\"|\S+", value)
+
+
+_ROMAN = (
+    (1000, "M"),
+    (900, "CM"),
+    (500, "D"),
+    (400, "CD"),
+    (100, "C"),
+    (90, "XC"),
+    (50, "L"),
+    (40, "XL"),
+    (10, "X"),
+    (9, "IX"),
+    (5, "V"),
+    (4, "IV"),
+    (1, "I"),
+)
+
+
+def _roman(value: int) -> str:
+    output = ""
+    for amount, digits in _ROMAN:
+        while value >= amount:
+            output += digits
+            value -= amount
+    return output
+
+
+def _alpha(value: int) -> str:
+    output = ""
+    while value > 0:
+        value -= 1
+        output = chr(ord("a") + value % 26) + output
+        value //= 26
+    return output
+
+
+def _markerText(style: Style, sheet: StyleSheet, counter: int = 1) -> str | None:
+    """Generated marker text for ``list-style-type``, or ``None``."""
+    listStyle = style.listStyleType
+    if not listStyle:
+        return None
+    name = str(listStyle).strip().lower()
+    if name == "none":
+        return None
+    if name in sheet.counterStyles:
+        symbols, system, prefix, suffix = _counterSystemSymbols(sheet.counterStyles[name], sheet)
+        if not symbols:
+            return None
+        if system.startswith("cyclic"):
+            symbol = symbols[(counter - 1) % len(symbols)]
+        elif system.startswith("numeric") and len(symbols) >= 2:
+            base = len(symbols)
+            value = counter
+            digits = ""
+            while value:
+                value, remainder = divmod(value, base)
+                digits = symbols[remainder] + digits
+            symbol = digits or symbols[0]
+        elif system.startswith("alphabetic") and symbols:
+            base = len(symbols)
+            value = counter
+            digits = ""
+            while value:
+                value, remainder = divmod(value - 1, base)
+                digits = symbols[remainder] + digits
+            symbol = digits or symbols[0]
+        else:
+            symbol = symbols[(counter - 1) % len(symbols)]
+        return f"{prefix}{symbol}{suffix}"
+    if name == "disc":
+        return "• "
+    if name == "circle":
+        return "◦ "
+    if name == "square":
+        return "▪ "
+    if name == "decimal":
+        return f"{counter}. "
+    if name == "decimal-leading-zero":
+        return f"{counter:02d}. "
+    if name in ("lower-roman", "upper-roman"):
+        text = _roman(counter)
+        return f"{(text.lower() if name == 'lower-roman' else text)}. "
+    if name in ("lower-alpha", "upper-alpha", "lower-latin", "upper-latin"):
+        text = _alpha(counter)
+        return f"{(text if name.startswith('lower') else text.upper())}. "
+    if name == "disclosure-open":
+        return "▾ "
+    if name == "disclosure-closed":
+        return "▸ "
+    return None
+
+
 def _childrenWithGeneratedPseudo(
     children: tuple[Element | str, ...],
     matchNode: MatchNode,
     root: Root,
+    style: Style | None = None,
 ) -> tuple[Element | str, ...]:
     before = _generatedPseudoElements("before", matchNode, root)
+    marker = _generatedPseudoElements("marker", matchNode, root)
+    if marker is None and style is not None:
+        markerText = _markerText(style, root.styles)
+        if markerText is not None:
+            markerStyle = _pseudoStyle(
+                "marker", matchNode, root.styles, root.size, root.environment
+            )
+            marker = Element("Text", {"style": markerStyle}, (markerText,))
     after = _generatedPseudoElements("after", matchNode, root)
-    if before is None and after is None:
+    if before is None and marker is None and after is None:
         return children
     return (
         *((before,) if before is not None else ()),
+        *((marker,) if marker is not None else ()),
         *children,
         *((after,) if after is not None else ()),
     )
@@ -1429,8 +1744,22 @@ def _hostProps(
                         containerNames = {name.strip() for name in names.split(",") if name.strip()}
                     break
             ancestor = getattr(ancestor, "parent", None)
-    style = (
-        _elementStyle(
+    traits = selectorTraits(styles) if styles is not None else None
+    resolvedMatchNode = matchNode or _matchNodeForElement(
+        element, withAttributes=traits.attributes if traits is not None else True
+    )
+    parentStyle = None
+    parentVariables: dict[str, str] = {}
+    parentProps = getattr(parentNode, "props", None)
+    if isinstance(parentProps, Mapping):
+        candidate = parentProps.get("style")
+        if isinstance(candidate, Style):
+            parentStyle = candidate
+        rawVariables = parentProps.get("_variables")
+        if isinstance(rawVariables, Mapping):
+            parentVariables = {str(name): str(value) for name, value in rawVariables.items()}
+    if styles is not None:
+        style, variables = _elementStyle(
             props,
             styles,
             kind,
@@ -1439,21 +1768,56 @@ def _hostProps(
             environment,
             container,
             frozenset(containerNames),
-            matchNode=matchNode or _matchNodeForElement(element),
+            matchNode=resolvedMatchNode,
+            inheritedVariables=parentVariables,
         )
-        if styles is not None
-        else styleFromMapping(props)
-    )
-    parentStyle = None
-    parentProps = getattr(parentNode, "props", None)
-    if isinstance(parentProps, Mapping):
-        candidate = parentProps.get("style")
-        if isinstance(candidate, Style):
-            parentStyle = candidate
+        startingStyle: Style | None = None
+        if styles.startingRules:
+            startingStyle, _ = _elementStyle(
+                props,
+                styles,
+                kind,
+                elementId,
+                viewport,
+                environment,
+                container,
+                frozenset(containerNames),
+                matchNode=resolvedMatchNode,
+                includeStarting=True,
+                inheritedVariables=parentVariables,
+            )
+        if variables:
+            props["_variables"] = dict(variables)
+    else:
+        style = styleFromMapping(props)
+        startingStyle = None
     if style is not None:
         props["style"] = _inheritStyle(style, parentStyle)
     elif parentStyle is not None:
         props["style"] = _inheritStyle(Style(), parentStyle)
+
+    if startingStyle is not None and startingStyle is not emptyStyle():
+        inheritedStarting = _inheritStyle(startingStyle, parentStyle)
+        if inheritedStarting != props.get("style"):
+            props["_startingStyle"] = inheritedStarting
+
+    if styles is not None:
+        matchNode = matchNode or _matchNodeForElement(element)
+        traits = selectorTraits(styles)
+        for name in (
+            "placeholder",
+            "selection",
+            "marker",
+            "first-line",
+            "first-letter",
+        ):
+            if name not in traits.pseudoElements:
+                continue
+            pseudoStyle = _pseudoStyle(name, matchNode, styles, viewport, environment)
+            if pseudoStyle is not emptyStyle():
+                parts = name.split("-")
+                propName = parts[0] + "".join(part.capitalize() for part in parts[1:])
+                props[f"_{propName}Style"] = pseudoStyle
     return props
 
 
@@ -1552,15 +1916,19 @@ def _reconcile(
             instance.props = element.props
             instance.children = element.children
             instance.parent = _currentOwner
+            instance.matchNode = matchNode
             _renderComponent(instance, _contextStack)
             return instance
         if instance is not None:
             _unmount(instance, root)
-        return _mountComponent(parentNode, parentKind, element, root)
+        return _mountComponent(parentNode, parentKind, element, root, matchNode=matchNode)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
         motionElement = _applyAnimate(element, root, instance, mounted=False)
-        nodeMatch = matchNode or _matchNodeForElement(element, matchParent)
+        nodeMatch = matchNode or _cachedMatchNode(
+            element, matchParent, instance.node, selectorTraits(root.styles).attributes
+        )
+        nodeMatch = _withBackendPseudo(nodeMatch, instance.node)
         props = _hostProps(
             motionElement,
             parentNode,
@@ -1569,9 +1937,20 @@ def _reconcile(
             root.environment,
             matchNode=nodeMatch,
         )
+        props = _injectPseudoEvents(
+            dict(props), instance.node, root, dynamicPseudoClasses(root.styles)
+        )
+        # @starting-style only participates in the first style of a mounted node.
+        props.pop("_startingStyle", None)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
-        renderedChildren = _childrenWithGeneratedPseudo(element.children, nodeMatch, root)
+        styleProp = props.get("style")
+        renderedChildren = _childrenWithGeneratedPseudo(
+            element.children,
+            nodeMatch,
+            root,
+            styleProp if isinstance(styleProp, Style) else None,
+        )
         instance.mounted = _reconcileChildren(
             instance.node,
             instance.kind,
@@ -1579,6 +1958,7 @@ def _reconcile(
             renderedChildren,
             root,
             matchParent=nodeMatch,
+            matchElements=element.children,
         )
         return instance
 
@@ -1609,16 +1989,38 @@ def _mountHost(
     )
     node = root.host.createInstance(kind, props)
     root.host.appendChild(parentNode, node)
-    instance = HostInstance(kind, node, props, parentNode, element.key)
-    renderedChildren = _childrenWithGeneratedPseudo(element.children, nodeMatch, root)
+    interactive = _injectPseudoEvents(dict(props), node, root, dynamicPseudoClasses(root.styles))
+    startingStyle = interactive.get("_startingStyle")
+    previousProps: Mapping[str, Any] = (
+        {**props, "style": startingStyle} if startingStyle is not None else props
+    )
+    root.host.updateInstance(node, interactive, previousProps)
+    instance = HostInstance(kind, node, interactive, parentNode, element.key)
+    styleProp = interactive.get("style")
+    renderedChildren = _childrenWithGeneratedPseudo(
+        element.children,
+        nodeMatch,
+        root,
+        styleProp if isinstance(styleProp, Style) else None,
+    )
     instance.mounted = _reconcileChildren(
-        node, kind, [], renderedChildren, root, matchParent=nodeMatch
+        node,
+        kind,
+        [],
+        renderedChildren,
+        root,
+        matchParent=nodeMatch,
+        matchElements=element.children,
     )
     return instance
 
 
 def _mountComponent(
-    parentNode: Any, parentKind: str | None, element: Element, root: Root
+    parentNode: Any,
+    parentKind: str | None,
+    element: Element,
+    root: Root,
+    matchNode: MatchNode | None = None,
 ) -> ComponentInstance:
     if not (isinstance(element.type, Component) or callable(element.type)):
         raise TypeError("expected a component")
@@ -1631,6 +2033,7 @@ def _mountComponent(
         parentKind,
         element.key,
         parent=_currentOwner,
+        matchNode=matchNode,
     )
     _renderComponent(instance, _contextStack)
     return instance
@@ -1673,6 +2076,16 @@ def _renderComponent(
         )
         output = function(**props)
         _applyComponentOutput(instance, output)
+        if not _isSuspenseComponent(instance.component):
+            hiddenBoundaries = [
+                boundary
+                for boundary in _findSuspenseBoundaries(instance)
+                if boundary.suspenseShowingFallback
+            ]
+            if hiddenBoundaries:
+                # A retained child re-rendered while its boundary shows the
+                # fallback: keep its fresh output offscreen until it resolves.
+                _removeInstanceNodes([instance], instance.hostParent, instance.root)
     except Exception as error:
         if _handleRenderError(instance, error):
             return
@@ -1717,6 +2130,7 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
                         instance.mounted,
                         normalizeChildren(fallback),
                         instance.root,
+                        matchParent=instance.matchNode,
                     )
             _resolveComponent(instance, output)
             return
@@ -1727,6 +2141,7 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
             instance.mounted,
             children,
             instance.root,
+            matchParent=instance.matchNode,
         )
     finally:
         _currentOwner = previousOwner
@@ -1859,6 +2274,15 @@ def _reconcileChildren(
         )
         matchNodes[id(item)] = matchNode
         precedingMatchSiblings.append(matchNode)
+    orderedMatchNodes = [matchNodes[id(item)] for item in elementItems]
+    updatedMatchNodes = list(orderedMatchNodes)
+    for index in range(len(orderedMatchNodes) - 1, -1, -1):
+        following = tuple(updatedMatchNodes[index + 1 :])
+        updatedMatchNodes[index] = dataclasses.replace(
+            orderedMatchNodes[index], followingSiblings=following
+        )
+    for elementItem, updated in zip(elementItems, updatedMatchNodes, strict=True):
+        matchNodes[id(elementItem)] = updated
     for index, instance in enumerate(old):
         oldIndex[id(instance)] = index
         key = _instanceKey(instance)
@@ -1951,9 +2375,11 @@ def _elementStyle(
     container: Size | None = None,
     containerNames: frozenset[str] = frozenset(),
     matchNode: MatchNode | None = None,
-) -> Style | None:
+    includeStarting: bool = False,
+    inheritedVariables: Mapping[str, str] | None = None,
+) -> tuple[Style | None, dict[str, str]]:
     className = props.get("className")
-    resolved = resolveStyleSheet(
+    resolved, variables = resolveStyleAndVariables(
         styles,
         className if isinstance(className, str) else None,
         kind,
@@ -1963,15 +2389,17 @@ def _elementStyle(
         container,
         containerNames,
         matchNode=matchNode,
+        includeStarting=includeStarting,
+        inheritedVariables=inheritedVariables,
     )
     style = styleFromMapping(props)
     if style is not None:
         if resolved is emptyStyle():
-            return style
-        return _mergeStyle(resolved, style)
+            return style, variables
+        return _mergeStyle(resolved, style), variables
     if resolved is emptyStyle():
-        return None
-    return resolved
+        return None, variables
+    return resolved, variables
 
 
 def _iterBoxes(box: Box) -> Iterable[Box]:

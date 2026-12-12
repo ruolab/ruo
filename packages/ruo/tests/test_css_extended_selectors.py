@@ -20,6 +20,42 @@ def renderedTexts(node: Node | TextNode | str | object) -> list[str]:
     return output
 
 
+def test_runtime_pseudo_state_tracking_follows_hover_and_focus() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        styles=stylesheetFromCss(
+            """
+            View:hover { opacity: .25; }
+            View:focus { width: 7px; }
+            """
+        ),
+    )
+    root.render(View(children=[Text(children=["x"])]))
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    assert callable(viewNode.props.get("onHover"))
+    assert callable(viewNode.props.get("onFocus"))
+
+    viewNode.props["onHover"](True)
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    assert viewNode.props["style"].opacity == 0.25
+
+    viewNode.props["onFocus"](True)
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    assert viewNode.props["style"].width == "7px"
+
+    viewNode.props["onHover"](False)
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    assert viewNode.props["style"].opacity is None
+    assert viewNode.props["style"].width == "7px"
+
+
 def test_attribute_selector_operators_and_case() -> None:
     node = MatchNode(
         kind="View",
@@ -65,6 +101,24 @@ def test_pseudo_classes_and_structural_selectors() -> None:
 
     nested = MatchNode(kind="View", children=(MatchNode(kind="Image"),))
     assert parseSelector(":has(Image)").matches(None, None, frozenset(), node=nested)  # type: ignore[union-attr]
+
+    laterSibling = MatchNode(kind="View", classes=frozenset({"later"}))
+    nextSibling = MatchNode(
+        kind="View",
+        classes=frozenset({"next"}),
+        followingSiblings=(laterSibling,),
+    )
+    first = MatchNode(
+        kind="View",
+        followingSiblings=(nextSibling, laterSibling),
+    )
+    for selector in (":has(+ .next)", ":has(~ .later)", ":has(+ View.next ~ View)"):
+        parsed = parseSelector(selector)
+        assert parsed is not None
+        assert parsed.matches(None, None, frozenset(), node=first), selector
+    assert not parseSelector(":has(+ .missing)").matches(  # type: ignore[union-attr]
+        None, None, frozenset(), node=first
+    )
 
 
 def test_runtime_applies_complex_and_pseudo_element_styles() -> None:

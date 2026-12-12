@@ -1,10 +1,13 @@
 """Ruo: a declarative, cross-platform UI framework for Python."""
 
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from ruo.canvas import Canvas, Scene
 from ruo.element import Component, Element, HostComponent, component, normalizeChildren
 from ruo.forms import Form, Label
 from ruo.host import HostConfig
-from ruo.motion import m, motion, motionComponent
+from ruo.motion import MotionConfig, m, motion, motionComponent
 from ruo.runtime import (
     Context,
     ErrorBoundary,
@@ -36,7 +39,6 @@ TextInput = HostComponent("TextInput")
 Input = TextInput
 Image = HostComponent("Image")
 Button = HostComponent("Button")
-Link = HostComponent("Link")
 
 __all__ = [
     "DEFAULT_THEME",
@@ -52,7 +54,7 @@ __all__ = [
     "Image",
     "Input",
     "Label",
-    "Link",
+    "MotionConfig",
     "Ref",
     "Root",
     "Scene",
@@ -87,3 +89,23 @@ __all__ = [
     "useState",
     "useStore",
 ]
+
+
+def _exportOptional(module: str, name: str) -> Any:
+    """Re-export *name* from *module* when available, and record it in __all__."""
+    try:
+        value = getattr(importlib.import_module(module), name)
+    except (ImportError, AttributeError):
+        return None
+    globals()[name] = value
+    __all__.append(name)
+    return value
+
+
+_exportOptional("ruo.link", "Link")
+_exportOptional("ruo_skia.gsk", "run")
+
+if TYPE_CHECKING:
+    from ruo.link import Link as Link
+
+    run: Any

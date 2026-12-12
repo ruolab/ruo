@@ -337,6 +337,165 @@ def test_use_reduced_motion_reads_root_environment() -> None:
     assert getattr(node.children[0], "text", None) == "True"
 
 
+def test_3d_motion_shorthands_merge_into_transform() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["x"],
+            animate={
+                "z": 10,
+                "rotateX": 20,
+                "rotateY": 30,
+                "rotateZ": 40,
+                "scaleZ": 1.5,
+            },
+            initial={"z": 0, "rotateX": 0, "rotateY": 0, "rotateZ": 0, "scaleZ": 1},
+        )
+    )
+    transform = renderedStyle(container).transform
+    assert isinstance(transform, str)
+    assert "translateZ(10px)" in transform
+    assert "rotateX(20deg)" in transform
+    assert "rotateY(30deg)" in transform
+    assert "rotateZ(40deg)" in transform
+    assert "scaleZ(1.5)" in transform
+
+
+def test_motion_origin_and_perspective_props() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 1, "originX": 0, "originY": 100, "transformPerspective": 800},
+        )
+    )
+    style = renderedStyle(container)
+    assert style.transformOrigin == "0% 100%"
+    assert style.perspective == 800
+
+
+def test_motion_rejects_keyframe_arrays_for_transform_shorthands() -> None:
+    root, _ = makeRoot()
+    with pytest.raises(ValueError, match="keyframes arrays for transform shorthand"):
+        root.render(Text(children=["x"], animate={"x": [0, 10]}))
+
+
+def test_keyframe_objects_times_and_per_property_transition() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        Text(
+            children=["x"],
+            animate={
+                "opacity": [
+                    {"value": 0, "offset": 0},
+                    {"value": 1, "offset": 0.2},
+                    {"value": 0.5, "offset": 1},
+                ],
+                "width": [0, 10],
+            },
+            initial={"width": 0},
+            transition={"duration": 1, "width": {"duration": 0.25}},
+        )
+    )
+    animation = renderedStyle(container).animation
+    assert isinstance(animation, str)
+    assert "1.0s" in animation
+    assert "0.25s" in animation
+    opacityKeyframes = next(
+        keyframes
+        for keyframes in backend.keyframes.values()
+        if set(keyframes.frames[0].declarations) == {"opacity"}
+    )
+    assert [frame.offset for frame in opacityKeyframes.frames] == [0.0, 0.2, 1.0]
+
+
+def test_times_define_keyframe_offsets() -> None:
+    backend = KeyframesBackend()
+    root, _ = makeRoot(backend)
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": [0, 1, 0.5]},
+            transition={"times": [0, 0.25, 1]},
+        )
+    )
+    opacityKeyframes = next(iter(backend.keyframes.values()))
+    assert [frame.offset for frame in opacityKeyframes.frames] == [0.0, 0.25, 1.0]
+
+
+def test_repeat_delay_expands_into_a_longer_timeline() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 1},
+            initial={"opacity": 0},
+            transition={"duration": 1, "repeat": 1, "repeatDelay": 0.5},
+        )
+    )
+    animation = renderedStyle(container).animation
+    assert isinstance(animation, str)
+    assert "3.0s" in animation
+    keyframes = next(iter(backend.keyframes.values()))
+    assert len(keyframes.frames) == 5
+
+
+def test_while_gesture_styles_are_expanded() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 1},
+            style=Style(transform="rotate(5deg)"),
+            whileHover={"opacity": 0.5, "x": 5},
+            whileTap={"scale": 0.9},
+            whileFocus={"color": "#FF0000"},
+        )
+    )
+    props = container.children[0].props  # type: ignore[union-attr]
+    hover = props["_whileHoverStyle"]
+    assert hover.opacity == 0.5
+    assert hover.transform == "rotate(5deg) translateX(5px)"
+    tap = props["_whileTapStyle"]
+    assert tap.transform == "rotate(5deg) scale(0.9)"
+    focus = props["_whileFocusStyle"]
+    assert focus.color == "#FF0000"
+
+
+def test_while_hover_accepts_variant_names() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 1},
+            variants={"hovered": {"opacity": 0.2}},
+            whileHover="hovered",
+        )
+    )
+    props = container.children[0].props  # type: ignore[union-attr]
+    assert props["_whileHoverStyle"].opacity == 0.2
+
+
+def test_motion_config_provides_default_transition() -> None:
+    from ruo import MotionConfig
+    from ruo.element import el
+
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        el(
+            MotionConfig,
+            transition={"duration": 1},
+            children=[Text(children=["x"], animate={"opacity": 1})],
+        )
+    )
+    style = renderedStyle(container)
+    assert style.animation is not None
+    assert "1.0s" in style.animation
+
+
 def test_animate_prop_is_not_forwarded_to_the_backend() -> None:
     root, container = makeRoot()
     root.render(Text(children=["x"], animate={"opacity": 1}))

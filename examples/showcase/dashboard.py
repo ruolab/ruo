@@ -4,7 +4,7 @@ Showcases: components with state, hover/focus, text inputs, tabs, page
 navigation, grid layout, absolute positioning, progress bars and filtering.
 """
 
-from ruo import Text, TextInput, View, component, useState
+from ruo import Text, TextInput, View, useState, Style
 from ruo.svg import bell, chart, dollar, folder, gear, home, layers, plus, search, users
 
 LIGHT_THEME = {
@@ -205,10 +205,11 @@ def Sidebar(activePage, onNavigate):
             style={{
                 "width": 248,
                 "backgroundColor": SIDEBAR,
-                "borderRightWidth": 1,
+                "borderRightWidth": .7,
                 "borderColor": SIDEBAR_BORDER,
                 "paddingVertical": 14,
                 "flexShrink": 0,
+                "height":100,
             }}
         >
             <View
@@ -407,17 +408,16 @@ def StatCard(icon, label, value, delta, note, up=True):
 def Bar(value, peak, active=False):
     height = max(int(value / peak * 220), 6)
     return (
-        <View style={{"flex": 1, "alignItems": "center", "justifyContent": "flex-end"}}>
-            <View
-                style={{
-                    "width": "64%",
-                    "maxWidth": 34,
-                    "height": height,
-                    "borderTopLeftRadius": 5,
-                    "borderTopRightRadius": 5,
-                    "backgroundColor": TEXT if active else MUTED_SURFACE_2,
-                }}
-            />
+        <View style={{"flex": 1, "alignItems": "center", "justifyContent": "flex-end",}}>
+            <View style={{"justifyContent":"end","width": "64%","maxWidth": 34, "height":220, "background":"#aaa5", "borderRadius": 12,}}>
+                <View
+                    style={{
+                        "height": height,
+                        "borderTopRadius": 12,
+                        "backgroundColor": "#390",
+                    }}
+                />
+            </View>
         </View>
     )
 
@@ -429,7 +429,7 @@ def RevenueChart(title="Overview", description="Monthly revenue for this year.")
             style={{
                 "flex": 2,
                 "minWidth": 0,
-                "backgroundColor": CARD,
+                "backgroundColor": '#ddd',
                 "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
@@ -442,16 +442,19 @@ def RevenueChart(title="Overview", description="Monthly revenue for this year.")
             </View>
             <View style={{"flex": 1, "justifyContent": "center"}}>
                 <View style={{"height": 220, "flexDirection": "row", "alignItems": "flex-end", "gap": 8}}>
-                    {[Bar(value=v, peak=peak, active=v == peak) for v in REVENUE]}
+                    {
+                        for v in REVENUE:
+                            <Bar value={v} peak={peak} active={v == peak}/>
+                    }
                 </View>
                 <View style={{"height": 1, "backgroundColor": BORDER, "marginTop": 1}} />
                 <View style={{"flexDirection": "row", "gap": 8, "marginTop": 8}}>
-                    {[
-                        <View style={{"flex": 1, "alignItems": "center"}}>
-                            <Text style={{"fontSize": 11, "color": FAINT}}>{month}</Text>
-                        </View>
-                        for month in MONTHS
-                    ]}
+                    {
+                        for month in MONTHS:
+                            <View style={{"flex": 1, "alignItems": "center"}}>
+                                <Text style={{"fontSize": 11, "color": FAINT}}>{month}</Text>
+                            </View>
+                    }
                 </View>
             </View>
         </View>
@@ -907,6 +910,7 @@ def NotificationsPanel():
                 "padding": 24,
                 "alignItems": "center",
                 "justifyContent": "center",
+                "overflow":"hidden",
                 "gap": 10,
             }}
         >
@@ -961,6 +965,13 @@ def Dashboard():
         tabContent = (
             <View style={{"gap": 16, "flex": 1, "minWidth": 0}}>
                 <View style={{"flexDirection": "row", "gap": 16}}>
+                    <View style={{"gap":8,}}>
+                        {
+                            for x in range(5):
+                                <Text key={x} style={{"color":"hsl(204, 62%, 38%)", "font-familly":"bold"}}>{x}</Text>
+                        }
+                    </View>
+
                     <StatCard icon={dollar} label="Total Revenue" value="$45,231.89" delta="+20.1%" note="from last month" />
                     <StatCard icon={users} label="Subscriptions" value="+2,350" delta="+180.1%" note="from last month" />
                     <StatCard icon={folder} label="Sales" value="+12,234" delta="+19%" note="from last month" />

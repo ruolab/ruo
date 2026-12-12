@@ -41,7 +41,7 @@ Checkout vérifié : **123 champs `Style`**, **87 alias CSS**, **303 tests**.
 | `border-block`, `border-inline`, `border-block-*`, `border-inline-*`, `border-start`, `border-end` | ABSENT | logical border. |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-left-radius`, `border-bottom-right-radius`, `border-start-*-radius`, `border-end-*-radius`, `border-block-*`, `border-inline-*` | ABSENT | per-corner radius. `borderRadius` uniforme seulement. |
 | `border-radius` | PARTIEL | radius numérique / px / CSS sous-ensemble ; pas per-corner `x / y`, ellipse per corner, per-corner independent. |
-| `corner-shape`, `cornerShape` | RECONNU / NON RENDU | champ `cornerShape`, pas alias `corner-shape`, pas renderer `round` / `squircle` par coin. |
+| `corner-shape`, `cornerShape` | PARTIEL | alias CSS + champ ; rendu Skia et Cairo des mots-clés `round` / `squircle` / `square` / `bevel` / `scoop` / `notch` et `superellipse()`, shorthand 1-4 valeurs ; pas per-corner radius, pas GSk / Toga. |
 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` | ABSENT | border image. |
 | `border-spacing`, `border-collapse`, `empty-cells`, `table-layout`, `caption-side` | ABSENT | table. |
 | `gap`, `row-gap`, `column-gap` | OK | shorthand `gap` 1 ou 2 valeurs ; `gap:X`, `gap:X Y`, `rowGap`, `columnGap`, `column-gap`, `row-gap`. Bug `gap` corrigé. |
@@ -175,7 +175,7 @@ Layout vérifié en ligne + colonne + `gap`, `padding`, `margin`, `flex`, `fit-c
 - `backdrop-filter`, `backdropBlur`, `backdropFilter`, `backdrop-filter`, `filter`, `filter` `url`, `opacity`, `drop-shadow`, SVG filters, `mix-blend-mode`, `isolation`, `mask`, `clip`, `clip-path`, `shape`
 - `backdrop-filter` réel sur fond ; **GSk bloqué : `GtkSnapshot` ne donne pas snapshot backdrop** ; `push_blur` floute contenu élément, pas fond. Skia backdrop currently applies filters to content layer, pas backdrop complet.
 - `filter`, `backdropFilter`, `boxShadow`, `drop-shadow`, `blur`, etc. exact rendering per backend + SVG export limitations
-- `cornerShape`, `corner-shape`, `squircle`, `round`, `superellipse`, `notch`, `scoop`, `bevel`, `cut`, per-corner shapes
+- `cornerShape` per-corner / GSk / Toga, `corner-shape` `cut`, per-corner shapes
 
 ---
 
@@ -322,7 +322,7 @@ ABSENT        borderTopStyle borderRightStyle borderBottomStyle borderLeftStyle
               borderImage* borderSpacing borderCollapse borderImageOutset borderImageRepeat
 ```
 
-`cornerShape` : champ `Style`, pas alias `corner-shape`, pas renderer.
+`cornerShape` : champ `Style` + alias `corner-shape`, rendu Skia et Cairo des mots-clés et `superellipse()`, shorthand 1-4 valeurs ; pas GSk / Toga, pas per-corner radius.
 `backdropBlur` : champ `Style`, pas alias `backdrop-blur`, pas renderer.
 `backdropFilter` : `backdrop-filter` + champ, rendu incomplet.
 `filter` : `filter`, `_parseFilters`, `_filterMatrix`, sous-ensemble.

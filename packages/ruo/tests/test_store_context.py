@@ -1,4 +1,5 @@
 """Tests for stores, context and the performance hooks."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -301,7 +301,7 @@ def test_per_side_border_properties_and_shorthands() -> None:
 
 
 def test_unknown_media_features_are_skipped() -> None:
-    rules = parseCss("@media (resolution: 2dppx) { .card { color: red; } }")
+    rules = parseCss("@media (unknown-feature: 1) { .card { color: red; } }")
 
     assert rules == []
 
@@ -688,3 +688,18 @@ def test_apply_expands_utilities_inside_layers() -> None:
     assert style.display == "flex"
     assert style.paddingTop == "16px"
     assert style.paddingLeft == "16px"
+
+
+def test_corner_radius_shorthands() -> None:
+    style = styleFromMapping({"borderRadius": 4, "borderTopRadius": 12})
+    assert style is not None
+    assert (style.borderTopLeftRadius, style.borderTopRightRadius) == (12, 12)
+    assert style.borderBottomLeftRadius is None and style.borderBottomRightRadius is None
+
+    pair = styleFromMapping({"border-top-radius": "8px 16px"})
+    assert pair is not None
+    assert (pair.borderTopLeftRadius, pair.borderTopRightRadius) == ("8px", "16px")
+
+    bottom = styleFromMapping({"borderBottomRadius": 6})
+    assert bottom is not None
+    assert (bottom.borderBottomRightRadius, bottom.borderBottomLeftRadius) == (6, 6)

@@ -1,4 +1,5 @@
 """Tests for the reconciler, hooks and root scheduler."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -515,3 +516,14 @@ def test_el_builds_elements_without_calling_components() -> None:
     host = el(View, children=["text"])
     assert host.type == "View"
     assert host.children == ("text",)
+
+
+def test_rendering_a_similar_tree_reuses_host_nodes() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["loading"])]))
+    first = container.children[0]
+    root.render(View(children=[Text(children=["ready"])]))
+    second = container.children[0]
+    # Hydration-like update: the host node is matched and reused in place.
+    assert second is first
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]

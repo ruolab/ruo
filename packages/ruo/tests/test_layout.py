@@ -29,6 +29,64 @@ def frameOf(box: Box) -> Frame:
     return box.frame
 
 
+def test_block_float_narrows_following_blocks() -> None:
+    root = Box(
+        Style(display="block", width=200, height=100),
+        children=[
+            Box(Style(float="left", width=60, height=40)),
+            Box(Style(height=20)),
+            Box(Style(height=20)),
+            Box(Style(clear="left", height=10)),
+        ],
+    )
+    run(root)
+    floated, first, second, cleared = root.children
+    assert frameOf(floated) == Frame(0, 0, 60, 40)
+    assert frameOf(first) == Frame(60, 0, 140, 20)
+    assert frameOf(second) == Frame(60, 20, 140, 20)
+    assert frameOf(cleared) == Frame(0, 40, 200, 10)
+
+
+def test_block_float_right_and_both_sides() -> None:
+    root = Box(
+        Style(display="block", width=200, height=100),
+        children=[
+            Box(Style(float="left", width=50, height=30)),
+            Box(Style(float="right", width=40, height=30)),
+            Box(Style(height=10)),
+        ],
+    )
+    run(root)
+    left, right, content = root.children
+    assert frameOf(left) == Frame(0, 0, 50, 30)
+    assert frameOf(right) == Frame(160, 0, 40, 30)
+    assert frameOf(content) == Frame(50, 0, 110, 10)
+
+
+def test_multi_column_balances_blocks() -> None:
+    root = Box(
+        Style(display="block", width=220, height=200, columnCount=2, columnGap=20),
+        children=[Box(Style(height=40)) for _ in range(4)],
+    )
+    run(root)
+    frames = [frameOf(child) for child in root.children]
+    assert frames[0] == Frame(0, 0, 100, 40)
+    assert frames[1] == Frame(0, 40, 100, 40)
+    assert frames[2] == Frame(120, 0, 100, 40)
+    assert frames[3] == Frame(120, 40, 100, 40)
+
+
+def test_multi_column_width_derives_the_count() -> None:
+    root = Box(
+        Style(display="block", width=220, height=200, columnWidth=100, columnGap=20),
+        children=[Box(Style(height=10)), Box(Style(height=10))],
+    )
+    run(root)
+    first, second = root.children
+    assert frameOf(first) == Frame(0, 0, 100, 10)
+    assert frameOf(second) == Frame(120, 0, 100, 10)
+
+
 def test_column_stack_with_padding() -> None:
     root = Box(
         Style(width=200, height=100, padding=10),

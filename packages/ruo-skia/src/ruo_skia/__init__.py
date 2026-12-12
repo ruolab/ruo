@@ -19,9 +19,10 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-from ruo import DEFAULT_THEME, Element, Root, Style, Theme
+from ruo import DEFAULT_THEME, Element, Root, Style, StyleSheet, Theme, mergeStyles
 from ruo.css import styleFromMapping
 from ruo.layout import Frame, Size
+from ruo.source import readSourceBytes, sourceScheme
 
 __all__ = ["SkiaBackend", "run"]
 
@@ -334,6 +335,7 @@ class _Animation:
     duration: float
     fromValue: Any
     toValue: Any
+    discrete: bool = False
 
 
 class _SvgCanvas:
@@ -347,6 +349,10 @@ class _SvgCanvas:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.target, name)
+
+
+_FONT_CACHE: dict[tuple[str, int, float], Any] = {}
+_TYPEFACE_CACHE: dict[tuple[str, int], Any] = {}
 
 
 class SkiaBackend:
@@ -364,6 +370,7 @@ class SkiaBackend:
         self._fullDamage = True
         self._paintClip: Frame | None = None
         self._paintScroll: tuple[float, float] = (0.0, 0.0)
+        self._scrollX = 0.0
         self._scrollY = 0.0
         self._documentExtent = Size(0, 0)
         self._documentScrollbarStyle = Style()
@@ -372,15 +379,21 @@ class SkiaBackend:
         self._animated: dict[int, dict[str, Any]] = {}
         self._filterStack: list[list[Filter]] = []
         self._keyframes: dict[str, Any] = {}
-        self._cssAnimations: dict[int, _CssAnimation] = {}
+        self._cssAnimations: dict[int, list[_CssAnimation]] = {}
         self._cssAnimated: dict[int, dict[str, Any]] = {}
         self._imageCache: dict[tuple[str, int, int], Any] = {}
         self._svgImageSources: list[str | None] | None = None
         self._textCache: dict[tuple[Any, ...], list[str]] = {}
         self._measureCtx: Any = None
         self._measureReady = False
-        self._fontCache: dict[tuple[str, int, float], Any] = {}
-        self._typefaceCache: dict[tuple[str, int], Any] = {}
+        # Shared across backends: Skia typeface creation is expensive
+        # (fontconfig), and every instance would otherwise pay it again.
+        self._fontCache = _FONT_CACHE
+        self._typefaceCache = _TYPEFACE_CACHE
+        self._fontFaces: dict[str, str] = {}
+        self._hoveredNode: Any = None
+        self._pressedNode: Any = None
+        self._focusedNode: Any = None
         self.textMeasurer: Callable[[str, Style, float], Size] | None = None
 
     # -- tree ---------------------------------------------------------------
@@ -444,15 +457,18 @@ class SkiaBackend:
     def measureImage(self, src: str) -> Size | None:
         """Intrinsic size of an image source, when it can be determined."""
         text = str(src).strip()
-        path = Path(text)
-        if text.lstrip().startswith("<svg") or (path.is_file() and path.suffix.lower() == ".svg"):
-            markup = text if text.lstrip().startswith("<svg") else path.read_text()
-            return _svgIntrinsicSize(markup)
-        if path.is_file() and skia is not None:
-            image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(path.read_bytes()))
-            if image is not None:
-                return Size(float(image.width()), float(image.height()))
-        return None
+        if _isSvgSource(text):
+            markup = _readSourceText(text)
+            return None if markup is None else _svgIntrinsicSize(markup)
+        if skia is None:
+            return None
+        data = readSourceBytes(text)
+        if data is None:
+            return None
+        image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        if image is None:
+            return None
+        return Size(float(image.width()), float(image.height()))
 
     # -- damage tracking ----------------------------------------------------
 
@@ -543,6 +559,15 @@ class SkiaBackend:
             lines = _textLines(text, maxWidth, font.measureText, style)
             width = max((font.measureText(line) for line in lines), default=0.0)
             return Size(width, max(len(lines), 1) * lineHeight)
+        return self.measureTextCairo(text, style, maxWidth)
+
+    def measureTextCairo(self, text: str, style: Style, maxWidth: float) -> Size:
+        """Measure with Cairo's toy text API, the engine the bitmap path paints with."""
+        fontSize = _fontSize(style)
+        rawLineHeight = style.lineHeight
+        lineHeight = (
+            float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else fontSize * 1.4
+        )
         ctx = self._measureContext()
         if ctx is not None:
             import cairo
@@ -673,13 +698,14 @@ class SkiaBackend:
         ctx.scale(scale, scale)
         self._paintClip = None
         scroll = self._scrollY
-        self._paintScroll = (0.0, scroll)
+        scrollX = self._scrollX
+        self._paintScroll = (scrollX, scroll)
         if self._fullDamage:
             ctx.set_operator(cairo.OPERATOR_CLEAR)
             ctx.paint()
             ctx.set_operator(cairo.OPERATOR_OVER)
             ctx.save()
-            ctx.translate(0, -scroll)
+            ctx.translate(-scrollX, -scroll)
             self._drawNodeCairo(ctx, node)
             ctx.restore()
             self._drawDocumentScrollbarCairo(ctx, width, height)
@@ -716,10 +742,12 @@ class SkiaBackend:
         self._surface.flush()
         return bytes(self._surface.get_data()), pixelWidth, pixelHeight
 
-    def setScroll(self, y: float) -> None:
-        """Translate the document by *y* pixels; forces a full repaint."""
-        if y != self._scrollY:
+    def setScroll(self, y: float, x: float | None = None) -> None:
+        """Translate the document by *y* (and optionally *x*) pixels; forces a full repaint."""
+        newX = self._scrollX if x is None else x
+        if y != self._scrollY or newX != self._scrollX:
             self._scrollY = y
+            self._scrollX = newX
             self._fullDamage = True
             self._damage.clear()
 
@@ -838,7 +866,7 @@ class SkiaBackend:
             Frame(2, height - thickness - 2, width - 4, thickness),
             self._documentExtent.width,
             width,
-            0.0,
+            self._scrollX,
             "x",
         )
         if bar is not None:
@@ -930,7 +958,7 @@ class SkiaBackend:
             Frame(2, height - thickness - 2, width - 4, thickness),
             self._documentExtent.width,
             width,
-            0.0,
+            self._scrollX,
             "x",
         )
         if bar is not None:
@@ -987,16 +1015,19 @@ class SkiaBackend:
         allowed = _transitionProperties(current)
         animations = self._animations.get(id(node))
         overlay = self._animated.get(id(node))
-        for prop in _ANIMATABLE:
+        properties: tuple[str, ...] = _ANIMATABLE
+        if _allowDiscreteTransitions(current):
+            properties = (*_ANIMATABLE, *_DISCRETE_TRANSITION_PROPERTIES)
+        for prop in properties:
             oldValue = getattr(previous, prop, None) if isinstance(previous, Style) else None
             newValue = getattr(current, prop)
             if oldValue == newValue:
                 continue
+            discrete = prop in _DISCRETE_TRANSITION_PROPERTIES
             canAnimate = (
                 duration > 0
                 and (allowed is None or prop in allowed)
-                and _canAnimate(oldValue)
-                and _canAnimate(newValue)
+                and (discrete or (_canAnimate(oldValue) and _canAnimate(newValue)))
             )
             if not canAnimate:
                 if animations:
@@ -1009,7 +1040,7 @@ class SkiaBackend:
                 animations = {}
                 self._animations[id(node)] = animations
             animations[prop] = _Animation(
-                node, prop, time.monotonic(), duration, fromValue, newValue
+                node, prop, time.monotonic(), duration, fromValue, newValue, discrete
             )
         if animations is not None and not animations:
             self._animations.pop(id(node), None)
@@ -1017,35 +1048,66 @@ class SkiaBackend:
             self._animated.pop(id(node), None)
 
     def hasAnimations(self) -> bool:
-        """Whether transitions or CSS animations are still running."""
+        """Whether transitions or time-driven CSS animations are still running."""
         return bool(self._animations) or any(
-            not animation.finished for animation in self._cssAnimations.values()
+            not animation.finished and not animation.spec.timeline
+            for animations in self._cssAnimations.values()
+            for animation in animations
         )
 
     def defineKeyframes(self, name: str, keyframes: Any) -> None:
         """Register a parsed ``@keyframes`` block for animations."""
         self._keyframes[name] = keyframes
 
+    def defineFontFace(self, family: str, src: str, descriptors: Any = None) -> None:
+        """Register a local ``@font-face`` font file for Skia and Pango."""
+        del descriptors
+        match = re.search(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", src)
+        if match is None:
+            return
+        path = Path(match.group(1)).expanduser()
+        if not path.is_file():
+            return
+        resolved = str(path.resolve())
+        familyName = family.strip().strip("'\"")
+        self._fontFaces[familyName] = resolved
+        self._typefaceCache.clear()
+        self._fontCache.clear()
+        with contextlib.suppress(Exception):
+            import gi
+
+            gi.require_version("PangoCairo", "1.0")
+            from gi.repository import PangoCairo
+
+            PangoCairo.FontMap.get_default().add_font_file(resolved)
+
     def _ensureCssAnimation(self, node: _Node) -> None:
-        """Start, keep or stop the CSS animation declared by a node's style."""
+        """Start, keep or stop the CSS animations declared by a node's style."""
         raw = node.props.get("style")
         style = raw if isinstance(raw, Style) else Style()
-        spec = _parseAnimation(style.animation)
+        specs = [spec for spec in _animationSpecs(style) if spec.name in self._keyframes]
         current = self._cssAnimations.get(id(node))
-        if spec is None or spec.name not in self._keyframes:
+        if not specs:
             if current is not None:
                 self._cssAnimations.pop(id(node), None)
                 self._cssAnimated.pop(id(node), None)
             return
-        if current is not None and current.key == spec.key:
+        keys = [spec.key for spec in specs]
+        if current is not None and [animation.key for animation in current] == keys:
+            # Only non-restarting fields (play state, composition) changed.
+            for animation, spec in zip(current, specs, strict=True):
+                animation.spec = spec
             return
-        self._cssAnimations[id(node)] = _CssAnimation(
-            node=node,
-            key=spec.key,
-            spec=spec,
-            keyframes=self._keyframes[spec.name],
-            start=time.monotonic(),
-        )
+        self._cssAnimations[id(node)] = [
+            _CssAnimation(
+                node=node,
+                key=spec.key,
+                spec=spec,
+                keyframes=self._keyframes[spec.name],
+                start=time.monotonic(),
+            )
+            for spec in specs
+        ]
 
     def advanceAnimations(self, now: float | None = None) -> bool:
         """Step running transitions; return whether any remains active."""
@@ -1066,45 +1128,97 @@ class SkiaBackend:
                 if overlay is None:
                     overlay = {}
                     self._animated[nodeId] = overlay
-                overlay[prop] = _interpolate(animation.fromValue, animation.toValue, _ease(elapsed))
+                if animation.discrete:
+                    overlay[prop] = animation.toValue if elapsed >= 0.5 else animation.fromValue
+                else:
+                    eased = _ease(elapsed)
+                    if isinstance(animation.fromValue, str) and isinstance(animation.toValue, str):
+                        overlay[prop] = _interpolatedValue(
+                            animation.fromValue, animation.toValue, eased
+                        )
+                    else:
+                        overlay[prop] = _interpolate(animation.fromValue, animation.toValue, eased)
                 self._invalidate(animation.node.frame)
                 active = True
             if not animations:
                 self._animations.pop(nodeId, None)
                 if not self._animated.get(nodeId):
                     self._animated.pop(nodeId, None)
-        for nodeId, cssAnimation in list(self._cssAnimations.items()):
-            if cssAnimation.finished:
-                continue
-            progress, finished = cssAnimation.progress(now - cssAnimation.start)
-            declarations = _interpolateDeclarations(cssAnimation.keyframes, progress)
-            cssOverlay: dict[str, Any] = {}
-            style = styleFromMapping(declarations) if declarations else None
-            if style is not None:
-                for item in fields(Style):
-                    value = getattr(style, item.name)
-                    if value is not None:
-                        cssOverlay[item.name] = value
-            if cssOverlay:
-                self._cssAnimated[nodeId] = cssOverlay
-            self._invalidate(self._paintBounds(cssAnimation.node))
-            if finished:
-                cssAnimation.finished = True
-                if cssAnimation.spec.fill not in ("forwards", "both"):
-                    self._cssAnimated.pop(nodeId, None)
+        for nodeId, cssAnimations in list(self._cssAnimations.items()):
+            merged: dict[str, Any] = {}
+            nodeActive = False
+            for cssAnimation in cssAnimations:
+                if cssAnimation.spec.timeline:
+                    # Scroll/view timelines are evaluated lazily while painting.
+                    continue
+                if cssAnimation.finished:
+                    progress = 1.0
+                    finished = True
+                elif cssAnimation.spec.playState == "paused":
+                    if cssAnimation.pausedAt is None:
+                        cssAnimation.pausedAt = now
+                    if cssAnimation.pausedProgress is None:
+                        cssAnimation.pausedProgress, _ = cssAnimation.progress(
+                            now - cssAnimation.start
+                        )
+                    progress = cssAnimation.pausedProgress
+                    finished = False
+                else:
+                    if cssAnimation.pausedAt is not None:
+                        # Resume where it paused instead of jumping ahead.
+                        cssAnimation.start += now - cssAnimation.pausedAt
+                        cssAnimation.pausedAt = None
+                    cssAnimation.pausedProgress = None
+                    progress, finished = cssAnimation.progress(now - cssAnimation.start)
+                elapsed = now - cssAnimation.start
+                if (
+                    not finished
+                    and elapsed < cssAnimation.spec.delay
+                    and cssAnimation.spec.fill not in ("backwards", "both")
+                ):
+                    continue
+                if finished and cssAnimation.spec.fill not in ("forwards", "both"):
+                    cssAnimation.finished = True
+                    continue
+                declarations = _interpolateDeclarations(cssAnimation.keyframes, progress)
+                style = styleFromMapping(declarations) if declarations else None
+                cssOverlay: dict[str, Any] = {}
+                if style is not None:
+                    for item in fields(Style):
+                        value = getattr(style, item.name)
+                        if value is not None:
+                            cssOverlay[item.name] = value
+                for name, value in cssOverlay.items():
+                    if cssAnimation.spec.composition in ("add", "accumulate"):
+                        previous = merged.get(name)
+                        if isinstance(previous, (int, float)) and isinstance(value, (int, float)):
+                            merged[name] = previous + value
+                            continue
+                    merged[name] = value
+                self._invalidate(self._paintBounds(cssAnimation.node))
+                if finished:
+                    cssAnimation.finished = True
+                    if cssAnimation.spec.fill not in ("forwards", "both"):
+                        cssAnimation.pausedProgress = None
+                else:
+                    nodeActive = True
+            if merged:
+                self._cssAnimated[nodeId] = merged
             else:
-                active = True
+                self._cssAnimated.pop(nodeId, None)
+            active = active or nodeActive
         return active
 
     def _coalesceDamage(self, width: float, height: float) -> list[Frame]:
         """Clip, scroll and merge pending damage rects into a few regions."""
         rects: list[Frame] = []
         scroll = self._scrollY
+        scrollX = self._scrollX
         for frame in self._damage:
             # one pixel of margin for antialiasing and rounded corners
-            x0 = max(frame.x - 1, 0)
+            x0 = max(frame.x - 1 - scrollX, 0)
             y0 = max(frame.y - 1 - scroll, 0)
-            x1 = min(frame.x + frame.width + 1, width)
+            x1 = min(frame.x + frame.width + 1 - scrollX, width)
             y1 = min(frame.y + frame.height + 1 - scroll, height)
             if x1 > x0 and y1 > y0:
                 rects.append(Frame(x0, y0, x1 - x0, y1 - y0))
@@ -1210,6 +1324,27 @@ class SkiaBackend:
             overlay = animated
         if overlay:
             style = replace(style, **overlay)
+        for cssAnimation in self._cssAnimations.get(id(node), []):
+            if not cssAnimation.spec.timeline:
+                continue
+            progress = _timelineProgress(node, cssAnimation.spec)
+            if progress is None:
+                continue
+            declarations = _interpolateDeclarations(
+                cssAnimation.keyframes, _easing(cssAnimation.spec.timing, progress)
+            )
+            timelineStyle = styleFromMapping(declarations) if declarations else None
+            if timelineStyle is not None:
+                style = mergeStyles(style, timelineStyle)
+        for active, styleName in (
+            (node is self._hoveredNode, "_whileHoverStyle"),
+            (node is self._pressedNode, "_whileTapStyle"),
+            (node is self._focusedNode, "_whileFocusStyle"),
+        ):
+            if active:
+                interaction = node.props.get(styleName)
+                if isinstance(interaction, Style):
+                    style = mergeStyles(style, interaction)
         return style
 
     def _drawNode(self, canvas: Any, node: _Node) -> None:
@@ -1225,8 +1360,9 @@ class SkiaBackend:
             return
 
         rawRadius = style.borderRadius
-        radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
-        rrect = skia.RRect.MakeRectXY(rect, radius, radius)
+        radius = _radiusLength(rawRadius)
+        rrect = _rrectFor(rect, style)
+        shapePath = _cornerShapePath(rect, radius, style.cornerShape)
 
         clipX = style.overflowX if style.overflowX is not None else style.overflow
         clipY = style.overflowY if style.overflowY is not None else style.overflow
@@ -1250,19 +1386,20 @@ class SkiaBackend:
         transforms = _resolveTransforms(_parseTransforms(style.transform), frame)
         if transforms:
             centerX, centerY = _transformOrigin(style.transformOrigin, frame)
-            canvas.translate(centerX, centerY)
-            for transform in transforms:
-                if transform.kind == "translate":
-                    canvas.translate(transform.x, transform.y)
-                elif transform.kind == "scale":
-                    canvas.scale(transform.x, transform.y)
-                elif transform.kind == "rotate":
-                    canvas.rotate(transform.x)
-                elif transform.kind == "skewX":
-                    canvas.skew(math.tan(math.radians(transform.x)), 0)
-                elif transform.kind == "skewY":
-                    canvas.skew(0, math.tan(math.radians(transform.x)))
-            canvas.translate(-centerX, -centerY)
+            matrix = _transformMatrix44(transforms, centerX, centerY)
+            determinant = (
+                matrix.getScaleX() * matrix.getScaleY() - matrix.getSkewX() * matrix.getSkewY()
+            )
+            if style.backfaceVisibility == "hidden" and determinant < 0:
+                canvas.restore()
+                return
+            canvas.concat(matrix)
+        offset = _offsetTransform(style, frame)
+        if offset is not None:
+            offsetX, offsetY, angle, anchorX, anchorY = offset
+            canvas.translate(offsetX, offsetY)
+            canvas.rotate(angle)
+            canvas.translate(-anchorX, -anchorY)
         if style.position == "sticky":
             stickyX, stickyY = _stickyOffset(
                 frame,
@@ -1298,7 +1435,11 @@ class SkiaBackend:
                 frame.width + 2 * shadow.spread,
                 frame.height + 2 * shadow.spread,
             )
-            canvas.drawRRect(skia.RRect.MakeRectXY(shadowRect, radius, radius), paint)
+            shadowPath = _cornerShapePath(shadowRect, radius, style.cornerShape)
+            if shadowPath is not None:
+                canvas.drawPath(shadowPath, paint)
+            else:
+                canvas.drawRRect(skia.RRect.MakeRectXY(shadowRect, radius, radius), paint)
         for entry in filters:
             if entry.kind != "drop-shadow" or entry.shadow is None:
                 continue
@@ -1308,23 +1449,27 @@ class SkiaBackend:
                 shadowPaint.setMaskFilter(
                     skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow.blur / 2)
                 )
-            canvas.drawRRect(
-                skia.RRect.MakeRectXY(
-                    skia.Rect.MakeXYWH(
-                        frame.x + shadow.offsetX,
-                        frame.y + shadow.offsetY,
-                        frame.width,
-                        frame.height,
-                    ),
-                    radius,
-                    radius,
-                ),
-                shadowPaint,
+            shadowRect = skia.Rect.MakeXYWH(
+                frame.x + shadow.offsetX,
+                frame.y + shadow.offsetY,
+                frame.width,
+                frame.height,
             )
+            shadowPath = _cornerShapePath(shadowRect, radius, style.cornerShape)
+            if shadowPath is not None:
+                canvas.drawPath(shadowPath, shadowPaint)
+            else:
+                canvas.drawRRect(
+                    skia.RRect.MakeRectXY(shadowRect, radius, radius),
+                    shadowPaint,
+                )
 
         if style.backgroundColor:
             paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.backgroundColor, 1.0))
-            canvas.drawRRect(rrect, paint)
+            if shapePath is not None:
+                canvas.drawPath(shapePath, paint)
+            else:
+                canvas.drawRRect(rrect, paint)
         gradient = _parseGradient(style.backgroundImage)
         if gradient is not None:
             # The shader API differs across skia-python versions: a missing
@@ -1332,9 +1477,13 @@ class SkiaBackend:
             with contextlib.suppress(Exception):
                 shader = self._gradientShader(gradient, frame)
                 if shader is not None:
-                    canvas.drawRRect(rrect, skia.Paint(AntiAlias=True, Shader=shader))
+                    gradientPaint = skia.Paint(AntiAlias=True, Shader=shader)
+                    if shapePath is not None:
+                        canvas.drawPath(shapePath, gradientPaint)
+                    else:
+                        canvas.drawRRect(rrect, gradientPaint)
 
-        self._drawBorders(canvas, rect, style, radius)
+        self._drawBorders(canvas, rect, style, radius, shapePath)
 
         outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
         if outlineWidth > 0:
@@ -1372,7 +1521,10 @@ class SkiaBackend:
                 canvas.drawRect(outline, outlinePaint)
 
         if clipsX and clipsY:
-            canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+            if shapePath is not None:
+                canvas.clipPath(shapePath, skia.ClipOp.kIntersect, True)
+            else:
+                canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
         elif clipsX or clipsY:
             band = skia.Rect.MakeXYWH(
                 frame.x if clipsX else -1e9,
@@ -1388,7 +1540,10 @@ class SkiaBackend:
             if not shadow.inset:
                 continue
             canvas.save()
-            canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+            if shapePath is not None:
+                canvas.clipPath(shapePath, skia.ClipOp.kIntersect, True)
+            else:
+                canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
             blur = max(shadow.blur, 0.0)
             steps = max(1, min(int(blur), 12)) if blur else 1
             for step in range(steps, 0, -1):
@@ -1418,7 +1573,7 @@ class SkiaBackend:
         if node.kind == "Text":
             self._drawText(canvas, node, style, frame)
         elif node.kind == "Image":
-            self._drawImage(canvas, node, style, frame, rrect)
+            self._drawImage(canvas, node, style, frame, rrect, shapePath)
         elif node.kind == "TextInput":
             self._drawTextInput(canvas, node, style, frame)
 
@@ -1523,36 +1678,222 @@ class SkiaBackend:
             path.close()
         canvas.clipPath(path, skia.ClipOp.kIntersect, True)
 
-    def _drawBorders(self, canvas: Any, rect: Any, style: Style, radius: float) -> None:
+    def _drawBorderImage(self, canvas: Any, style: Style, frame: Frame) -> bool:
+        """Draw a nine-patch ``border-image``; return whether it was painted."""
+        spec = _parseBorderImage(style.borderImage)
+        if spec is None:
+            return False
+        image = self._loadImage(spec.source, frame)
+        if image is None:
+            return False
+        imageWidth = image.width()
+        imageHeight = image.height()
+        if imageWidth <= 0 or imageHeight <= 0:
+            return False
+
+        def resolve(token: str, extent: float) -> float:
+            text = token.strip().lower()
+            if text.endswith("%"):
+                with contextlib.suppress(ValueError):
+                    return extent * float(text[:-1]) / 100
+                return 0.0
+            value = _lengthValue(text)
+            return 0.0 if value is None else value
+
+        top = min(max(resolve(spec.slices[0], imageHeight), 0.0), imageHeight)
+        right = min(max(resolve(spec.slices[1], imageWidth), 0.0), imageWidth)
+        bottom = min(max(resolve(spec.slices[2], imageHeight), 0.0), imageHeight)
+        left = min(max(resolve(spec.slices[3], imageWidth), 0.0), imageWidth)
+
+        borderTop, borderRight, borderBottom, borderLeft = self._borderEdges(style)
+        if spec.widths is not None:
+            borderTop = resolve(spec.widths[0], borderTop or top)
+            borderRight = resolve(spec.widths[1], borderRight or right)
+            borderBottom = resolve(spec.widths[2], borderBottom or bottom)
+            borderLeft = resolve(spec.widths[3], borderLeft or left)
+        if not any((borderTop, borderRight, borderBottom, borderLeft)):
+            borderTop, borderRight, borderBottom, borderLeft = top, right, bottom, left
+        innerWidth = frame.width - borderLeft - borderRight
+        innerHeight = frame.height - borderTop - borderBottom
+        if innerWidth <= 0 or innerHeight <= 0:
+            return False
+
+        paint = skia.Paint(AntiAlias=True) if skia is not None else None
+
+        def draw(
+            sourceLeft: float,
+            sourceTop: float,
+            sourceRight: float,
+            sourceBottom: float,
+            destLeft: float,
+            destTop: float,
+            destWidth: float,
+            destHeight: float,
+        ) -> None:
+            if sourceRight <= 0 or sourceBottom <= 0 or destWidth <= 0 or destHeight <= 0:
+                return
+            src = skia.Rect.MakeLTRB(
+                sourceLeft,
+                sourceTop,
+                imageWidth - sourceRight,
+                imageHeight - sourceBottom,
+            )
+            dst = skia.Rect.MakeXYWH(destLeft, destTop, destWidth, destHeight)
+            canvas.drawImageRect(image, src, dst, skia.SamplingOptions(), paint)
+
+        x, y, width, height = frame.x, frame.y, frame.width, frame.height
+        # Corners
+        draw(0, 0, imageWidth - left, imageHeight - top, x, y, borderLeft, borderTop)
+        draw(
+            imageWidth - right,
+            0,
+            0,
+            imageHeight - top,
+            x + width - borderRight,
+            y,
+            borderRight,
+            borderTop,
+        )
+        draw(
+            0,
+            imageHeight - bottom,
+            imageWidth - left,
+            0,
+            x,
+            y + height - borderBottom,
+            borderLeft,
+            borderBottom,
+        )
+        draw(
+            imageWidth - right,
+            imageHeight - bottom,
+            0,
+            0,
+            x + width - borderRight,
+            y + height - borderBottom,
+            borderRight,
+            borderBottom,
+        )
+        # Edges
+        draw(
+            left,
+            0,
+            right,
+            imageHeight - top,
+            x + borderLeft,
+            y,
+            width - borderLeft - borderRight,
+            borderTop,
+        )
+        draw(
+            left,
+            imageHeight - bottom,
+            right,
+            0,
+            x + borderLeft,
+            y + height - borderBottom,
+            width - borderLeft - borderRight,
+            borderBottom,
+        )
+        draw(
+            0,
+            top,
+            imageWidth - left,
+            bottom,
+            x,
+            y + borderTop,
+            borderLeft,
+            height - borderTop - borderBottom,
+        )
+        draw(
+            imageWidth - right,
+            top,
+            0,
+            bottom,
+            x + width - borderRight,
+            y + borderTop,
+            borderRight,
+            height - borderTop - borderBottom,
+        )
+        if spec.fill:
+            draw(
+                left,
+                top,
+                right,
+                bottom,
+                x + borderLeft,
+                y + borderTop,
+                width - borderLeft - borderRight,
+                height - borderTop - borderBottom,
+            )
+        return True
+
+    def _drawBorders(
+        self,
+        canvas: Any,
+        rect: Any,
+        style: Style,
+        radius: float,
+        shapePath: Any | None = None,
+    ) -> None:
         assert skia is not None
         top, right, bottom, left = self._borderEdges(style)
         sides = ("Top", "Right", "Bottom", "Left")
         colors: list[str | None] = [
             getattr(style, f"border{side}Color") or style.borderColor for side in sides
         ]
+        if style.borderImage and self._drawBorderImage(
+            canvas,
+            style,
+            Frame(rect.x(), rect.y(), rect.width(), rect.height()),
+        ):
+            return
         if not any(colors) or max(top, right, bottom, left) <= 0:
             return
         color = self._skColor(colors[0], 1.0)
-        if top == right == bottom == left and len(set(colors)) == 1:
-            width = top
-            inner = skia.Rect.MakeXYWH(
-                rect.x() + width / 2,
-                rect.y() + width / 2,
-                max(rect.width() - width, 0.0),
-                max(rect.height() - width, 0.0),
+        styles = [
+            (getattr(style, f"border{side}Style") or style.borderStyle or "solid").lower()
+            for side in sides
+        ]
+        if top == right == bottom == left and len(set(colors)) == 1 and set(styles) <= {"solid"}:
+            align = (style.borderAlign or "inset").strip().lower()
+            # Snap the width and edges to the device grid: a CSS border stays
+            # thin, crisp and attached to the element at any zoom level.
+            width = max(self._snap(top), 1.0 / self._scale)
+            if align == "outset":
+                outer = rect.makeOutset(width, width)
+            elif align == "center":
+                outer = rect.makeOutset(width / 2, width / 2)
+            else:
+                outer = rect
+            outer = skia.Rect.MakeLTRB(
+                self._snap(outer.left()),
+                self._snap(outer.top()),
+                self._snap(outer.right()),
+                self._snap(outer.bottom()),
             )
-            paint = skia.Paint(
-                AntiAlias=True,
-                Color=color,
-                Style=skia.Paint.kStroke_Style,
-                StrokeWidth=width,
-            )
-            innerRadius = max(radius - width / 2, 0.0)
-            canvas.drawRRect(skia.RRect.MakeRectXY(inner, innerRadius, innerRadius), paint)
+            inner = outer.makeInset(width, width)
+            if inner.width() <= 0 or inner.height() <= 0:
+                return
+            outerRadius = max(radius + (outer.width() - rect.width()) / 2, 0.0)
+            innerRadius = max(outerRadius - width, 0.0)
+            outerPath = _cornerShapePath(outer, outerRadius, style.cornerShape)
+            innerPath = _cornerShapePath(inner, innerRadius, style.cornerShape)
+            ring = skia.Path()
+            ring.setFillType(skia.PathFillType.kEvenOdd)
+            if outerPath is not None and innerPath is not None:
+                ring.addPath(outerPath, 0, 0)
+                ring.addPath(innerPath, 0, 0)
+            else:
+                ring.addRRect(skia.RRect.MakeRectXY(outer, outerRadius, outerRadius))
+                ring.addRRect(skia.RRect.MakeRectXY(inner, innerRadius, innerRadius))
+            canvas.drawPath(ring, skia.Paint(AntiAlias=True, Color=color))
             return
-        paint = skia.Paint(AntiAlias=True, Color=color, Style=skia.Paint.kStroke_Style)
-        roundedClip = radius > 0
-        if roundedClip:
+        clipped = shapePath is not None or radius > 0
+        if shapePath is not None:
+            canvas.save()
+            canvas.clipPath(shapePath, skia.ClipOp.kIntersect, True)
+        elif radius > 0:
             canvas.save()
             canvas.clipRRect(
                 skia.RRect.MakeRectXY(rect, radius, radius),
@@ -1577,13 +1918,34 @@ class SkiaBackend:
             ),
             (left, rect.left() + left / 2, rect.top(), rect.left() + left / 2, rect.bottom()),
         )
-        for (width, x1, y1, x2, y2), borderColor in zip(edges, colors, strict=True):
-            if width <= 0:
+        for (width, x1, y1, x2, y2), borderColor, borderStyle in zip(
+            edges, colors, styles, strict=True
+        ):
+            if width <= 0 or borderStyle in ("none", "hidden"):
                 continue
-            paint.setStrokeWidth(width)
-            paint.setColor(self._skColor(borderColor, 1.0))
-            canvas.drawLine(x1, y1, x2, y2, paint)
-        if roundedClip:
+            edgePaint = skia.Paint(
+                AntiAlias=True,
+                Color=self._skColor(borderColor, 1.0),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=width,
+            )
+            if borderStyle in ("dashed", "dotted"):
+                dash = max(width * (3.0 if borderStyle == "dashed" else 1.0), 1.0)
+                gap = max(width * (2.0 if borderStyle == "dashed" else 1.0), 1.0)
+                edgePaint.setPathEffect(skia.DashPathEffect.Make([dash, gap], 0.0))
+            if borderStyle == "double":
+                edgePaint.setStrokeWidth(max(width / 3, 1.0))
+                canvas.drawLine(x1, y1, x2, y2, edgePaint)
+                inset = width / 3
+                if abs(y2 - y1) < 0.001:  # horizontal edge
+                    shift = inset if y1 <= rect.centerY() else -inset
+                    canvas.drawLine(x1, y1 + shift, x2, y2 + shift, edgePaint)
+                else:
+                    shift = inset if x1 <= rect.centerX() else -inset
+                    canvas.drawLine(x1 + shift, y1, x2 + shift, y2, edgePaint)
+            else:
+                canvas.drawLine(x1, y1, x2, y2, edgePaint)
+        if clipped:
             canvas.restore()
 
     def _family(self, style: Style) -> str:
@@ -1609,8 +1971,13 @@ class SkiaBackend:
         else:
             fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
             typeface = None
-            with contextlib.suppress(Exception):
-                typeface = skia.Typeface.MakeFromName(family, fontStyle)
+            fontFile = self._fontFaces.get(family)
+            if fontFile is not None:
+                with contextlib.suppress(Exception):
+                    typeface = skia.Typeface.MakeFromFile(fontFile)
+            if typeface is None:
+                with contextlib.suppress(Exception):
+                    typeface = skia.Typeface.MakeFromName(family, fontStyle)
             if typeface is None:
                 with contextlib.suppress(Exception):
                     typeface = skia.Typeface(None, fontStyle)
@@ -1712,7 +2079,6 @@ class SkiaBackend:
         if not text:
             return
         font = self._font(style)
-        paint = skia.Paint(AntiAlias=True, Color=self._skColor(style.color or "#FAFAFA", 1.0))
         rawLineHeight = style.lineHeight
         lineHeight = (
             float(rawLineHeight)
@@ -1729,18 +2095,57 @@ class SkiaBackend:
         x = self._snap(x)
         lines = _textLines(text, maxWidth, font.measureText, style)
         align = (style.textAlign or "start").strip().lower()
+        firstLineStyle = node.props.get("_firstLineStyle")
+        firstLetterStyle = node.props.get("_firstLetterStyle")
         for index, line in enumerate(lines):
             if not line:
                 continue
-            lineWidth = font.measureText(line)
+            lineStyle = (
+                mergeStyles(style, firstLineStyle)
+                if index == 0 and isinstance(firstLineStyle, Style)
+                else style
+            )
+            lineFont = self._font(lineStyle)
+            linePaint = skia.Paint(
+                AntiAlias=True, Color=self._skColor(lineStyle.color or "#FAFAFA", 1.0)
+            )
+            lineWidth = lineFont.measureText(line)
             offset = 0.0
             if align == "center":
                 offset = (maxWidth - lineWidth) / 2
             elif align in {"right", "end"}:
                 offset = maxWidth - lineWidth
-            canvas.drawString(line, self._snap(x + offset), y + index * lineHeight, font, paint)
+            drawX = self._snap(x + offset)
+            drawY = y + index * lineHeight
+            if index == 0 and isinstance(firstLetterStyle, Style) and line:
+                letterStyle = mergeStyles(lineStyle, firstLetterStyle)
+                letterFont = self._font(letterStyle)
+                letterPaint = skia.Paint(
+                    AntiAlias=True,
+                    Color=self._skColor(letterStyle.color or "#FAFAFA", 1.0),
+                )
+                canvas.drawString(line[0], drawX, drawY, letterFont, letterPaint)
+                rest = line[1:]
+                if rest:
+                    canvas.drawString(
+                        rest,
+                        drawX + letterFont.measureText(line[0]),
+                        drawY,
+                        lineFont,
+                        linePaint,
+                    )
+            else:
+                canvas.drawString(line, drawX, drawY, lineFont, linePaint)
 
-    def _drawImage(self, canvas: Any, node: _Node, style: Style, frame: Frame, rrect: Any) -> None:
+    def _drawImage(
+        self,
+        canvas: Any,
+        node: _Node,
+        style: Style,
+        frame: Frame,
+        rrect: Any,
+        shapePath: Any | None = None,
+    ) -> None:
         src = node.props.get("src")
         if not src or skia is None:
             return
@@ -1756,7 +2161,10 @@ class SkiaBackend:
         )
         dst = skia.Rect.MakeXYWH(target.x, target.y, target.width, target.height)
         canvas.save()
-        canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
+        if shapePath is not None:
+            canvas.clipPath(shapePath, skia.ClipOp.kIntersect, True)
+        else:
+            canvas.clipRRect(rrect, skia.ClipOp.kIntersect, True)
         canvas.drawImageRect(image, dst)
         canvas.restore()
 
@@ -1767,8 +2175,15 @@ class SkiaBackend:
         text = value or placeholder
         if not text and not node.props.get("_focused"):
             return
-        font = self._font(style)
-        color = style.color or ("#71717A" if not value else "#FAFAFA")
+        isPlaceholder = not value and bool(placeholder)
+        placeholderStyle = node.props.get("_placeholderStyle")
+        renderStyle = (
+            mergeStyles(style, placeholderStyle)
+            if isPlaceholder and isinstance(placeholderStyle, Style)
+            else style
+        )
+        font = self._font(renderStyle)
+        color = renderStyle.color or ("#71717A" if not value else "#FAFAFA")
         paint = skia.Paint(AntiAlias=True, Color=self._skColor(color, 1.0))
         metrics = font.getMetrics()
         ascent, descent = -metrics.fAscent, metrics.fDescent
@@ -1797,31 +2212,25 @@ class SkiaBackend:
         tracker = getattr(self, "_svgImageSources", None)
         # rasterize vectors at device resolution so icons stay crisp on HiDPI
         scaled = Frame(frame.x, frame.y, frame.width * self._scale, frame.height * self._scale)
-        if src.lstrip().startswith("<svg"):
-            image = _rasterSvgMarkup(src, scaled)
-            if image is None:
+        if _isSvgSource(src):
+            markup = _readSourceText(src)
+            if markup is None:
                 return None
-            if tracker is not None:
-                tracker.append(src)
-            return image
-        path = Path(src)
-        if path.is_file() and path.suffix.lower() == ".svg":
-            markup = path.read_text()
             image = _rasterSvgMarkup(markup, scaled)
             if image is None:
                 return None
             if tracker is not None:
                 tracker.append(markup)
             return image
-        if path.is_file():
-            data = path.read_bytes()
-            image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
-            if image is None:
-                return None
-            if tracker is not None:
-                tracker.append(None)
-            return image
-        return None
+        data = readSourceBytes(src)
+        if data is None:
+            return None
+        image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        if image is None:
+            return None
+        if tracker is not None:
+            tracker.append(None)
+        return image
 
     # -- cairo fallback rendering ------------------------------------------
 
@@ -1843,8 +2252,55 @@ class SkiaBackend:
                 color = _applyColorMatrix(matrix, color)
         return color
 
-    def _roundedRect(self, ctx: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+    def _roundedRect(
+        self,
+        ctx: Any,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        r: float,
+        shape: Any = None,
+        radii: tuple[float, float, float, float] | None = None,
+    ) -> None:
+        if radii is not None:
+            limit = min(w, h) / 2
+            radii = (
+                max(0.0, min(radii[0], limit)),
+                max(0.0, min(radii[1], limit)),
+                max(0.0, min(radii[2], limit)),
+                max(0.0, min(radii[3], limit)),
+            )
+            if len({round(value, 3) for value in radii}) > 1:
+                topLeft, topRight, bottomRight, bottomLeft = radii
+                ctx.new_sub_path()
+                ctx.arc(x + topLeft, y + topLeft, topLeft, math.pi, 1.5 * math.pi)
+                ctx.arc(x + w - topRight, y + topRight, topRight, -math.pi / 2, 0)
+                ctx.arc(x + w - bottomRight, y + h - bottomRight, bottomRight, 0, math.pi / 2)
+                ctx.arc(x + bottomLeft, y + h - bottomLeft, bottomLeft, math.pi / 2, math.pi)
+                ctx.close_path()
+                return
+            r = radii[0]
         r = max(0.0, min(r, min(w, h) / 2))
+        exponents = _cornerShapeExponents(shape)
+        if r > 0 and not all(abs(exponent - 1.0) < 1e-9 for exponent in exponents):
+            corners = (
+                ((x, y), (1.0, 0.0), (0.0, 1.0), False, exponents[0]),
+                ((x + w, y), (-1.0, 0.0), (0.0, 1.0), True, exponents[1]),
+                ((x + w, y + h), (-1.0, 0.0), (0.0, -1.0), False, exponents[2]),
+                ((x, y + h), (1.0, 0.0), (0.0, -1.0), True, exponents[3]),
+            )
+            ctx.new_sub_path()
+            started = False
+            for corner, ex, ey, reverse, exponent in corners:
+                for px, py in _cornerPoints(corner, ex, ey, r, exponent, reverse):
+                    if not started:
+                        ctx.move_to(px, py)
+                        started = True
+                    else:
+                        ctx.line_to(px, py)
+            ctx.close_path()
+            return
         import math as _math
 
         ctx.new_sub_path()
@@ -1981,13 +2437,15 @@ class SkiaBackend:
             ctx.fill()
         ctx.restore()
 
-    def _drawInsetShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
+    def _drawInsetShadowCairo(
+        self, ctx: Any, frame: Frame, radius: float, shadow: Shadow, shape: Any = None
+    ) -> None:
         """Approximate an inset shadow with rings stroked inside the box."""
         red, green, blue, alpha = self._cairoColor(shadow.color)
         if alpha <= 0:
             return
         ctx.save()
-        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius, shape)
         ctx.clip()
         blur = max(shadow.blur, 0.0)
         steps = max(1, min(int(blur), 12)) if blur else 1
@@ -2000,6 +2458,7 @@ class SkiaBackend:
                 max(frame.width - 2 * inset, 0.0),
                 max(frame.height - 2 * inset, 0.0),
                 max(radius - inset, 0.0),
+                shape,
             )
             ctx.set_source_rgba(red, green, blue, alpha / steps)
             ctx.set_line_width(max(blur / steps, 1.0))
@@ -2007,7 +2466,12 @@ class SkiaBackend:
         ctx.restore()
 
     def _paintBackdropCairo(
-        self, ctx: Any, frame: Frame, radius: float, filters: list[Filter]
+        self,
+        ctx: Any,
+        frame: Frame,
+        radius: float,
+        filters: list[Filter],
+        shape: Any = None,
     ) -> None:
         """Snapshot the backdrop under the node, blur it and paint it back."""
         import cairo
@@ -2039,7 +2503,7 @@ class SkiaBackend:
         snapshotContext.set_source_surface(target, -region.x, -region.y)
         snapshotContext.paint()
         ctx.save()
-        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius, shape)
         ctx.clip()
         ctx.identity_matrix()
         ctx.translate(region.x, region.y)
@@ -2050,7 +2514,9 @@ class SkiaBackend:
         ctx.paint()
         ctx.restore()
 
-    def _drawShadowCairo(self, ctx: Any, frame: Frame, radius: float, shadow: Shadow) -> None:
+    def _drawShadowCairo(
+        self, ctx: Any, frame: Frame, radius: float, shadow: Shadow, shape: Any = None
+    ) -> None:
         """Approximate a blurred rounded rect with stacked translucent rings."""
         red, green, blue, alpha = self._cairoColor(shadow.color)
         if alpha <= 0:
@@ -2072,6 +2538,7 @@ class SkiaBackend:
                 width + 2 * grow,
                 height + 2 * grow,
                 max(radius + grow, 0.0),
+                shape,
             )
             ctx.fill()
 
@@ -2118,7 +2585,7 @@ class SkiaBackend:
             ctx.translate(-centerX, -centerY)
         backdrop = _parseFilters(style.backdropFilter)
         if backdrop:
-            self._paintBackdropCairo(ctx, frame, radius, backdrop)
+            self._paintBackdropCairo(ctx, frame, radius, backdrop, style.cornerShape)
         filters = _parseFilters(style.filter)
         blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
         if filters:
@@ -2130,17 +2597,26 @@ class SkiaBackend:
             ctx.push_group()
         for shadow in _parseShadows(style.boxShadow):
             if not shadow.inset:
-                self._drawShadowCairo(ctx, frame, radius, shadow)
+                self._drawShadowCairo(ctx, frame, radius, shadow, style.cornerShape)
         for entry in filters:
             if entry.kind == "drop-shadow" and entry.shadow is not None:
-                self._drawShadowCairo(ctx, frame, radius, entry.shadow)
+                self._drawShadowCairo(ctx, frame, radius, entry.shadow, style.cornerShape)
         clipX = style.overflowX if style.overflowX is not None else style.overflow
         clipY = style.overflowY if style.overflowY is not None else style.overflow
         clipValues = {"hidden", "scroll", "auto", "clip"}
         clipsX = clipX in clipValues
         clipsY = clipY in clipValues
         if clipsX and clipsY:
-            self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+            self._roundedRect(
+                ctx,
+                frame.x,
+                frame.y,
+                frame.width,
+                frame.height,
+                radius,
+                style.cornerShape,
+                radii=_cornerRadii(style, radius),
+            )
             ctx.clip()
         elif clipsX or clipsY:
             ctx.rectangle(
@@ -2151,7 +2627,16 @@ class SkiaBackend:
             )
             ctx.clip()
         self._clipPathCairo(ctx, style, frame)
-        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        self._roundedRect(
+            ctx,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            radius,
+            style.cornerShape,
+            radii=_cornerRadii(style, radius),
+        )
         if style.backgroundColor:
             r, g, b, a = self._cairoColor(style.backgroundColor, 1.0)
             ctx.set_source_rgba(r, g, b, a)
@@ -2161,7 +2646,7 @@ class SkiaBackend:
             self._paintGradientCairo(ctx, frame, gradient)
         for shadow in _parseShadows(style.boxShadow):
             if shadow.inset:
-                self._drawInsetShadowCairo(ctx, frame, radius, shadow)
+                self._drawInsetShadowCairo(ctx, frame, radius, shadow, style.cornerShape)
         top, right, bottom, left = self._borderEdges(style)
         sides = ("Top", "Right", "Bottom", "Left")
         colors: list[str | None] = [
@@ -2183,13 +2668,17 @@ class SkiaBackend:
                     max(frame.width - width, 0.0),
                     max(frame.height - width, 0.0),
                     max(radius - width / 2, 0.0),
+                    style.cornerShape,
+                    radii=_insetRadii(_cornerRadii(style, radius), width / 2),
                 )
                 ctx.stroke()
                 ctx.restore()
             else:
                 if radius > 0:
                     ctx.save()
-                    self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+                    self._roundedRect(
+                        ctx, frame.x, frame.y, frame.width, frame.height, radius, style.cornerShape
+                    )
                     ctx.clip()
                 ctx.new_path()
                 edges = (
@@ -2366,9 +2855,12 @@ class SkiaBackend:
         x, y0, maxWidth, _h = self._contentBox(style, frame)
         if plain:
             x, y0, maxWidth = frame.x, frame.y, frame.width
-        ascent = ctx.font_extents()[0]
+        ascent, descent = ctx.font_extents()[:2]
+        # CSS centers the font box in the line box: add the half-leading so
+        # the baseline matches a browser when line-height exceeds the font.
+        halfLeading = max(lineHeight - (ascent + descent), 0.0) / 2
         x = self._snap(x)
-        y = self._snap(y0 + ascent)
+        y = self._snap(y0 + halfLeading + ascent)
         key = (
             text,
             self._family(style),
@@ -2488,7 +2980,16 @@ class SkiaBackend:
         rawRadius = style.borderRadius
         radius = float(rawRadius) if isinstance(rawRadius, (int, float)) else 0.0
         ctx.save()
-        self._roundedRect(ctx, frame.x, frame.y, frame.width, frame.height, radius)
+        self._roundedRect(
+            ctx,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            radius,
+            style.cornerShape,
+            radii=_cornerRadii(style),
+        )
         ctx.clip()
         ctx.translate(target.x, target.y)
         # The cached surface is at device resolution; undo the context scale.
@@ -2500,17 +3001,15 @@ class SkiaBackend:
     def _renderImageCairo(self, cairo: Any, srcText: str, width: int, height: int) -> Any:
         """Rasterize an image once at draw size; the result is cached."""
         try:
-            if srcText.lstrip().startswith("<svg") or (
-                Path(srcText).is_file() and Path(srcText).suffix.lower() == ".svg"
-            ):
+            if _isSvgSource(srcText):
                 import gi
 
                 gi.require_version("Rsvg", "2.0")
                 from gi.repository import Rsvg
 
-                markup = (
-                    srcText if srcText.lstrip().startswith("<svg") else Path(srcText).read_text()
-                )
+                markup = _readSourceText(srcText)
+                if markup is None:
+                    return None
                 handle = Rsvg.Handle.new_from_data(markup.encode("utf-8"))
                 surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
                 viewport = Rsvg.Rectangle()
@@ -2521,9 +3020,11 @@ class SkiaBackend:
                 handle.render_document(cairo.Context(surface), viewport)
                 surface.flush()
                 return surface
-            path = Path(srcText)
-            if path.is_file():
-                source = cairo.ImageSurface.create_from_png(str(path))
+            payload = readSourceBytes(srcText)
+            if payload is not None:
+                import io
+
+                source = cairo.ImageSurface.create_from_png(io.BytesIO(payload))
                 surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
                 ctx = cairo.Context(surface)
                 ctx.scale(
@@ -2543,40 +3044,170 @@ class SkiaBackend:
     ) -> None:
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
-        text = value or placeholder
-        if not text and not node.props.get("_focused"):
+        focused = bool(node.props.get("_focused"))
+        typeName = str(node.props.get("type") or "text").strip().lower()
+        multiline = typeName in ("multiline", "textarea")
+        display = "\u2022" * len(value) if typeName == "password" else value
+        text = display or placeholder
+        if not text and not focused:
             return
         import cairo
 
-        size = _fontSize(style)
-        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        isPlaceholder = not value and bool(placeholder)
+        placeholderStyle = node.props.get("_placeholderStyle")
+        renderStyle = (
+            mergeStyles(style, placeholderStyle)
+            if isPlaceholder and isinstance(placeholderStyle, Style)
+            else style
+        )
+        size = _fontSize(renderStyle)
+        weight = (
+            cairo.FONT_WEIGHT_BOLD
+            if str(renderStyle.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+            else cairo.FONT_WEIGHT_NORMAL
+        )
+        ctx.select_font_face(self._family(renderStyle), cairo.FONT_SLANT_NORMAL, weight)
         ctx.set_font_size(size)
         ctx.set_font_options(self._cairoFontOptions(cairo))
-        color = style.color or ("#71717A" if not value else "#FAFAFA")
-        r, g, b, a = self._cairoColor(color, opacity)
-        ctx.set_source_rgba(r, g, b, a)
         ascent, descent = ctx.font_extents()[:2]
-        x = self._snap(frame.x + 2)
-        y = self._snap(frame.y + frame.height / 2 + (ascent - descent) / 2)
+        rawLineHeight = renderStyle.lineHeight
+        lineHeight = float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else size * 1.4
+        color = renderStyle.color or ("#71717A" if not value else "#FAFAFA")
+        red, green, blue, alpha = self._cairoColor(color, opacity)
+        originX = frame.x + 2
+        innerWidth = max(frame.width - 4, 0.0)
         clips = _textInputClips(style)
         if clips:
             ctx.save()
             ctx.rectangle(frame.x, frame.y, frame.width, frame.height)
             ctx.clip()
-        if text:
-            ctx.move_to(x, y)
-            ctx.show_text(text)
-        if node.props.get("_focused") and node.props.get("_caret", True):
-            index = int(node.props.get("_caretIndex", len(value)))
-            prefix = value[: max(0, min(index, len(value)))]
-            ext = ctx.text_extents(prefix) if prefix else (0, 0, 0, 0, 0, 0)
-            caret_x = self._snap(x + (ext.x_advance if hasattr(ext, "x_advance") else ext[4]) + 1)
+
+        caret = max(0, min(int(node.props.get("_caretIndex", len(display))), len(display)))
+        anchor = max(0, min(int(node.props.get("_selectionAnchor", caret)), len(display)))
+
+        if multiline:
+            lines = _textLines(
+                text,
+                innerWidth,
+                lambda entry: ctx.text_extents(entry).width,
+                replace(renderStyle, whiteSpace="pre-wrap"),
+            )
+            firstY = frame.y + 2 + ascent
+        else:
+            lines = [text]
+            firstY = frame.y + frame.height / 2 + (ascent - descent) / 2
+
+        # Single-line inputs scroll left so the caret stays visible, like an
+        # HTML input; the GSk renderer does the same.
+        shift = 0.0
+        if not multiline and focused and innerWidth > 0 and display:
+            extents = ctx.text_extents(display[:caret])
+            shift = max(
+                0.0,
+                (extents.x_advance if hasattr(extents, "x_advance") else extents[4])
+                + 2
+                - innerWidth,
+            )
+
+        if anchor != caret and display:
+            lower, upper = min(anchor, caret), max(anchor, caret)
+            lowerExtents = ctx.text_extents(display[:lower])
+            upperExtents = ctx.text_extents(display[:upper])
+            startX = (
+                originX
+                - shift
+                + (
+                    lowerExtents.x_advance
+                    if hasattr(lowerExtents, "x_advance")
+                    else lowerExtents[4]
+                )
+            )
+            endX = (
+                originX
+                - shift
+                + (
+                    upperExtents.x_advance
+                    if hasattr(upperExtents, "x_advance")
+                    else upperExtents[4]
+                )
+            )
+            ctx.set_source_rgba(0.486, 0.361, 1.0, 0.35 * opacity)
+            ctx.rectangle(
+                startX,
+                firstY - ascent,
+                max(endX - startX, 1.0),
+                ascent + descent,
+            )
+            ctx.fill()
+
+        ctx.set_source_rgba(red, green, blue, alpha)
+        for index, line in enumerate(lines):
+            if not line:
+                continue
+            ctx.move_to(originX - shift, firstY + index * lineHeight)
+            ctx.show_text(line)
+
+        if focused and node.props.get("_caret", True):
+            extents = ctx.text_extents(display[:caret]) if display else (0, 0, 0, 0, 0, 0)
+            advance = extents.x_advance if hasattr(extents, "x_advance") else extents[4]
+            caretX = self._snap(originX - shift + advance + 1)
             ctx.set_line_width(1)
-            ctx.move_to(caret_x, frame.y + 4)
-            ctx.line_to(caret_x, frame.y + frame.height - 4)
+            ctx.move_to(caretX, firstY - ascent)
+            ctx.line_to(caretX, firstY + descent)
             ctx.stroke()
+
         if clips:
             ctx.restore()
+
+    def _textInputShiftCairo(self, ctx: Any, node: _Node, style: Style, frame: Frame) -> float:
+        """Horizontal offset that keeps the caret visible in a single-line input."""
+        value = str(node.props.get("value") or "")
+        typeName = str(node.props.get("type") or "text").strip().lower()
+        display = "\u2022" * len(value) if typeName == "password" else value
+        innerWidth = max(frame.width - 4, 0.0)
+        if not display or innerWidth <= 0:
+            return 0.0
+        import cairo
+
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(_fontSize(style))
+        caret = max(0, min(int(node.props.get("_caretIndex", len(display))), len(display)))
+        extents = ctx.text_extents(display[:caret])
+        advance = float(extents.x_advance if hasattr(extents, "x_advance") else extents[4])
+        return max(0.0, advance + 2 - innerWidth)
+
+    def _textInputIndexAtCairo(
+        self,
+        ctx: Any,
+        node: _Node,
+        style: Style,
+        frame: Frame,
+        x: float,
+        shift: float | None = None,
+    ) -> int:
+        """Character index under *x* in a single-line TextInput, for mouse selection."""
+        value = str(node.props.get("value") or "")
+        typeName = str(node.props.get("type") or "text").strip().lower()
+        display = "\u2022" * len(value) if typeName == "password" else value
+        if not display:
+            return 0
+        import cairo
+
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(_fontSize(style))
+        if shift is None:
+            shift = self._textInputShiftCairo(ctx, node, style, frame)
+        target = x - (frame.x + 2) + shift
+        best = 0
+        bestDistance = abs(target)
+        for index in range(1, len(display) + 1):
+            extents = ctx.text_extents(display[:index])
+            distance = abs(
+                (extents.x_advance if hasattr(extents, "x_advance") else extents[4]) - target
+            )
+            if distance < bestDistance:
+                best, bestDistance = index, distance
+        return best
 
 
 def _tagAttr(tag: str, name: str) -> str | None:
@@ -2612,6 +3243,27 @@ def _restoreInlineSvgs(svg: str, sources: list[str | None]) -> str:
         return f'<svg id="{imageId}"{attrs} width="{width}" height="{height}">{inner}</svg>'
 
     return re.sub(r"<image\b[^>]*/?>", replace, svg, flags=re.I)
+
+
+def _isSvgSource(source: str) -> bool:
+    """Whether *source* contains or references SVG markup."""
+    if source.lstrip().startswith("<svg"):
+        return True
+    if sourceScheme(source) == "data":
+        header = source[5:].partition(",")[0].lower()
+        return "image/svg+xml" in header or "image/svg" in header
+    clean = source.split("?", 1)[0].split("#", 1)[0]
+    return Path(clean).suffix.lower() == ".svg"
+
+
+def _readSourceText(source: str) -> str | None:
+    """Read bounded source bytes as UTF-8 text."""
+    if source.lstrip().startswith("<svg"):
+        return source
+    data = readSourceBytes(source)
+    if data is None:
+        return None
+    return data.decode("utf-8")
 
 
 def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
@@ -2660,7 +3312,19 @@ def _union(a: Frame, b: Frame) -> Frame:
     return Frame(x0, y0, x1 - x0, y1 - y0)
 
 
-_ANIMATABLE = ("backgroundColor", "color", "opacity", "borderRadius", "borderColor")
+_ANIMATABLE = (
+    "backgroundColor",
+    "backgroundImage",
+    "borderColor",
+    "borderRadius",
+    "boxShadow",
+    "color",
+    "filter",
+    "opacity",
+    "outlineColor",
+    "textShadow",
+    "transform",
+)
 
 _TRANSITION_ALIASES = {
     "background-color": "backgroundColor",
@@ -2696,6 +3360,16 @@ def _transitionProperties(style: Style) -> set[str] | None:
     return {_TRANSITION_ALIASES.get(name, name) for name in names}
 
 
+_DISCRETE_TRANSITION_PROPERTIES = ("display", "contentVisibility", "visibility")
+
+
+def _allowDiscreteTransitions(style: Style) -> bool:
+    raw = style.transitionBehavior
+    if raw is None and isinstance(style.transition, str):
+        raw = style.transition
+    return isinstance(raw, str) and "allow-discrete" in raw.lower()
+
+
 def _parseColor(value: Any) -> tuple[float, float, float, float] | None:
     if not isinstance(value, str):
         return None
@@ -2724,6 +3398,7 @@ class Transform:
     percentX: bool = False
     percentY: bool = False
     axis: str | None = None
+    matrix: tuple[float, float, float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -2867,6 +3542,10 @@ class AnimationSpec:
     direction: str = "normal"
     fill: str = "none"
     playState: str = "running"
+    composition: str = "replace"
+    timeline: str = ""
+    rangeStart: str = ""
+    rangeEnd: str = ""
 
     @property
     def key(self) -> tuple[object, ...]:
@@ -2878,6 +3557,9 @@ class AnimationSpec:
             self.iterations,
             self.direction,
             self.fill,
+            self.timeline,
+            self.rangeStart,
+            self.rangeEnd,
         )
 
 
@@ -2889,6 +3571,8 @@ class _CssAnimation:
     keyframes: Any
     start: float
     finished: bool = False
+    pausedProgress: float | None = None
+    pausedAt: float | None = None
 
     def progress(self, elapsed: float) -> tuple[float, bool]:
         """Return (eased progress, finished)."""
@@ -3454,7 +4138,9 @@ def _parseAnimation(value: Any) -> AnimationSpec | None:
         if time is not None:
             times.append(time)
             continue
-        if lower in _TIMING_KEYWORDS or lower.startswith(("cubic-bezier(", "steps(")):
+        if lower in _TIMING_KEYWORDS or lower.startswith(
+            ("cubic-bezier(", "steps(", "linear(", "spring(")
+        ):
             timing = lower
         elif lower in _DIRECTION_KEYWORDS:
             direction = lower
@@ -3481,17 +4167,269 @@ def _parseAnimation(value: Any) -> AnimationSpec | None:
     return AnimationSpec(name, duration, delay, timing, iterations, direction, fill, playState)
 
 
+def _parseAnimationList(value: Any) -> list[AnimationSpec]:
+    if not isinstance(value, str) or not value.strip():
+        return []
+    return [
+        spec
+        for part in _splitTopLevel(value, ",")
+        if (spec := _parseAnimation(part.strip())) is not None
+    ]
+
+
+def _animationPart(value: Any, index: int) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parts = _splitTopLevel(value, ",")
+    if not parts:
+        return None
+    return parts[index % len(parts)].strip()
+
+
+def _animationIterations(value: Any) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text == "infinite":
+        return math.inf
+    with contextlib.suppress(ValueError):
+        return max(0.0, float(text))
+    return None
+
+
+def _animationSpecs(style: Style) -> list[AnimationSpec]:
+    """Specs from the ``animation`` shorthand plus the longhand overrides."""
+    shorthand = _parseAnimationList(style.animation)
+    names = (
+        [part.strip() for part in _splitTopLevel(style.animationName, ",")]
+        if isinstance(style.animationName, str) and style.animationName.strip()
+        else []
+    )
+    if not names:
+        return [
+            _applyAnimationLonghands(style, index, spec.name, spec)
+            for index, spec in enumerate(shorthand)
+        ]
+    specs = []
+    for index, name in enumerate(names):
+        base = shorthand[index] if index < len(shorthand) else None
+        specs.append(_applyAnimationLonghands(style, index, name, base))
+    return specs
+
+
+def _applyAnimationLonghands(
+    style: Style, index: int, name: str, base: AnimationSpec | None
+) -> AnimationSpec:
+    durationText = _animationPart(style.animationDuration, index)
+    delayText = _animationPart(style.animationDelay, index)
+    duration = _timeValue(durationText) if durationText else None
+    delay = _timeValue(delayText) if delayText else None
+    timing = _animationPart(style.animationTimingFunction, index)
+    iterations = _animationIterations(_animationPart(style.animationIterationCount, index))
+    direction = _animationPart(style.animationDirection, index)
+    fill = _animationPart(style.animationFillMode, index)
+    playState = _animationPart(style.animationPlayState, index)
+    timeline = _animationPart(style.animationTimeline, index) or ""
+    rangeStart = _animationPart(style.animationRangeStart, index) or ""
+    rangeEnd = _animationPart(style.animationRangeEnd, index) or ""
+    rawRange = _animationPart(style.animationRange, index)
+    if rawRange and not (rangeStart or rangeEnd):
+        parts = rawRange.split()
+        rangeStart = parts[0] if parts else ""
+        rangeEnd = " ".join(parts[1:]) if len(parts) > 1 else ""
+    return AnimationSpec(
+        name=name,
+        duration=duration if duration is not None else (base.duration if base else 0.0),
+        delay=delay if delay is not None else (base.delay if base else 0.0),
+        timing=timing or (base.timing if base else "ease"),
+        iterations=iterations if iterations is not None else (base.iterations if base else 1.0),
+        direction=direction or (base.direction if base else "normal"),
+        fill=fill or (base.fill if base else "none"),
+        playState=playState or (base.playState if base else "running"),
+        composition=(_animationPart(style.animationComposition, index) or "replace").lower(),
+        timeline=timeline or (base.timeline if base else ""),
+        rangeStart=rangeStart or (base.rangeStart if base else ""),
+        rangeEnd=rangeEnd or (base.rangeEnd if base else ""),
+    )
+
+
+def _cubicBezier(x1: float, y1: float, x2: float, y2: float, t: float) -> float:
+    """Solve the CSS cubic-bezier timing function for *t*."""
+    t = max(0.0, min(t, 1.0))
+    if not 0.0 <= x1 <= 1.0 or not 0.0 <= x2 <= 1.0:
+        return t
+
+    def sample(parameter: float, first: float, second: float) -> float:
+        inverse = 1 - parameter
+        return (
+            3 * inverse * inverse * parameter * first
+            + 3 * inverse * parameter * parameter * second
+            + parameter * parameter * parameter
+        )
+
+    low, high = 0.0, 1.0
+    for _ in range(24):
+        middle = (low + high) / 2
+        if sample(middle, x1, x2) < t:
+            low = middle
+        else:
+            high = middle
+    return sample((low + high) / 2, y1, y2)
+
+
+def _stepsEasing(count: int, position: str, t: float) -> float:
+    t = max(0.0, min(t, 1.0))
+    if count <= 0:
+        return t
+    position = position or "end"
+    if position in ("start", "jump-start"):
+        return min(1.0, (math.floor(t * count) + 1) / count)
+    if position == "jump-none":
+        if count <= 1:
+            return t
+        return math.floor(t * count) / (count - 1) if t < 1 else 1.0
+    if position == "jump-both":
+        return (math.floor(t * count) + 1) / (count + 1)
+    return math.floor(t * count) / count if t < 1 else 1.0
+
+
+def _linearEasing(stops: str, t: float) -> float:
+    """CSS linear() easing with numeric stops (percentages optional)."""
+    values: list[tuple[float, float]] = []
+    tokens = _splitTopLevel(stops, ",")
+    for index, token in enumerate(tokens):
+        text = token.strip()
+        if not text:
+            continue
+        match = re.fullmatch(r"(-?[\d.]+)(%)?", text)
+        if match is None:
+            continue
+        number = float(match.group(1)) / (100 if match.group(2) else 1)
+        position = index / max(len(tokens) - 1, 1)
+        values.append((position, number))
+    if not values:
+        return t
+    t = max(0.0, min(t, 1.0))
+    for (startAt, startValue), (endAt, endValue) in itertools.pairwise(values):
+        if startAt <= t <= endAt:
+            span = endAt - startAt
+            ratio = 0.0 if span <= 0 else (t - startAt) / span
+            return startValue + (endValue - startValue) * ratio
+    return values[-1][1] if t >= values[-1][0] else values[0][1]
+
+
+def _rangePercent(text: str, default: float) -> float:
+    """Percentage of an ``animation-range`` component, or a keyword default."""
+    text = text.strip().lower()
+    if not text:
+        return default
+    match = re.search(r"(-?[\d.]+)%", text)
+    if match is not None:
+        return float(match.group(1))
+    if "cover" in text:
+        return 0.0 if default <= 50 else 100.0
+    if "contain" in text:
+        return 25.0 if default <= 50 else 75.0
+    if "entry" in text:
+        return 0.0 if default <= 50 else 50.0
+    if "exit" in text:
+        return 50.0 if default <= 50 else 100.0
+    return default
+
+
+def _timelineProgress(node: _Node, spec: AnimationSpec) -> float | None:
+    """Progress 0..1 of a scroll/view timeline for *node*, or ``None``."""
+    timeline = spec.timeline.strip().lower()
+    if not timeline or timeline in ("auto", "none"):
+        return None
+    isView = timeline.startswith("view")
+    axis = "x" if ("inline" in timeline or re.search(r"\bx\b", timeline)) else "y"
+    container = node.parent
+    while container is not None:
+        content = _contentExtent(container)
+        if (
+            container.scrollX
+            or container.scrollY
+            or (axis == "y" and content.height > container.frame.height + 0.5)
+            or (axis == "x" and content.width > container.frame.width + 0.5)
+        ):
+            break
+        container = container.parent
+    if container is None:
+        return None
+    viewport = container.frame.height if axis == "y" else container.frame.width
+    content = _contentExtent(container)
+    extent = content.height if axis == "y" else content.width
+    offset = container.scrollY if axis == "y" else container.scrollX
+    if isView:
+        nodeStart = (
+            node.frame.y - container.frame.y if axis == "y" else node.frame.x - container.frame.x
+        )
+        nodeSize = node.frame.height if axis == "y" else node.frame.width
+        span = viewport + nodeSize
+        raw = ((offset - (nodeStart - viewport)) / span * 100) if span else 0.0
+    else:
+        raw = (offset / (extent - viewport) * 100) if extent > viewport else 0.0
+    start = _rangePercent(spec.rangeStart, 0.0)
+    end = _rangePercent(spec.rangeEnd, 100.0)
+    if end <= start:
+        end = start + 100
+    mapped = (raw - start) / (end - start)
+    if mapped < 0 and spec.fill not in ("backwards", "both"):
+        return None
+    if mapped > 1 and spec.fill not in ("forwards", "both"):
+        return None
+    return max(0.0, min(mapped, 1.0))
+
+
 def _easing(name: str, t: float) -> float:
     t = max(0.0, min(t, 1.0))
-    if name == "linear":
+    text = name.strip().lower()
+    if text == "linear":
         return t
-    if name == "ease-in":
-        return t * t
-    if name == "ease-out":
-        return 1 - (1 - t) ** 2
-    if name == "ease-in-out":
-        return t * t * (3 - 2 * t)
-    return t * t * (3 - 2 * t)
+    if text == "ease":
+        return _cubicBezier(0.25, 0.1, 0.25, 1.0, t)
+    if text == "ease-in":
+        return _cubicBezier(0.42, 0.0, 1.0, 1.0, t)
+    if text == "ease-out":
+        return _cubicBezier(0.0, 0.0, 0.58, 1.0, t)
+    if text == "ease-in-out":
+        return _cubicBezier(0.42, 0.0, 0.58, 1.0, t)
+    if text == "step-start":
+        return _stepsEasing(1, "start", t)
+    if text == "step-end":
+        return _stepsEasing(1, "end", t)
+    if text.startswith("cubic-bezier(") and text.endswith(")"):
+        numbers = [
+            number
+            for number in (_numberOrPercent(token) for token in text[13:-1].split(","))
+            if number is not None
+        ]
+        if len(numbers) == 4:
+            return _cubicBezier(numbers[0], numbers[1], numbers[2], numbers[3], t)
+        return t
+    if text.startswith("steps(") and text.endswith(")"):
+        parts = [part.strip() for part in text[6:-1].split(",")]
+        with contextlib.suppress(ValueError):
+            return _stepsEasing(int(parts[0]), parts[1] if len(parts) > 1 else "end", t)
+        return t
+    if text.startswith("linear(") and text.endswith(")"):
+        return _linearEasing(text[7:-1], t)
+    if text.startswith("spring(") and text.endswith(")"):
+        # Approximate a spring with a damped sine over the unit interval.
+        numbers = [
+            number
+            for number in (_numberOrPercent(token) for token in text[7:-1].split(","))
+            if number is not None
+        ]
+        stiffness = numbers[0] if numbers else 100.0
+        damping = numbers[1] if len(numbers) > 1 else 10.0
+        frequency = math.sqrt(max(stiffness, 1.0)) / 10
+        decay = damping / 20
+        return 1 - math.exp(-decay * t) * math.cos(frequency * t * math.pi * 2)
+    if text in _TIMING_KEYWORDS:
+        return _cubicBezier(0.25, 0.1, 0.25, 1.0, t)
+    return t
 
 
 def _lerp(start: float, end: float, ratio: float) -> float:
@@ -3542,8 +4480,14 @@ def _renderInterpolatedTransforms(
                     f"scaleX({_lerp(left.x, right.x, ratio):g}) "
                     f"scaleY({_lerp(left.y, right.y, ratio):g})"
                 )
-        elif kind in ("rotate", "skewX", "skewY"):
+        elif kind in ("rotate", "rotateX", "rotateY", "rotateZ", "skewX", "skewY"):
             output.append(f"{kind}({_lerp(left.x, right.x, ratio):g}deg)")
+        elif kind == "translateZ":
+            output.append(f"translateZ({_lerp(left.x, right.x, ratio):g}px)")
+        elif kind == "scaleZ":
+            output.append(f"scaleZ({_lerp(left.x, right.x, ratio):g})")
+        elif kind == "perspective":
+            output.append(f"perspective({_lerp(left.x, right.x, ratio):g}px)")
         else:
             return ""
     if remaining:
@@ -3560,11 +4504,90 @@ def _interpolateTransform(start: str, end: str, ratio: float) -> str | None:
     return rendered or None
 
 
+_INTERPOLATION_TOKEN = re.compile(r"[^\s,]+|,")
+
+
+def _interpolateTokenLists(start: str, end: str, ratio: float) -> str | None:
+    """Interpolate parallel token lists (shadows, filters, gradients...)."""
+    first = _INTERPOLATION_TOKEN.findall(start)
+    second = _INTERPOLATION_TOKEN.findall(end)
+    if not first or len(first) != len(second):
+        return None
+    output: list[str] = []
+    for left, right in zip(first, second, strict=True):
+        if left == right:
+            output.append(left)
+            continue
+        if left == "," or right == ",":
+            return None
+        leftMatch = re.fullmatch(r"(-?[\d.]+)([a-z%]*)", left.lower())
+        rightMatch = re.fullmatch(r"(-?[\d.]+)([a-z%]*)", right.lower())
+        if leftMatch and rightMatch and leftMatch.group(2) == rightMatch.group(2):
+            value = (
+                float(leftMatch.group(1))
+                + (float(rightMatch.group(1)) - float(leftMatch.group(1))) * ratio
+            )
+            output.append(f"{value:g}{leftMatch.group(2)}")
+            continue
+        leftColor = _parseColor(left)
+        rightColor = _parseColor(right)
+        if leftColor is not None and rightColor is not None:
+            channels = [
+                leftColor[index] + (rightColor[index] - leftColor[index]) * ratio
+                for index in range(4)
+            ]
+            red, green, blue, alpha = (round(channel * 255) for channel in channels)
+            if alpha >= 255:
+                output.append(f"#{red:02X}{green:02X}{blue:02X}")
+            else:
+                output.append(f"#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
+            continue
+        return None
+    text = ""
+    for token in output:
+        if token == ",":
+            text = text.rstrip() + ", "
+        elif text:
+            text += token + " "
+        else:
+            text = token + " "
+    return text.strip()
+
+
+_FUNCTION_CALL_RE = re.compile(r"([a-zA-Z-]+)\(([^()]*)\)")
+
+
+def _interpolateFunctions(start: str, end: str, ratio: float) -> str | None:
+    """Interpolate matching function lists such as ``blur(0px) blur(4px)``."""
+    first = list(_FUNCTION_CALL_RE.finditer(start))
+    second = list(_FUNCTION_CALL_RE.finditer(end))
+    if not first or len(first) != len(second):
+        return None
+    if [item.group(1) for item in first] != [item.group(1) for item in second]:
+        return None
+    if _FUNCTION_CALL_RE.sub("", start) != _FUNCTION_CALL_RE.sub("", end):
+        return None
+    output = ""
+    last = 0
+    for left, right in zip(first, second, strict=True):
+        output += start[last : left.start()]
+        arguments = _interpolateTokenLists(left.group(2), right.group(2), ratio)
+        if arguments is None:
+            return None
+        output += f"{left.group(1)}({arguments})"
+        last = left.end()
+    output += start[last:]
+    return output
+
+
 def _interpolatedValue(start: str, end: str, ratio: float) -> str:
     if "(" in start and "(" in end:
         transformed = _interpolateTransform(start, end, ratio)
         if transformed is not None:
             return transformed
+        functions = _interpolateFunctions(start, end, ratio)
+        if functions is not None:
+            return functions
     first = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", start.lower())
     second = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", end.lower())
     if first and second and first.group(2) == second.group(2):
@@ -3573,6 +4596,9 @@ def _interpolatedValue(start: str, end: str, ratio: float) -> str:
     interpolated = _interpolate(start, end, ratio)
     if isinstance(interpolated, float):
         return f"{interpolated:g}"
+    tokens = _interpolateTokenLists(start, end, ratio)
+    if tokens is not None:
+        return tokens
     return str(interpolated)
 
 
@@ -3639,6 +4665,209 @@ def _splitTopLevel(value: str, separator: str) -> list[str]:
     return [part for part in parts if part.strip()]
 
 
+# -- corner shapes -------------------------------------------------------
+
+_CORNER_SHAPE_KEYWORDS: dict[str, float] = {
+    "round": 1.0,
+    "squircle": 2.0,
+    "bevel": 0.0,
+    "square": math.inf,
+    "scoop": -1.0,
+    "notch": -math.inf,
+}
+
+
+def _cornerShapeExponent(token: str) -> float | None:
+    """CSS corner-shape keyword or superellipse() function to its exponent."""
+    text = token.strip().lower()
+    keyword = _CORNER_SHAPE_KEYWORDS.get(text)
+    if keyword is not None:
+        return keyword
+    if text.startswith("superellipse(") and text.endswith(")"):
+        inner = text[len("superellipse(") : -1].strip()
+        if inner in {"infinity", "+infinity"}:
+            return math.inf
+        if inner == "-infinity":
+            return -math.inf
+        try:
+            return float(inner)
+        except ValueError:
+            return None
+    return None
+
+
+def _cornerShapeExponents(value: Any) -> tuple[float, float, float, float]:
+    """Expand the 1-4 value shorthand to top-left, top-right, bottom-right, bottom-left."""
+    if not isinstance(value, str):
+        return (1.0, 1.0, 1.0, 1.0)
+    tokens = _splitTokens(value)[:4]
+    if not tokens:
+        return (1.0, 1.0, 1.0, 1.0)
+    if len(tokens) == 1:
+        expanded = [tokens[0]] * 4
+    elif len(tokens) == 2:
+        expanded = [tokens[0], tokens[1], tokens[0], tokens[1]]
+    elif len(tokens) == 3:
+        expanded = [tokens[0], tokens[1], tokens[2], tokens[1]]
+    else:
+        expanded = tokens
+    exponents: list[float] = []
+    for token in expanded:
+        exponent = _cornerShapeExponent(token)
+        if exponent is None:
+            return (1.0, 1.0, 1.0, 1.0)
+        exponents.append(exponent)
+    return (exponents[0], exponents[1], exponents[2], exponents[3])
+
+
+def _superellipseOffset(u: float, exponent: float) -> float:
+    """Return v for (1-u)^m + (1-v)^m = 1, with m = 2**exponent."""
+    # Very large or small exponents are numerically indistinguishable from
+    # the square and notch limits; keep the exact endpoints there.
+    if exponent >= 12:
+        return 0.0 if u > 0 else 1.0
+    if exponent <= -12:
+        return 1.0 if u < 1 else 0.0
+    m = 2.0**exponent
+    power = (1.0 - u) ** m
+    if power >= 1.0:
+        return 0.0
+    return -math.expm1(math.log1p(-power) / m)
+
+
+def _cornerPoints(
+    corner: tuple[float, float],
+    ex: tuple[float, float],
+    ey: tuple[float, float],
+    radius: float,
+    exponent: float,
+    reverse: bool,
+) -> list[tuple[float, float]]:
+    """Points along one corner, from the ey tangent to the ex tangent."""
+    cx, cy = corner
+    entry = (cx + radius * ey[0], cy + radius * ey[1])
+    exitPoint = (cx + radius * ex[0], cy + radius * ex[1])
+
+    points: list[tuple[float, float]]
+    if exponent >= 12:  # square: follow both edges through the corner
+        points = [entry, corner, exitPoint]
+    elif exponent <= -12:  # notch: follow both edges through the opposite corner
+        far = (
+            cx + radius * (ex[0] + ey[0]),
+            cy + radius * (ex[1] + ey[1]),
+        )
+        points = [entry, far, exitPoint]
+    elif abs(exponent) < 1e-9:  # bevel: straight line
+        points = [entry, exitPoint]
+    else:
+        steps = 16
+        points = []
+        for index in range(steps + 1):
+            u = index / steps
+            v = _superellipseOffset(u, exponent)
+            points.append(
+                (
+                    cx + radius * (u * ex[0] + v * ey[0]),
+                    cy + radius * (u * ex[1] + v * ey[1]),
+                )
+            )
+    if reverse:
+        points.reverse()
+    return points
+
+
+def _radiusLength(value: Any, fallback: float = 0.0) -> float:
+    if value is None:
+        return fallback
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    text = str(value).strip().lower()
+    if "/" in text:
+        # Elliptical radii: Skia's RRect has one radius per corner, so use
+        # the mean of the horizontal and vertical radii.
+        first, _, second = text.partition("/")
+        values = [_lengthValue(token) for token in (first, second)]
+        numbers = [number for number in values if number is not None]
+        return sum(numbers) / len(numbers) if numbers else fallback
+    number = _lengthValue(text)
+    return number if number is not None else fallback
+
+
+def _cornerRadii(style: Style, base: float = 0.0) -> tuple[float, float, float, float]:
+    """Per-corner radii (top-left, top-right, bottom-right, bottom-left)."""
+    uniform = _radiusLength(style.borderRadius, base)
+    return (
+        _radiusLength(style.borderTopLeftRadius, uniform),
+        _radiusLength(style.borderTopRightRadius, uniform),
+        _radiusLength(style.borderBottomRightRadius, uniform),
+        _radiusLength(style.borderBottomLeftRadius, uniform),
+    )
+
+
+def _insetRadii(
+    radii: tuple[float, float, float, float], amount: float
+) -> tuple[float, float, float, float]:
+    return (
+        max(radii[0] - amount, 0.0),
+        max(radii[1] - amount, 0.0),
+        max(radii[2] - amount, 0.0),
+        max(radii[3] - amount, 0.0),
+    )
+
+
+def _rrectFor(rect: Any, style: Style) -> Any:
+    """RRect honouring per-corner radii, falling back to the uniform radius."""
+    assert skia is not None
+    uniform = _radiusLength(style.borderRadius)
+    radii = (
+        _radiusLength(style.borderTopLeftRadius, uniform),
+        _radiusLength(style.borderTopRightRadius, uniform),
+        _radiusLength(style.borderBottomRightRadius, uniform),
+        _radiusLength(style.borderBottomLeftRadius, uniform),
+    )
+    if all(radius == radii[0] for radius in radii):
+        return skia.RRect.MakeRectXY(rect, radii[0], radii[0])
+    rrect = skia.RRect.MakeEmpty()
+    rrect.setRectRadii(
+        rect,
+        [skia.Point(radius, radius) for radius in radii],
+    )
+    return rrect
+
+
+def _cornerShapePath(rect: Any, radius: float, value: Any) -> Any | None:
+    """Skia path for a rounded rect with CSS corner shapes, or None for plain round."""
+    if skia is None or radius <= 0:
+        return None
+    exponents = _cornerShapeExponents(value)
+    if all(abs(exponent - 1.0) < 1e-9 for exponent in exponents):
+        return None
+    width = rect.width()
+    height = rect.height()
+    r = min(radius, width / 2, height / 2)
+    if r <= 0:
+        return None
+    x = rect.x()
+    y = rect.y()
+    corners = (
+        ((x, y), (1.0, 0.0), (0.0, 1.0), False, exponents[0]),
+        ((x + width, y), (-1.0, 0.0), (0.0, 1.0), True, exponents[1]),
+        ((x + width, y + height), (-1.0, 0.0), (0.0, -1.0), False, exponents[2]),
+        ((x, y + height), (1.0, 0.0), (0.0, -1.0), True, exponents[3]),
+    )
+    path = skia.Path()
+    started = False
+    for corner, ex, ey, reverse, exponent in corners:
+        for pointX, pointY in _cornerPoints(corner, ex, ey, r, exponent, reverse):
+            if not started:
+                path.moveTo(pointX, pointY)
+                started = True
+            else:
+                path.lineTo(pointX, pointY)
+    path.close()
+    return path
+
+
 def _lengthValue(token: str) -> float | None:
     text = token.strip().lower()
     try:
@@ -3667,6 +4896,58 @@ def _angleValue(token: str) -> float | None:
         return float(text)
     except ValueError:
         return None
+
+
+@dataclass(frozen=True)
+class BorderImageSpec:
+    """A parsed ``border-image`` shorthand."""
+
+    source: str
+    slices: tuple[str, str, str, str]
+    widths: tuple[str, str, str, str] | None = None
+    repeat: str = "stretch"
+    fill: bool = False
+
+
+_REPEAT_KEYWORDS = ("stretch", "repeat", "round", "space")
+
+
+def _parseBorderImage(value: Any) -> BorderImageSpec | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    match = re.search(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", text)
+    if match is None:
+        return None
+    source = match.group(1)
+    rest = (text[: match.start()] + " " + text[match.end() :]).strip()
+    fill = bool(re.search(r"\bfill\b", rest))
+    rest = re.sub(r"\bfill\b", " ", rest)
+    repeat = next((token for token in _splitTokens(rest) if token in _REPEAT_KEYWORDS), "stretch")
+    for token in _REPEAT_KEYWORDS:
+        rest = re.sub(rf"\b{token}\b", " ", rest)
+    beforeSlash, slash, afterSlash = rest.partition("/")
+    sliceTokens = _splitTokens(beforeSlash)[:4]
+    widthTokens = _splitTokens(afterSlash)[:4] if slash else []
+    if not sliceTokens:
+        return None
+
+    def expand(tokens: list[str]) -> tuple[str, str, str, str]:
+        if len(tokens) == 1:
+            return (tokens[0],) * 4
+        if len(tokens) == 2:
+            return (tokens[0], tokens[1], tokens[0], tokens[1])
+        if len(tokens) == 3:
+            return (tokens[0], tokens[1], tokens[2], tokens[1])
+        return (tokens[0], tokens[1], tokens[2], tokens[3])
+
+    return BorderImageSpec(
+        source=source,
+        slices=expand(sliceTokens),
+        widths=expand(widthTokens) if widthTokens else None,
+        repeat=repeat,
+        fill=fill,
+    )
 
 
 def _parseShadows(value: Any) -> list[Shadow]:
@@ -3703,7 +4984,7 @@ def _parseShadows(value: Any) -> list[Shadow]:
     return shadows
 
 
-_TRANSFORM_CALL = re.compile(r"([a-zA-Z]+)\(([^)]*)\)")
+_TRANSFORM_CALL = re.compile(r"([a-zA-Z][a-zA-Z0-9-]*)\(([^)]*)\)")
 
 
 def _translateValue(token: str) -> tuple[float, bool] | None:
@@ -3781,6 +5062,84 @@ def _parseTransforms(value: Any) -> list[Transform]:
                 )
         elif kind == "rotate":
             transforms.append(Transform("rotate", angles[0] if angles else 0.0, 0.0))
+        elif kind in ("rotatex", "rotatey", "rotatez"):
+            transforms.append(
+                Transform(kind[:-1] + kind[-1].upper(), angles[0] if angles else 0.0, 0.0)
+            )
+        elif kind == "rotate3d":
+            axisX = numbers[0] if numbers else 0.0
+            axisY = numbers[1] if len(numbers) > 1 else 0.0
+            axisZ = numbers[2] if len(numbers) > 2 else 1.0
+            angle = angles[0] if angles else 0.0
+            transforms.append(Transform("rotateX", angle * axisX, 0.0))
+            transforms.append(Transform("rotateY", angle * axisY, 0.0))
+            transforms.append(Transform("rotateZ", angle * axisZ, 0.0))
+        elif kind == "translatez":
+            translated = [
+                value for value in (_translateValue(token) for token in tokens) if value is not None
+            ]
+            transforms.append(Transform("translateZ", translated[0][0] if translated else 0.0, 0.0))
+        elif kind == "translate3d":
+            translated = [
+                value for value in (_translateValue(token) for token in tokens) if value is not None
+            ]
+            first = translated[0] if translated else (0.0, False)
+            second = translated[1] if len(translated) > 1 else (0.0, False)
+            transforms.append(
+                Transform("translate", first[0], second[0], first[1], second[1], "xy")
+            )
+            transforms.append(
+                Transform("translateZ", translated[2][0] if len(translated) > 2 else 0.0, 0.0)
+            )
+        elif kind == "scalez":
+            transforms.append(Transform("scaleZ", numbers[0] if numbers else 1.0, 0.0))
+        elif kind == "scale3d":
+            transforms.append(
+                Transform(
+                    "scale",
+                    numbers[0] if numbers else 1.0,
+                    numbers[1] if len(numbers) > 1 else 1.0,
+                    axis="xy",
+                )
+            )
+            transforms.append(Transform("scaleZ", numbers[2] if len(numbers) > 2 else 1.0, 0.0))
+        elif kind == "perspective":
+            transforms.append(Transform("perspective", numbers[0] if numbers else 0.0, 0.0))
+        elif kind == "matrix3d":
+            if len(numbers) >= 16:
+                w = numbers[15] or 1.0
+                transforms.append(
+                    Transform(
+                        "matrix",
+                        matrix=(
+                            numbers[0] / w,
+                            numbers[1] / w,
+                            numbers[4] / w,
+                            numbers[5] / w,
+                            numbers[12] / w,
+                            numbers[13] / w,
+                        ),
+                    )
+                )
+            else:
+                transforms.append(Transform("matrix", matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)))
+        elif kind == "matrix":
+            if len(numbers) >= 6:
+                transforms.append(
+                    Transform(
+                        "matrix",
+                        matrix=(
+                            numbers[0],
+                            numbers[1],
+                            numbers[2],
+                            numbers[3],
+                            numbers[4],
+                            numbers[5],
+                        ),
+                    )
+                )
+            else:
+                transforms.append(Transform("matrix", matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)))
         elif kind == "skewx":
             transforms.append(Transform("skewX", angles[0] if angles else 0.0, 0.0))
         elif kind == "skewy":
@@ -3869,22 +5228,196 @@ def _applyPoint(
     return a * x + c * y + e, b * x + d * y + f
 
 
+Matrix4 = tuple[
+    float, float, float, float,
+    float, float, float, float,
+    float, float, float, float,
+    float, float, float, float,
+]  # fmt: skip
+
+
+def _mat4Multiply(left: Matrix4, right: Matrix4) -> Matrix4:
+    output = [0.0] * 16
+    for row in range(4):
+        for column in range(4):
+            output[row * 4 + column] = sum(
+                left[row * 4 + index] * right[index * 4 + column] for index in range(4)
+            )
+    return tuple(output)  # type: ignore[return-value]
+
+
+def _mat4Translate(x: float, y: float, z: float = 0.0) -> Matrix4:
+    return (1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4Scale(x: float, y: float, z: float = 1.0) -> Matrix4:
+    return (x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4RotateX(degrees: float) -> Matrix4:
+    radians = math.radians(degrees)
+    cos, sin = math.cos(radians), math.sin(radians)
+    return (1.0, 0.0, 0.0, 0.0, 0.0, cos, -sin, 0.0, 0.0, sin, cos, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4RotateY(degrees: float) -> Matrix4:
+    radians = math.radians(degrees)
+    cos, sin = math.cos(radians), math.sin(radians)
+    return (cos, 0.0, sin, 0.0, 0.0, 1.0, 0.0, 0.0, -sin, 0.0, cos, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4RotateZ(degrees: float) -> Matrix4:
+    radians = math.radians(degrees)
+    cos, sin = math.cos(radians), math.sin(radians)
+    return (cos, -sin, 0.0, 0.0, sin, cos, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4Perspective(distance: float) -> Matrix4:
+    if distance <= 0:
+        return _mat4Scale(1, 1, 1)
+    return (
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0 / distance,
+        1.0,
+    )
+
+
+def _mat4FromAffine(a: float, b: float, c: float, d: float, e: float, f: float) -> Matrix4:
+    return (a, c, 0.0, e, b, d, 0.0, f, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def _mat4Operation(transform: Transform) -> Matrix4:
+    """4x4 matrix of one transform function (CSS column-vector convention)."""
+    kind = transform.kind
+    if kind == "translate":
+        return _mat4Translate(transform.x, transform.y)
+    if kind == "translateZ":
+        return _mat4Translate(0, 0, transform.x)
+    if kind == "scale":
+        return _mat4Scale(transform.x, transform.y)
+    if kind == "scaleZ":
+        return _mat4Scale(1, 1, transform.x)
+    if kind in ("rotate", "rotateZ"):
+        return _mat4RotateZ(transform.x)
+    if kind == "rotateX":
+        return _mat4RotateX(transform.x)
+    if kind == "rotateY":
+        return _mat4RotateY(transform.x)
+    if kind == "perspective":
+        return _mat4Perspective(transform.x)
+    if kind == "matrix" and transform.matrix is not None:
+        return _mat4FromAffine(*transform.matrix)
+    if kind == "skewX":
+        return (
+            1.0,
+            math.tan(math.radians(transform.x)),
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        )
+    return (
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        math.tan(math.radians(transform.x)),
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+
+
+def _transformMatrix44(transforms: list[Transform], centerX: float, centerY: float) -> Any:
+    """Projective 2D matrix of a (possibly 3D) transform list around an origin."""
+    assert skia is not None
+    accumulated = _mat4Scale(1, 1, 1)
+    for transform in transforms:
+        accumulated = _mat4Multiply(accumulated, _mat4Operation(transform))
+    accumulated = _mat4Multiply(
+        _mat4Multiply(_mat4Translate(centerX, centerY), accumulated),
+        _mat4Translate(-centerX, -centerY),
+    )
+    return skia.Matrix.MakeAll(
+        accumulated[0],
+        accumulated[1],
+        accumulated[3],
+        accumulated[4],
+        accumulated[5],
+        accumulated[7],
+        accumulated[12],
+        accumulated[13],
+        accumulated[15],
+    )
+
+
 def _transformMatrix(
     transforms: list[Transform], centerX: float, centerY: float
 ) -> tuple[float, float, float, float, float, float]:
     matrix: tuple[float, float, float, float, float, float] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     matrix = _multiply(matrix, (1.0, 0.0, 0.0, 1.0, centerX, centerY))
+    perspective = 0.0
     for transform in transforms:
-        if transform.kind == "translate":
+        kind = transform.kind
+        if kind == "translate":
             operation = (1.0, 0.0, 0.0, 1.0, transform.x, transform.y)
-        elif transform.kind == "scale":
+        elif kind == "scale":
             operation = (transform.x, 0.0, 0.0, transform.y, 0.0, 0.0)
-        elif transform.kind == "rotate":
+        elif kind in ("rotate", "rotateZ"):
             radians = math.radians(transform.x)
             cos = math.cos(radians)
             sin = math.sin(radians)
             operation = (cos, sin, -sin, cos, 0.0, 0.0)
-        elif transform.kind == "skewX":
+        elif kind == "rotateX":
+            # Orthographic projection of a flat plane: vertical foreshortening.
+            operation = (1.0, 0.0, 0.0, math.cos(math.radians(transform.x)), 0.0, 0.0)
+        elif kind == "rotateY":
+            operation = (math.cos(math.radians(transform.x)), 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif kind == "translateZ":
+            if perspective > 0:
+                scale = perspective / max(perspective - transform.x, 1e-6)
+                operation = (scale, 0.0, 0.0, scale, 0.0, 0.0)
+            else:
+                operation = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif kind == "scaleZ":
+            operation = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif kind == "perspective":
+            perspective = transform.x
+            operation = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif kind == "matrix":
+            operation = transform.matrix or (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        elif kind == "skewX":
             operation = (1.0, 0.0, math.tan(math.radians(transform.x)), 1.0, 0.0, 0.0)
         else:
             operation = (1.0, math.tan(math.radians(transform.x)), 0.0, 1.0, 0.0, 0.0)
@@ -3892,10 +5425,238 @@ def _transformMatrix(
     return _multiply(matrix, (1.0, 0.0, 0.0, 1.0, -centerX, -centerY))
 
 
+_SVG_PATH_TOKEN = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?")
+
+
+def _parseSvgPath(text: str) -> Any:
+    """A small SVG path parser (M, L, H, V, C, S, Q, T, A, Z, absolute/relative)."""
+    if skia is None:
+        return None
+    tokens = _SVG_PATH_TOKEN.findall(text)
+    if not tokens:
+        return None
+    path = skia.Path()
+    index = 0
+    command = ""
+    currentX = currentY = 0.0
+    startX = startY = 0.0
+    lastControlX = lastControlY = 0.0
+
+    def number() -> float:
+        nonlocal index
+        value = float(tokens[index])
+        index += 1
+        return value
+
+    while index < len(tokens):
+        token = tokens[index]
+        if token.isalpha():
+            command = token
+            index += 1
+            if command in ("Z", "z"):
+                path.close()
+                currentX, currentY = startX, startY
+                continue
+        if not command:
+            return None
+        relative = command.islower()
+        kind = command.upper()
+        if kind == "M":
+            x, y = number(), number()
+            if relative:
+                x, y = currentX + x, currentY + y
+            path.moveTo(x, y)
+            currentX, currentY = x, y
+            startX, startY = x, y
+            command = "l" if relative else "L"
+        elif kind == "L":
+            x, y = number(), number()
+            if relative:
+                x, y = currentX + x, currentY + y
+            path.lineTo(x, y)
+            currentX, currentY = x, y
+        elif kind == "H":
+            x = number()
+            if relative:
+                x += currentX
+            path.lineTo(x, currentY)
+            currentX = x
+        elif kind == "V":
+            y = number()
+            if relative:
+                y += currentY
+            path.lineTo(currentX, y)
+            currentY = y
+        elif kind == "C":
+            x1, y1, x2, y2, x, y = (number() for _ in range(6))
+            if relative:
+                x1, x2, x = currentX + x1, currentX + x2, currentX + x
+                y1, y2, y = currentY + y1, currentY + y2, currentY + y
+            path.cubicTo(x1, y1, x2, y2, x, y)
+            lastControlX, lastControlY = x2, y2
+            currentX, currentY = x, y
+        elif kind == "S":
+            x2, y2, x, y = (number() for _ in range(4))
+            if relative:
+                x2, x = currentX + x2, currentX + x
+                y2, y = currentY + y2, currentY + y
+            x1 = 2 * currentX - lastControlX
+            y1 = 2 * currentY - lastControlY
+            path.cubicTo(x1, y1, x2, y2, x, y)
+            lastControlX, lastControlY = x2, y2
+            currentX, currentY = x, y
+        elif kind == "Q":
+            x1, y1, x, y = (number() for _ in range(4))
+            if relative:
+                x1, x = currentX + x1, currentX + x
+                y1, y = currentY + y1, currentY + y
+            path.quadTo(x1, y1, x, y)
+            lastControlX, lastControlY = x1, y1
+            currentX, currentY = x, y
+        elif kind == "T":
+            x, y = number(), number()
+            if relative:
+                x, y = currentX + x, currentY + y
+            x1 = 2 * currentX - lastControlX
+            y1 = 2 * currentY - lastControlY
+            path.quadTo(x1, y1, x, y)
+            lastControlX, lastControlY = x1, y1
+            currentX, currentY = x, y
+        elif kind == "A":
+            _rx, _ry, _rotation, _large, _sweep, x, y = (number() for _ in range(7))
+            if relative:
+                x, y = currentX + x, currentY + y
+            # Arcs are approximated by a straight line to their endpoint.
+            path.lineTo(x, y)
+            currentX, currentY = x, y
+        else:
+            return None
+    return path
+
+
+def _pathLength(value: Any, frame: Frame, axis: str | None = None) -> float:
+    """CSS length in an offset-path, resolving percentages against the box."""
+    text = str(value).strip()
+    if text.endswith("%"):
+        with contextlib.suppress(ValueError):
+            ratio = float(text[:-1]) / 100
+            if axis == "x":
+                return frame.width * ratio
+            if axis == "y":
+                return frame.height * ratio
+            return math.hypot(frame.width, frame.height) / math.sqrt(2) * ratio
+        return 0.0
+    return _lengthValue(text) or 0.0
+
+
+def _offsetSkiaPath(value: str, frame: Frame) -> Any:
+    """Skia path from a CSS ``offset-path`` value, or ``None``."""
+    text = value.strip()
+    function = re.match(r"([a-z-]+)\((.*)\)$", text, re.DOTALL | re.IGNORECASE)
+    if function is None:
+        return None
+    name, argument = function.group(1).lower(), function.group(2).strip()
+    if name == "path":
+        argument = argument.strip().strip("'\"")
+        return _parseSvgPath(argument)
+    if name == "circle":
+        match = re.match(r"([\d.]+[a-z%]*)?\s*(?:at\s+(.+))?$", argument, re.IGNORECASE)
+        if match is None:
+            return None
+        radius = _pathLength(match.group(1) or "0", frame)
+        centerX, centerY = _originPoint(match.group(2), frame)
+        path = skia.Path() if skia is not None else None
+        if path is None:
+            return None
+        path.addCircle(centerX, centerY, max(radius, 0.0))
+        return path
+    if name == "ellipse":
+        match = re.match(
+            r"([\d.]+[a-z%]*)\s+([\d.]+[a-z%]*)\s*(?:at\s+(.+))?$", argument, re.IGNORECASE
+        )
+        if match is None:
+            return None
+        radiusX = _pathLength(match.group(1), frame, axis="x")
+        radiusY = _pathLength(match.group(2), frame, axis="y")
+        centerX, centerY = _originPoint(match.group(3), frame)
+        path = skia.Path() if skia is not None else None
+        if path is None:
+            return None
+        path.addOval(
+            skia.Rect.MakeLTRB(
+                centerX - radiusX, centerY - radiusY, centerX + radiusX, centerY + radiusY
+            )
+        )
+        return path
+    if name in ("inset", "rect"):
+        tokens = _splitTokens(argument)
+        lengths = [_lengthValue(token) for token in tokens[:4]]
+        top = lengths[0] or 0.0
+        right = lengths[1] if len(lengths) > 1 and lengths[1] is not None else top
+        bottom = lengths[2] if len(lengths) > 2 and lengths[2] is not None else top
+        left = lengths[3] if len(lengths) > 3 and lengths[3] is not None else right
+        path = skia.Path() if skia is not None else None
+        if path is None:
+            return None
+        path.addRect(
+            skia.Rect.MakeLTRB(
+                frame.x + left,
+                frame.y + top,
+                frame.x + frame.width - right,
+                frame.y + frame.height - bottom,
+            )
+        )
+        return path
+    return None
+
+
+def _originPoint(value: Any, frame: Frame) -> tuple[float, float]:
+    return _transformOrigin(value, frame)
+
+
+def _offsetTransform(style: Style, frame: Frame) -> tuple[float, float, float, float, float] | None:
+    """(x, y, angle, anchorX, anchorY) from ``offset-path`` / ``offset-distance``."""
+    if skia is None or not isinstance(style.offsetPath, str) or not style.offsetPath.strip():
+        return None
+    path = _offsetSkiaPath(style.offsetPath, frame)
+    if path is None:
+        return None
+    measure = skia.PathMeasure(path, False)
+    length = measure.getLength()
+    if length <= 0:
+        return None
+    rawDistance: Any = style.offsetDistance
+    distance = 0.0
+    if isinstance(rawDistance, str) and rawDistance.strip().endswith("%"):
+        with contextlib.suppress(ValueError):
+            distance = length * float(rawDistance.strip()[:-1]) / 100
+    elif isinstance(rawDistance, (int, float)) and not isinstance(rawDistance, bool):
+        distance = float(rawDistance)
+    elif rawDistance is not None:
+        distance = _lengthValue(str(rawDistance)) or 0.0
+    position, tangent = measure.getPosTan(max(0.0, min(distance, length)))
+    angle = math.degrees(math.atan2(tangent.y(), tangent.x()))
+    rawRotate = style.offsetRotate
+    if isinstance(rawRotate, str) and rawRotate.strip():
+        text = rawRotate.strip().lower()
+        if text.startswith("reverse"):
+            angle += 180
+        elif text.startswith("auto"):
+            rest = text[4:].strip()
+            if rest:
+                angle += _angleValue(rest) or 0.0
+        else:
+            angle = _angleValue(text) or 0.0
+    anchorX, anchorY = _transformOrigin(style.offsetAnchor or style.offsetPosition, frame)
+    return position.x(), position.y(), angle, anchorX, anchorY
+
+
 def _canAnimate(value: Any) -> bool:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return True
-    return _parseColor(value) is not None
+    if _parseColor(value) is not None:
+        return True
+    return isinstance(value, str) and "(" in value
 
 
 def _ease(t: float) -> float:
@@ -4439,8 +6200,16 @@ def _hit(node: _Node, x: float, y: float) -> list[_Node]:
             transforms = _resolveTransforms(_parseTransforms(style.transform), item.frame)
             if transforms:
                 centerX, centerY = _transformOrigin(style.transformOrigin, item.frame)
-                matrix = _invert(_transformMatrix(transforms, centerX, centerY))
-                pointX, pointY = _applyPoint(matrix, pointX, pointY)
+                matrix = _transformMatrix44(transforms, centerX, centerY)
+                inverse = skia.Matrix() if skia is not None else None
+                if inverse is not None and matrix.invert(inverse):
+                    pointX, pointY = inverse.mapXY(pointX, pointY)
+                else:
+                    pointX, pointY = _applyPoint(
+                        _invert(_transformMatrix(transforms, centerX, centerY)),
+                        pointX,
+                        pointY,
+                    )
         stickyX = 0.0
         stickyY = 0.0
         if isinstance(style, Style) and style.position == "sticky":
@@ -4558,6 +6327,7 @@ def run(
     title: str = "Ruo",
     size: tuple[int, int] = (800, 600),
     watch: Path | None = None,
+    styles: StyleSheet | Callable[[], StyleSheet] | None = None,
 ) -> None:
     """Render a Ruo tree with Skia and display it in an interactive GTK window."""
     import gi
@@ -4568,6 +6338,8 @@ def run(
 
     width, height = size
     backend = SkiaBackend(defaultTransition=0.12)
+    # This runner paints through Cairo, so lay out with Cairo's text metrics.
+    backend.textMeasurer = backend.measureTextCairo
     state: dict[str, Any] = {
         "node": None,
         "root": None,
@@ -4575,18 +6347,30 @@ def run(
         "w": width,
         "h": height,
         "scroll": 0.0,
+        "scrollX": 0.0,
         "focusScope": None,
     }
 
+    def currentStyles() -> StyleSheet:
+        if styles is None:
+            return StyleSheet(classes={})
+        return styles() if callable(styles) else styles
+
     def mount() -> None:
         node = backend.createInstance("View", {"style": Style(width=state["w"], height=state["h"])})
-        root = Root(backend, node, size=Size(state["w"], state["h"]))
+        root = Root(
+            backend,
+            node,
+            size=Size(state["w"], state["h"]),
+            styles=currentStyles(),
+        )
         element = app() if callable(app) else app
         root.render(element)
         state["node"] = node
         state["root"] = root
         state["scroll"] = 0.0
-        backend.setScroll(0.0)
+        state["scrollX"] = 0.0
+        backend.setScroll(0.0, 0.0)
 
     mount()
     appGtk = Gtk.Application(application_id="dev.ruo.skia")
@@ -4682,12 +6466,21 @@ def run(
             content = float(root.contentSize.height)
             return max(content - float(state["h"]), 0.0)
 
-        def setScroll(y: float) -> None:
+        def maxScrollX() -> float:
+            root = state["root"]
+            if root is None:
+                return 0.0
+            content = float(root.contentSize.width)
+            return max(content - float(state["w"]), 0.0)
+
+        def setScroll(y: float, x: float | None = None) -> None:
             value = min(max(y, 0.0), maxScroll())
-            if value == state["scroll"]:
+            valueX = state["scrollX"] if x is None else min(max(x, 0.0), maxScrollX())
+            if value == state["scroll"] and valueX == state["scrollX"]:
                 return
             state["scroll"] = value
-            backend.setScroll(value)
+            state["scrollX"] = valueX
+            backend.setScroll(value, valueX)
             pointer = state.get("pointer")
             if pointer is not None:
                 updateHoverAt(*pointer)
@@ -4751,7 +6544,7 @@ def run(
             if root is not None and node is not None:
                 node.props["style"] = Style(width=state["w"], height=state["h"])
                 root.setSize(Size(state["w"], state["h"]))
-                setScroll(state["scroll"])
+                setScroll(state["scroll"], state["scrollX"])
                 requestRedraw()
 
         def focusNode(target: _Node | None) -> None:
@@ -4764,12 +6557,16 @@ def run(
                     previous.props["onFocus"](False)
             if isinstance(target, _Node):
                 target.props["_focused"] = True
-                target.props["_caretIndex"] = len(str(target.props.get("value", "")))
+                if previous is not target:
+                    caretIndex = len(str(target.props.get("value", "")))
+                    target.props["_caretIndex"] = caretIndex
+                    target.props["_selectionAnchor"] = caretIndex
                 backend.invalidate(target)
                 if callable(target.props.get("onFocus")):
                     target.props["onFocus"](True)
                 if target.kind == "TextInput":
                     startCaret(target)
+            backend._focusedNode = target
             state["focused"] = target
 
         def syncFocus() -> None:
@@ -4801,7 +6598,7 @@ def run(
             node = state["node"]
             if node is None:
                 return
-            hits = _hit(node, x, y + state["scroll"])
+            hits = _hit(node, x + state["scrollX"], y + state["scroll"])
             # focus text input if clicked
             focused = None
             for item in reversed(hits):
@@ -4812,7 +6609,11 @@ def run(
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
-                    dispatch(handler)
+                    backend._pressedNode = item
+                    try:
+                        dispatch(handler)
+                    finally:
+                        backend._pressedNode = None
                     requestRedraw()
                     return
             requestRedraw()
@@ -4863,46 +6664,20 @@ def run(
                     setScroll(maxScroll())
                     return True
                 return False
-            handler = focused.props.get("onChange")
-            if not callable(handler):
-                return False
-            value = str(focused.props.get("value", ""))
-            index = int(focused.props.get("_caretIndex", len(value)))
-            focused.props["_caret"] = True
-            caret["on"] = True
+            from ruo_skia.gsk import _clipboardText, _editInput
 
-            operations = {
-                Gdk.KEY_BackSpace: "backspace",
-                Gdk.KEY_Delete: "delete",
-                Gdk.KEY_Left: "left",
-                Gdk.KEY_Right: "right",
-                Gdk.KEY_Home: "home",
-                Gdk.KEY_End: "end",
-            }
-            operation = operations.get(keyval)
-            if operation is not None:
-                newValue, newIndex = _editText(value, index, operation)
-                focused.props["_caretIndex"] = newIndex
-                if newValue != value:
-                    dispatch(lambda: handler(newValue))
-                backend.invalidate(focused)
-                requestRedraw()
-                return True
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-                submit = focused.props.get("onSubmit")
-                if callable(submit):
-                    dispatch(submit)
-                    requestRedraw()
-                    return True
-                return False
-            if keyval in (Gdk.KEY_Escape, Gdk.KEY_Tab):
-                if keyval == Gdk.KEY_Escape:
-                    state["deadMark"] = ""
-                return False
-            # Shortcuts (copy, paste, select all) are not implemented: never
-            # turn Ctrl/Alt combinations into typed characters.
-            if modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
-                return False
+            display = Gdk.Display.get_default()
+            clipboard = display.get_clipboard() if display is not None else None
+
+            def readClipboard(callback: Callable[[str], None]) -> None:
+                def done(source: Any, result: Any) -> None:
+                    with contextlib.suppress(Exception):
+                        callback(source.read_text_finish(result))
+
+                reader = getattr(clipboard, "read_text_async", None)
+                if reader is not None:
+                    reader(None, done)
+
             deadMarks = {
                 Gdk.KEY_dead_grave: "\u0300",
                 Gdk.KEY_dead_acute: "\u0301",
@@ -4914,16 +6689,30 @@ def run(
             if keyval in deadMarks:
                 state["deadMark"] = deadMarks[keyval]
                 return True
-            uni = Gdk.keyval_to_unicode(keyval)
-            if uni and uni >= 32:
-                char = _composeDead(str(state.get("deadMark") or ""), chr(uni))
+            if keyval == Gdk.KEY_Escape:
                 state["deadMark"] = ""
-                newValue, newIndex = _editText(value, index, "insert", char)
-                focused.props["_caretIndex"] = newIndex
-                dispatch(lambda: handler(newValue))
+            uni = Gdk.keyval_to_unicode(keyval)
+            text = chr(uni) if uni and uni >= 32 else ""
+            mark = str(state.get("deadMark") or "")
+            if mark and text:
+                text = _composeDead(mark, text)
+                state["deadMark"] = ""
+            handled = _editInput(
+                focused,
+                keyval,
+                shift=bool(modifiers & Gdk.ModifierType.SHIFT_MASK),
+                shortcut=bool(
+                    modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK)
+                ),
+                text=text,
+                setClipboard=_clipboardText(clipboard),
+                readClipboard=readClipboard,
+            )
+            if handled:
+                startCaret(focused)
+                backend.invalidate(focused)
                 requestRedraw()
-                return True
-            return False
+            return handled
 
         def updateHoverAt(x: float, y: float) -> None:
             node = state["node"]
@@ -4931,7 +6720,7 @@ def run(
                 return
             target = None
             pointer = "default"
-            for item in reversed(_hit(node, x, y + state["scroll"])):
+            for item in reversed(_hit(node, x + state["scrollX"], y + state["scroll"])):
                 if item.kind == "TextInput":
                     target, pointer = item, "text"
                     break
@@ -4948,6 +6737,7 @@ def run(
                 if isinstance(hovered, _Node) and callable(hovered.props.get("onHover")):
                     hovered.props["onHover"](False)
                 state["hovered"] = target
+                backend._hoveredNode = target
                 if isinstance(target, _Node) and callable(target.props.get("onHover")):
                     target.props["onHover"](True)
 
@@ -4969,7 +6759,9 @@ def run(
             node = state["node"]
             if pointer is not None and node is not None:
                 # Scroll the deepest scrollable container first, then chain up.
-                for item in reversed(_hit(node, pointer[0], pointer[1] + state["scroll"])):
+                for item in reversed(
+                    _hit(node, pointer[0] + state["scrollX"], pointer[1] + state["scroll"])
+                ):
                     style = item.props.get("style")
                     if not isinstance(style, Style):
                         continue
@@ -4984,8 +6776,68 @@ def run(
                         updateHoverAt(*pointer)
                         requestRedraw()
                         return True
-            setScroll(state["scroll"] + deltaY)
+            setScroll(state["scroll"] + deltaY, state["scrollX"] + deltaX)
             return True
+
+        dragging: dict[str, Any] = {"node": None, "shift": 0.0}
+
+        def onDragBegin(_gesture: Any, x: float, y: float) -> None:
+            node = state["node"]
+            if node is None:
+                return
+            target = None
+            for item in reversed(_hit(node, x + state["scrollX"], y + state["scroll"])):
+                if item.kind == "TextInput":
+                    target = item
+                    break
+            if target is None or target.frame is None:
+                dragging["node"] = None
+                return
+            focusNode(target)
+            measure = backend._measureContext()
+            if measure is None:
+                dragging["node"] = None
+                return
+            style = backend._style(target)
+            dragging["shift"] = backend._textInputShiftCairo(measure, target, style, target.frame)
+            index = backend._textInputIndexAtCairo(
+                measure,
+                target,
+                style,
+                target.frame,
+                x + state["scrollX"],
+                dragging["shift"],
+            )
+            target.props["_selectionAnchor"] = index
+            target.props["_caretIndex"] = index
+            dragging["node"] = target
+            backend.invalidate(target)
+            requestRedraw()
+
+        def onDragUpdate(gesture: Any, offsetX: float, _offsetY: float) -> None:
+            target = dragging["node"]
+            if target is None or target.frame is None:
+                return
+            measure = backend._measureContext()
+            if measure is None:
+                return
+            _ok, startX, _startY = gesture.get_start_point()
+            index = backend._textInputIndexAtCairo(
+                measure,
+                target,
+                backend._style(target),
+                target.frame,
+                startX + offsetX + state["scrollX"],
+                dragging["shift"],
+            )
+            target.props["_caretIndex"] = index
+            backend.invalidate(target)
+            requestRedraw()
+
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", onDragBegin)
+        drag.connect("drag-update", onDragUpdate)
+        picture.add_controller(drag)
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)

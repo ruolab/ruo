@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ruo.css import STYLE_ALIASES, STYLE_FIELDS, Keyframe, Keyframes
+from ruo.element import Element
 from ruo.style import Style, replaceStyle
 
-__all__ = ["expandAnimate", "m", "motion", "motionComponent"]
+__all__ = ["MotionConfig", "expandAnimate", "m", "motion", "motionComponent"]
 
 GeneratedKeyframes = list[tuple[str, Keyframes]]
 Scalar = str | int | float
@@ -22,23 +24,35 @@ ANIMATION_TIMING = "ease"
 _SHORTHAND_TRANSFORMS = (
     "x",
     "y",
+    "z",
     "scale",
     "scaleX",
     "scaleY",
+    "scaleZ",
     "rotate",
+    "rotateX",
+    "rotateY",
+    "rotateZ",
     "skewX",
     "skewY",
 )
 _SHORTHAND_IDENTITY = {
     "x": 0,
     "y": 0,
+    "z": 0,
     "scale": 1,
     "scaleX": 1,
     "scaleY": 1,
+    "scaleZ": 1,
     "rotate": 0,
+    "rotateX": 0,
+    "rotateY": 0,
+    "rotateZ": 0,
     "skewX": 0,
     "skewY": 0,
 }
+# Accepted motion-only keys; originZ needs a 3D renderer and is ignored.
+_MOTION_ONLY_KEYS = frozenset({"transformPerspective", "originX", "originY", "originZ"})
 
 
 def _scalar(value: Any, *, prop: str) -> str:
@@ -57,17 +71,34 @@ def _isKeyframeArray(value: Any) -> bool:
     return isinstance(value, Sequence) and not isinstance(value, str) and bool(value)
 
 
-def _valueFrames(value: Scalar | Sequence[Scalar]) -> list[Scalar]:
+def _valueFrames(value: Scalar | Sequence[Any]) -> list[Scalar]:
     if isinstance(value, Sequence) and not isinstance(value, str):
-        return list(value)
+        return [_keyframeEntry(item, prop="value")[0] for item in value]
     return [value]
+
+
+def _keyframeEntry(item: Any, *, prop: str) -> tuple[Scalar, float | None]:
+    """(value, offset) for a scalar or an object keyframe."""
+    if isinstance(item, Mapping):
+        if "value" not in item:
+            raise ValueError(f"animate[{prop!r}] keyframe object needs a 'value'")
+        rawOffset = item.get("offset", item.get("at"))
+        offset = None
+        if rawOffset is not None:
+            if not isinstance(rawOffset, (int, float)) or isinstance(rawOffset, bool):
+                raise ValueError(f"animate[{prop!r}] keyframe offset must be a number")
+            offset = float(rawOffset)
+            if not 0.0 <= offset <= 1.0:
+                raise ValueError(f"animate[{prop!r}] keyframe offset must be within 0..1")
+        return item["value"], offset
+    return item, None
 
 
 def _validateTarget(value: Any, *, prop: str) -> None:
     if _isKeyframeArray(value):
-        frames = list(value)
-        for item in frames:
-            _scalar(item, prop=prop)
+        for item in value:
+            frame, _offset = _keyframeEntry(item, prop=prop)
+            _scalar(frame, prop=prop)
         return
     _scalar(value, prop=prop)
 
@@ -88,14 +119,24 @@ def _shorthand(name: str, value: Scalar) -> str:
             return f"translateX({_length(value)})"
         case "y":
             return f"translateY({_length(value)})"
+        case "z":
+            return f"translateZ({_length(value)})"
         case "scale":
             return f"scale({value})"
         case "scaleX":
             return f"scaleX({value})"
         case "scaleY":
             return f"scaleY({value})"
+        case "scaleZ":
+            return f"scaleZ({value})"
         case "rotate":
             return f"rotate({_length(value, 'deg')})"
+        case "rotateX":
+            return f"rotateX({_length(value, 'deg')})"
+        case "rotateY":
+            return f"rotateY({_length(value, 'deg')})"
+        case "rotateZ":
+            return f"rotateZ({_length(value, 'deg')})"
         case "skewX":
             return f"skewX({_length(value, 'deg')})"
         case "skewY":
@@ -264,18 +305,49 @@ def _name(prop: str, payload: Any) -> str:
     return f"ruo-animate-{digest}"
 
 
-def _arrayKeyframes(prop: str, values: Sequence[Scalar]) -> Keyframes:
-    name = _name(prop, list(values))
-    count = len(values)
+def _arrayKeyframes(
+    prop: str, values: Sequence[Any], transition: Mapping[str, Any] | None = None
+) -> Keyframes:
+    """Keyframes from scalars, ``{value, offset}`` objects or ``times`` stops."""
+    entries = [_keyframeEntry(item, prop=prop) for item in values]
+    rawTimes = (transition or {}).get("times")
+    times: list[float] | None = None
+    if isinstance(rawTimes, Sequence) and not isinstance(rawTimes, str):
+        if len(rawTimes) != len(entries):
+            raise ValueError(f"animate[{prop!r}] 'times' must have one entry per keyframe")
+        try:
+            times = [float(item) for item in rawTimes]
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"animate[{prop!r}] 'times' must be numbers") from error
+        if any(not 0.0 <= item <= 1.0 for item in times):
+            raise ValueError(f"animate[{prop!r}] 'times' must be within 0..1")
+        if any(left > right for left, right in itertools.pairwise(times)):
+            raise ValueError(f"animate[{prop!r}] 'times' must be ascending")
+
+    count = len(entries)
+    offsets: list[float] = []
+    for index, (_value, offset) in enumerate(entries):
+        if times is not None:
+            offsets.append(times[index])
+        elif offset is not None:
+            offsets.append(offset)
+        else:
+            offsets.append(0.0 if count == 1 else index / (count - 1))
+    if offsets and offsets[0] > 0:
+        offsets[0] = 0.0
+    if offsets and offsets[-1] < 1:
+        offsets[-1] = 1.0
+
+    name = _name(
+        prop,
+        [[str(value), offset] for (value, _), offset in zip(entries, offsets, strict=True)],
+    )
     frames = [
-        Keyframe(
-            offset=0.0 if count == 1 else index / (count - 1),
-            declarations={prop: _scalar(value, prop=prop)},
-        )
-        for index, value in enumerate(values)
+        Keyframe(offset=offset, declarations={prop: _scalar(value, prop=prop)})
+        for (value, _entryOffset), offset in zip(entries, offsets, strict=True)
     ]
     if count == 1:
-        frames.append(Keyframe(offset=1.0, declarations={prop: _scalar(values[0], prop=prop)}))
+        frames.append(Keyframe(offset=1.0, declarations={prop: _scalar(entries[0][0], prop=prop)}))
     return Keyframes(name, tuple(frames))
 
 
@@ -321,6 +393,76 @@ def _springKeyframes(
     )
 
 
+def _transitionFor(transition: Mapping[str, Any], prop: str) -> dict[str, Any]:
+    """Merge a per-property transition (``transition={"opacity": {...}}``)."""
+    base = {name: value for name, value in transition.items() if not isinstance(value, Mapping)}
+    nested = transition.get(prop)
+    if nested is None:
+        for alias in (STYLE_ALIASES.get(prop, prop), prop):
+            if isinstance(transition.get(alias), Mapping):
+                nested = transition[alias]
+                break
+    if isinstance(nested, Mapping):
+        base.update(nested)
+    return base
+
+
+def _repeatCount(transition: Mapping[str, Any]) -> int | None:
+    raw = transition.get("repeat", 0)
+    if raw in ("infinite", "Infinity") or raw == float("inf"):
+        return None
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _withRepeatDelay(
+    keyframes: Keyframes, transition: Mapping[str, Any]
+) -> tuple[Keyframes, dict[str, Any]]:
+    """Expand finite repeats with a ``repeatDelay`` gap into one long timeline."""
+    repeat = _repeatCount(transition)
+    delay = _seconds(transition.get("repeatDelay"), 0.0)
+    duration = _duration(transition)
+    if repeat is None or repeat <= 0 or delay <= 0 or duration <= 0:
+        return keyframes, dict(transition)
+    total = repeat + 1
+    cycle = duration + delay
+    span = cycle * total
+    frames: list[Keyframe] = []
+    last = keyframes.frames[-1].declarations
+    for index in range(total):
+        base = index * cycle
+        for frame in keyframes.frames:
+            frames.append(Keyframe((base + frame.offset * duration) / span, frame.declarations))
+        if index < total - 1:
+            frames.append(Keyframe((base + duration) / span, last))
+    updated = dict(transition)
+    updated["duration"] = span
+    updated["repeat"] = 0
+    updated["repeatDelay"] = 0
+    updated.setdefault("fill", "both")
+    return Keyframes(f"{keyframes.name}-repeat", tuple(frames)), updated
+
+
+def _interactionTargets(mapping: Mapping[str, Any], base: Style) -> dict[str, Any]:
+    """Style fields of a while* gesture mapping, merging transform shorthands."""
+    targets: dict[str, Any] = {}
+    additions: list[str] = []
+    for rawName, value in mapping.items():
+        if not isinstance(rawName, str) or rawName == "transition":
+            continue
+        prop = STYLE_ALIASES.get(rawName, rawName)
+        if prop in _SHORTHAND_TRANSFORMS:
+            _scalar(value, prop=prop)
+            additions.append(_shorthand(prop, value))
+        elif prop in STYLE_FIELDS:
+            targets[prop] = value
+    if additions:
+        targets["transform"] = _joinTransform(base.transform, additions)
+    return targets
+
+
 def _startingValue(prop: str, target: Any, current: Any, initial: Mapping[str, Any]) -> Any:
     if prop in initial:
         return initial[prop]
@@ -341,10 +483,16 @@ def expandAnimate(
 ) -> tuple[dict[str, Any], GeneratedKeyframes]:
     """Expand ``animate`` into generated per-property atomic keyframes."""
     result = dict(props)
+    configTransition = result.pop("_motionConfigTransition", None)
+    configReduced = result.pop("_motionConfigReduced", None)
     rawAnimate = result.pop("animate", None)
     rawInitial = result.pop("initial", None)
     rawVariants = result.pop("variants", None)
     transition = _motionTransition(result)
+    if isinstance(configTransition, Mapping):
+        transition = {**configTransition, **transition}
+    if configReduced is not None:
+        reducedMotion = bool(configReduced)
     if rawAnimate is None:
         return result, []
 
@@ -384,14 +532,37 @@ def expandAnimate(
         raise TypeError("style must be a Style, a mapping, or None")
 
     targets: dict[str, Any] = {}
+    origins: dict[str, Any] = {}
     for rawName, value in rawAnimate.items():
         if not isinstance(rawName, str):
             raise ValueError("animate keys must be strings")
         prop = STYLE_ALIASES.get(rawName, rawName)
+        if prop == "transformPerspective":
+            _validateTarget(value, prop=prop)
+            targets["perspective"] = value
+            continue
+        if prop in ("originX", "originY", "originZ"):
+            _validateTarget(value, prop=prop)
+            if prop != "originZ":  # originZ only matters for 3D transforms
+                origins[prop] = value
+            continue
         if prop not in STYLE_FIELDS and prop not in _SHORTHAND_TRANSFORMS:
             raise ValueError(f"unsupported animate key {rawName!r}; expected a Ruo style field")
         _validateTarget(value, prop=prop)
         targets[prop] = value
+
+    if origins:
+        baseOrigin = targets.get("transformOrigin")
+        if not isinstance(baseOrigin, str):
+            baseOrigin = getattr(originalStyle, "transformOrigin", None)
+        tokens = str(baseOrigin or "50% 50%").split()
+        while len(tokens) < 2:
+            tokens.append("50%")
+        for index, name in ((0, "originX"), (1, "originY")):
+            if name in origins:
+                raw = origins[name]
+                tokens[index] = f"{raw}%" if isinstance(raw, (int, float)) else str(raw)
+        targets["transformOrigin"] = " ".join(tokens)
 
     shorthands: dict[str, Scalar] = {}
     for name in _SHORTHAND_TRANSFORMS:
@@ -433,10 +604,10 @@ def expandAnimate(
             ),
         }
 
-    arrayTargets: dict[str, list[Scalar]] = {}
+    arrayTargets: dict[str, Sequence[Any]] = {}
     for prop, value in targets.items():
         if _isKeyframeArray(value):
-            arrayTargets[prop] = _valueFrames(value)
+            arrayTargets[prop] = value
     scalarTargets = {prop: value for prop, value in targets.items() if prop not in arrayTargets}
     outputTargets = {
         prop: _valueFrames(value)[-1] if prop in arrayTargets else value
@@ -452,6 +623,33 @@ def expandAnimate(
     else:  # pragma: no cover
         outputStyle = style
     result["style"] = outputStyle
+
+    baseStyle = (
+        outputStyle
+        if isinstance(outputStyle, Style)
+        else Style(**{name: value for name, value in outputStyle.items() if name in STYLE_FIELDS})
+    )
+    for whileName, propName in (
+        ("whileHover", "_whileHoverStyle"),
+        ("whileTap", "_whileTapStyle"),
+        ("whileFocus", "_whileFocusStyle"),
+        ("whileDrag", "_whileDragStyle"),
+    ):
+        rawWhile = result.pop(whileName, None)
+        if rawWhile is None:
+            continue
+        whileMapping: dict[str, Any]
+        if isinstance(rawWhile, str) or (
+            _isKeyframeArray(rawWhile) and all(isinstance(item, str) for item in rawWhile)
+        ):
+            whileMapping, _ = _resolveVariant(rawWhile, variants)
+        elif isinstance(rawWhile, Mapping):
+            whileMapping = dict(rawWhile)
+        else:
+            raise ValueError(f"{whileName} must be a mapping or a variant name")
+        interaction = _interactionTargets(whileMapping, baseStyle)
+        if interaction:
+            result[propName] = replaceStyle(baseStyle, **interaction)
 
     if reducedMotion or not keyframesSupported or not targets:
         return result, []
@@ -473,11 +671,19 @@ def expandAnimate(
                 continue
         simpleTargets[prop] = target
 
-    if simpleTargets:
-        name = _name("multi", simpleTargets)
+    groups: dict[tuple[tuple[str, str], ...], tuple[dict[str, Any], dict[str, Any]]] = {}
+    for prop, target in simpleTargets.items():
+        propTransition = _transitionFor(transition, prop)
+        signature = tuple(sorted((key, str(value)) for key, value in propTransition.items()))
+        if signature not in groups:
+            groups[signature] = (propTransition, {})
+        groups[signature][1][prop] = target
+
+    for groupTransition, groupTargets in groups.values():
+        name = _name("multi", groupTargets)
         fromDeclarations: dict[str, str] = {}
         toDeclarations: dict[str, str] = {}
-        for prop, target in simpleTargets.items():
+        for prop, target in groupTargets.items():
             currentValue = getattr(currentStyle, prop, None) if currentStyle is not None else None
             startValue = _startingValue(
                 prop, target, currentValue, initialMapping if mounted else {}
@@ -491,18 +697,23 @@ def expandAnimate(
                 Keyframe(offset=1.0, declarations=toDeclarations),
             ),
         )
-        generated.append((name, keyframes))
-        animationNames.append(_animationValue(name, transition))
+        keyframes, groupTransition = _withRepeatDelay(keyframes, groupTransition)
+        generated.append((keyframes.name, keyframes))
+        animationNames.append(_animationValue(keyframes.name, groupTransition))
 
     for prop, values in arrayTargets.items():
-        keyframes = _arrayKeyframes(prop, values)
+        propTransition = _transitionFor(transition, prop)
+        keyframes = _arrayKeyframes(prop, values, propTransition)
+        keyframes, propTransition = _withRepeatDelay(keyframes, propTransition)
         generated.append((keyframes.name, keyframes))
-        animationNames.append(_animationValue(keyframes.name, transition))
+        animationNames.append(_animationValue(keyframes.name, propTransition))
 
     for prop, start, end in springTargets:
-        keyframes = _springKeyframes(prop, start, end, transition)
+        propTransition = _transitionFor(transition, prop)
+        keyframes = _springKeyframes(prop, start, end, propTransition)
+        keyframes, propTransition = _withRepeatDelay(keyframes, propTransition)
         generated.append((keyframes.name, keyframes))
-        animationNames.append(_animationValue(keyframes.name, transition, springSampled=True))
+        animationNames.append(_animationValue(keyframes.name, propTransition, springSampled=True))
 
     if animationNames:
         animationValue = ", ".join(animationNames)
@@ -534,3 +745,33 @@ m = motion
 def motionComponent(component: Any) -> Any:
     """Return *component*; custom components must accept and forward motion props."""
     return component
+
+
+def _withMotionConfig(value: Any, transition: Any, reducedMotion: Any) -> Any:
+    if isinstance(value, Element):
+        props = dict(value.props)
+        if transition is not None:
+            props.setdefault("_motionConfigTransition", transition)
+        if reducedMotion is not None:
+            props.setdefault("_motionConfigReduced", reducedMotion)
+        return Element(
+            value.type,
+            props,
+            _withMotionConfig(value.children, transition, reducedMotion),
+        )
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return [_withMotionConfig(item, transition, reducedMotion) for item in value]
+    return value
+
+
+def MotionConfig(
+    children: Any = (),
+    transition: Mapping[str, Any] | None = None,
+    reducedMotion: bool | str | None = None,
+) -> Any:
+    """Provide default motion ``transition`` / ``reducedMotion`` to a subtree."""
+    return _withMotionConfig(
+        children,
+        dict(transition) if isinstance(transition, Mapping) else transition,
+        reducedMotion,
+    )

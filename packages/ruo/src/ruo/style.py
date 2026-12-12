@@ -79,7 +79,7 @@ Align = Literal[
     "self-end",
     "normal",
 ]
-CornerShape = Literal["round", "squircle"]
+CornerShape = Literal["round", "squircle", "square", "bevel", "scoop", "notch"]
 Overflow = Literal["visible", "hidden", "scroll", "auto", "clip"]
 TextAlign = Literal["left", "center", "right", "justify", "start", "end"]
 Cursor = Literal[
@@ -164,7 +164,13 @@ class Style:
     backgroundImage: str | None = None
     color: str | None = None
     borderRadius: LengthInput = None
-    cornerShape: CornerShape | None = None
+    # Per-corner radius; CSS accepts one value or two (horizontal / vertical).
+    borderTopLeftRadius: LengthInput = None
+    borderTopRightRadius: LengthInput = None
+    borderBottomRightRadius: LengthInput = None
+    borderBottomLeftRadius: LengthInput = None
+    # CSS corner-shape shorthand: 1-4 keyword or superellipse() values.
+    cornerShape: CornerShape | str | None = None
     borderWidth: LengthInput = None
     borderColor: str | None = None
     borderTopWidth: LengthInput = None
@@ -176,6 +182,14 @@ class Style:
     borderBottomColor: str | None = None
     borderLeftColor: str | None = None
     borderStyle: str | None = None
+    borderTopStyle: str | None = None
+    borderRightStyle: str | None = None
+    borderBottomStyle: str | None = None
+    borderLeftStyle: str | None = None
+    borderImage: str | None = None
+    # Where the border sits relative to the element edge. CSS borders are
+    # "inset"; "center" and "outset" mimic Figma-style strokes.
+    borderAlign: Literal["inset", "center", "outset"] | None = None
     opacity: float | None = None
     backdropBlur: float | None = None
     backdropFilter: str | None = None
@@ -226,12 +240,54 @@ class Style:
     # transforms / motion / interaction (accepted for web/RN compatibility)
     transform: str | list[Any] | None = None
     transformOrigin: str | None = None
+    perspective: LengthInput = None
+    perspectiveOrigin: str | None = None
+    transformStyle: Literal["flat", "preserve-3d"] | None = None
+    backfaceVisibility: Literal["visible", "hidden"] | None = None
+    offsetPath: str | None = None
+    offsetDistance: LengthInput = None
+    offsetRotate: str | None = None
+    offsetAnchor: str | None = None
+    offsetPosition: str | None = None
+    offset: str | None = None
     transition: str | None = None
     transitionProperty: str | None = None
     transitionDuration: str | int | float | None = None
     transitionTimingFunction: str | None = None
     transitionDelay: str | int | float | None = None
+    transitionBehavior: str | None = None
     animation: str | None = None
+    animationName: str | None = None
+    animationDuration: str | int | float | None = None
+    animationTimingFunction: str | None = None
+    animationDelay: str | int | float | None = None
+    animationIterationCount: str | int | float | None = None
+    animationDirection: str | None = None
+    animationFillMode: str | None = None
+    animationPlayState: str | None = None
+    animationComposition: str | None = None
+    animationTimeline: str | None = None
+    animationRangeStart: str | None = None
+    animationRangeEnd: str | None = None
+    animationRange: str | None = None
+
+    # text flow / tables / columns / logical direction
+    direction: Literal["ltr", "rtl"] | None = None
+    writingMode: str | None = None
+    float: Literal["left", "right", "none"] | None = None
+    clear: Literal["left", "right", "both", "none"] | None = None
+    verticalAlign: str | None = None
+    columnCount: int | None = None
+    columnWidth: LengthInput = None
+    columnRule: str | None = None
+    columnSpan: str | None = None
+    tableLayout: str | None = None
+    borderCollapse: str | None = None
+    borderSpacing: LengthInput = None
+    captionSide: str | None = None
+    listStyleType: str | None = None
+    listStylePosition: str | None = None
+    listStyleImage: str | None = None
 
     # responsive / container queries (accepted; layout support can be added later)
     containerType: Literal["normal", "size", "inline-size"] | str | None = None
@@ -372,6 +428,17 @@ class StyleSheet:
     classes: Mapping[str, Style]
     rules: tuple[Any, ...] = ()
     keyframes: Mapping[str, Any] = field(default_factory=dict)
+    # Parsed at-rule metadata (@property, @font-face, @page, ...).
+    properties: Mapping[str, Any] = field(default_factory=dict)
+    fontFaces: tuple[Any, ...] = ()
+    pages: tuple[Any, ...] = ()
+    counterStyles: Mapping[str, Any] = field(default_factory=dict)
+    startingRules: tuple[Any, ...] = ()
+    imports: tuple[str, ...] = ()
+    viewTransitions: tuple[Any, ...] = ()
+    scrollTimelines: Mapping[str, Any] = field(default_factory=dict)
+    viewTimelines: Mapping[str, Any] = field(default_factory=dict)
+    positionTries: Mapping[str, Any] = field(default_factory=dict)
 
     def resolve(self, className: str | None) -> Style:
         """Merge the classes of *className* in order."""

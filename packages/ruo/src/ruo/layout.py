@@ -19,6 +19,7 @@ from ruo.style import (
     Percent,
     Style,
     Theme,
+    replaceStyle,
 )
 
 __all__ = ["Box", "Frame", "MeasureText", "Size", "layout", "layoutSubtree"]
@@ -899,6 +900,12 @@ class _Engine:
             and box.style.flexWrap in ("wrap", "wrap-reverse")
         ):
             return self._columnWrap(box, items, x, y, contentW, contentH, mainGap, crossGap)
+        if box.style.display == "block" and any(
+            child.style.float in ("left", "right") for child in items
+        ):
+            return self._columnWithFloats(box, items, x, y, contentW, contentH, mainGap)
+        if box.style.display == "block" and (box.style.columnCount or box.style.columnWidth):
+            return self._multiColumn(box, items, x, y, contentW, contentH, crossGap)
         align = (
             "stretch"
             if box.style.display == "block"
@@ -1019,6 +1026,176 @@ class _Engine:
                 if delta:
                     self._translateBox(child, 0, delta)
         return maxRight, contentH if contentH is not None else total
+
+    def _columnWithFloats(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        mainGap: float,
+    ) -> tuple[float, float]:
+        """Block flow with left/right floats and ``clear``.
+
+        Floats are taken out of normal flow and stack on their side; following
+        block boxes are narrowed and shifted next to them until the floats'
+        bottom edge is passed. This is a simplified CSS float model: no line
+        boxes, shape-outside or float wrapping across text lines.
+        """
+        floats: list[tuple[str, Frame]] = []
+        cursor = y
+        maxRight = 0.0
+        for child in items:
+            side = child.style.float
+            marginT, marginR, marginB, marginL = self._edges(child.style, "margin", contentW)
+            if side in ("left", "right"):
+                width = self._resolveBoxSize(child.style.width, child, contentW)
+                if width is None:
+                    width = self._intrinsicWidth(child, contentW)
+                width = max(min(width, contentW - marginL - marginR), 0.0)
+                top = cursor
+                sameSide = [
+                    frame
+                    for floatSide, frame in floats
+                    if floatSide == side and frame.y + frame.height > top
+                ]
+                if sameSide:
+                    top = max(frame.y + frame.height for frame in sameSide)
+                leftOffset = sum(
+                    frame.width
+                    for floatSide, frame in floats
+                    if floatSide == "left" and frame.y + frame.height > top
+                )
+                rightOffset = sum(
+                    frame.width
+                    for floatSide, frame in floats
+                    if floatSide == "right" and frame.y + frame.height > top
+                )
+                floatX = (
+                    x + leftOffset + marginL
+                    if side == "left"
+                    else x + contentW - width - rightOffset - marginR
+                )
+                size = self._box(
+                    child,
+                    floatX,
+                    top + marginT,
+                    width,
+                    None,
+                    contentW,
+                    contentH or 0.0,
+                )
+                floats.append(
+                    (side, Frame(floatX, top + marginT, size.width, size.height + marginB))
+                )
+                maxRight = max(maxRight, floatX + size.width + marginR)
+                continue
+
+            clear = child.style.clear
+            if clear in ("left", "both"):
+                bottoms = [
+                    frame.y + frame.height for floatSide, frame in floats if floatSide == "left"
+                ]
+                if bottoms:
+                    cursor = max(cursor, max(bottoms))
+            if clear in ("right", "both"):
+                bottoms = [
+                    frame.y + frame.height for floatSide, frame in floats if floatSide == "right"
+                ]
+                if bottoms:
+                    cursor = max(cursor, max(bottoms))
+
+            active = [
+                (floatSide, frame)
+                for floatSide, frame in floats
+                if frame.y <= cursor < frame.y + frame.height
+            ]
+            leftWidth = sum(frame.width for floatSide, frame in active if floatSide == "left")
+            rightWidth = sum(frame.width for floatSide, frame in active if floatSide == "right")
+            available = max(contentW - leftWidth - rightWidth, 0.0)
+            explicit = self._resolveBoxSize(child.style.width, child, contentW)
+            width = (
+                min(explicit, max(available - marginL - marginR, 0.0))
+                if explicit is not None
+                else max(available - marginL - marginR, 0.0)
+            )
+            size = self._box(
+                child,
+                x + leftWidth + marginL,
+                cursor + marginT,
+                width,
+                None,
+                contentW,
+                contentH or 0.0,
+            )
+            cursor += marginT + size.height + marginB + mainGap
+            maxRight = max(maxRight, leftWidth + marginL + size.width + marginR)
+
+        floatBottom = max((frame.y + frame.height for _side, frame in floats), default=y)
+        totalHeight = max(cursor - mainGap, floatBottom) - y
+        return maxRight, totalHeight
+
+    def _multiColumn(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        gap: float,
+    ) -> tuple[float, float]:
+        """CSS multi-column layout: balance items across columns."""
+        count = int(box.style.columnCount or 0)
+        columnWidth = self._len(box.style.columnWidth, contentW) if box.style.columnWidth else None
+        if count <= 0 and columnWidth:
+            count = max(int((contentW + gap) // (columnWidth + gap)), 1)
+        count = max(count, 1)
+        if count == 1:
+            return self._column(box, items, x, y, contentW, contentH, 0.0, gap)
+        width = max((contentW - gap * (count - 1)) / count, 0.0)
+
+        heights: list[float] = []
+        for child in items:
+            children = [child]
+            measured = self._column(
+                Box(style=replaceStyle(box.style, columnCount=None, columnWidth=None)),
+                children,
+                0,
+                0,
+                width,
+                None,
+                0.0,
+                gap,
+            )[1]
+            heights.append(measured)
+        total = sum(heights)
+        target = total / count
+        columns: list[list[int]] = []
+        current: list[int] = []
+        used = 0.0
+        for index, height in enumerate(heights):
+            current.append(index)
+            used += height
+            if used >= target and len(columns) < count - 1:
+                columns.append(current)
+                current = []
+                used = 0.0
+        if current:
+            columns.append(current)
+
+        tallest = 0.0
+        for columnIndex, indexes in enumerate(columns):
+            columnX = x + columnIndex * (width + gap)
+            cursor = y
+            for itemIndex in indexes:
+                child = items[itemIndex]
+                size = self._box(child, columnX, cursor, width, None, width, contentH or 0.0)
+                cursor += size.height
+            tallest = max(tallest, cursor - y)
+        return contentW, tallest
 
     def _columnWrap(
         self,

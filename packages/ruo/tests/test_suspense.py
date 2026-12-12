@@ -181,6 +181,40 @@ def test_suspense_mode_on_resolve_on_exit_complete_and_propagate() -> None:
     assert "should not appear" not in repr(toDict(container))
 
 
+def test_hidden_child_re_render_does_not_leak_through_fallback() -> None:
+    from ruo import createSignal
+
+    release = threading.Event()
+    trigger = createSignal(0)
+
+    @component
+    async def Slow() -> Element:
+        while not release.is_set():
+            await asyncio.sleep(0.001)
+        return Text(children=["async ready"])
+
+    @component
+    def Child() -> Element:
+        _ = trigger.value
+        return Text(children=["child output"])
+
+    root, container = makeRoot()
+    root.post = lambda callback: None
+    root.render(
+        Suspense(
+            fallback=Text(children=["loading"]),
+            children=[Child(), el(Slow)],
+        )
+    )
+    assert "loading" in repr(toDict(container))
+    assert "child output" not in repr(toDict(container))
+
+    trigger.set(1)
+    output = repr(toDict(container))
+    assert "loading" in output
+    assert "child output" not in output
+
+
 def test_suspense_retained_mode_keeps_previous_output_while_pending() -> None:
     @component
     async def Slow() -> Element:
