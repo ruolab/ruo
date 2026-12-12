@@ -14,7 +14,7 @@ from typing import Any
 from ruo.element import Element, HostComponent
 from ruo.style import Style
 
-__all__ = ["DevTools", "ErrorOverlay", "codeFrame", "errorLocation", "nodeRows"]
+__all__ = ["DevBar", "DevTools", "ErrorOverlay", "codeFrame", "errorLocation", "nodeRows"]
 
 View = HostComponent("View")
 Text = HostComponent("Text")
@@ -22,6 +22,7 @@ Text = HostComponent("Text")
 _LOCATION = re.compile(r'File "([^"]+)", line (\d+)')
 
 _MONO = "monospace"
+_ACCENT = "#7C5CFF"
 _BACKGROUND = "#09090B"
 _CARD = "#18181B"
 _BORDER = "#27272A"
@@ -225,6 +226,104 @@ def DevTools(node: Any, rows: Iterable[tuple[int, str, str, Any]] | None = None)
                     ],
                 )
                 for depth, kind, summary, item in entries
+            ],
+        ],
+    )
+
+
+def _keycap(label: str, hint: str) -> Element:
+    return View(
+        style=Style(flexDirection="row", alignItems="center", gap=4),
+        children=[
+            View(
+                style=Style(
+                    minWidth=18,
+                    height=18,
+                    paddingHorizontal=4,
+                    borderRadius=4,
+                    backgroundColor="#27272A",
+                    display="flex",
+                    alignItems="center",
+                    justifyContent="center",
+                ),
+                children=[
+                    Text(
+                        children=[label],
+                        style=Style(color="#FAFAFA", fontSize=11, fontFamily=_MONO),
+                    )
+                ],
+            ),
+            Text(children=[hint], style=Style(color=_DIM, fontSize=11)),
+        ],
+    )
+
+
+def DevBar(
+    onReload: Any = None,
+    onSelect: Any = None,
+    onInspector: Any = None,
+    onQuit: Any = None,
+    selecting: bool = False,
+    message: str = "",
+) -> Element:
+    """A compact development pill: the Ruo mark and the available actions.
+
+    Unlike Next.js' floating badge, it is a dark pill with the accent color,
+    a one-line status and pressable key hints.
+    """
+    actions: list[tuple[str, str, Any]] = [
+        ("r", "reload", onReload),
+        ("s", "select" if not selecting else "select on", onSelect),
+        ("d", "devtools", onInspector),
+        ("q", "quit", onQuit),
+    ]
+    return View(
+        style=Style(
+            position="absolute",
+            left=12,
+            bottom=12,
+            flexDirection="row",
+            alignItems="center",
+            gap=10,
+            paddingVertical=6,
+            paddingHorizontal=10,
+            borderRadius=999,
+            backgroundColor="#18181BF2",
+            borderWidth=1,
+            borderColor="#3F3F46",
+            boxShadow="0 6px 18px #00000066",
+            zIndex=9999,
+        ),
+        children=[
+            View(
+                style=Style(
+                    width=16,
+                    height=16,
+                    borderRadius=4,
+                    backgroundColor=_ACCENT,
+                    display="flex",
+                    alignItems="center",
+                    justifyContent="center",
+                ),
+                children=[
+                    Text(
+                        children=["R"],
+                        style=Style(color="#FFFFFF", fontSize=10, fontWeight="bold"),
+                    )
+                ],
+            ),
+            Text(
+                children=[message or "Ruo"],
+                style=Style(color="#FAFAFA", fontSize=11, maxWidth=380),
+            ),
+            *[
+                View(
+                    onPress=handler if callable(handler) else None,
+                    style=Style(cursor="pointer" if callable(handler) else None),
+                    children=[_keycap(key, label)],
+                )
+                for key, label, handler in actions
+                if callable(handler)
             ],
         ],
     )
