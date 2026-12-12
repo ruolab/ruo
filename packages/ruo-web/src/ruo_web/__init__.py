@@ -40,6 +40,19 @@ class WebNode:
     parent: WebNode | None = field(default=None, repr=False)
 
 
+# Ruo logical shorthands that are not CSS property names as-is.
+_CSS_NAMES = {
+    "marginHorizontal": "margin-inline",
+    "marginVertical": "margin-block",
+    "marginStart": "margin-inline-start",
+    "marginEnd": "margin-inline-end",
+    "paddingHorizontal": "padding-inline",
+    "paddingVertical": "padding-block",
+    "paddingStart": "padding-inline-start",
+    "paddingEnd": "padding-inline-end",
+}
+
+
 # CSS properties whose values are plain numbers, never lengths.
 _UNITLESS = {
     "aspect-ratio",
@@ -79,6 +92,9 @@ def _styleToCss(style: Style) -> dict[str, Any]:
             continue
         if name in {"overflowX", "overflowY"}:
             css[f"overflow-{name[-1].lower()}"] = value
+            continue
+        if name in _CSS_NAMES:
+            css[_CSS_NAMES[name]] = _cssValue(_CSS_NAMES[name], value)
             continue
         prop = "".join("-" + char.lower() if char.isupper() else char for char in name)
         css[prop] = _cssValue(prop, value)
