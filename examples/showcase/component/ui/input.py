@@ -8,7 +8,6 @@ from ruo import Element, TextInput, component
 from utils.cn import cn
 
 
-@component
 def Input(
     value: str = "",
     onChange: Callable[[str], None] | None = None,

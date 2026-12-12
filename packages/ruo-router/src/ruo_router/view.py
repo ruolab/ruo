@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import cast
 
 from ruo import Element, Text, useEffect, useState
+from ruo.element import el
 from ruo_router.router import Router
 
 __all__ = ["RouterView", "usePathname"]
@@ -28,7 +29,7 @@ def RouterView(router: Router) -> Element:
     match = router.match(pathname)
     if match is None:
         return Text(children=[f"Not found: {pathname}"])
-    element = match.route.component(router=router, params=match.params, key=pathname)
+    element = el(match.route.component, router=router, params=match.params, key=pathname)
     for layout in reversed(match.route.layouts):
-        element = layout(router=router, children=(element,))
+        element = el(layout, router=router, children=(element,))
     return element

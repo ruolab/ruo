@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from ruo import StyleSheet, View
+from ruo.element import el
 from ruo.css import stylesheetFromCss
 from ruo_lang.import_hook import install
 from ruo_skia.gsk import run
@@ -23,7 +24,7 @@ def app():
 
     return View(
         className="showcase-root",
-        children=[Dashboard(), ComponentGallery()],
+        children=[el(Dashboard), el(ComponentGallery)],
     )
 
 

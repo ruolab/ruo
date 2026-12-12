@@ -18,7 +18,6 @@ SCREEN = """
 from ruo import Text, component
 
 
-@component
 def Screen(params, router):
     return Text(children=["hello"])
 """
@@ -134,7 +133,6 @@ from ruo import Text, component, useState
 bump = None
 
 
-@component
 def Screen(params, router):
     global bump
     count, setCount = useState(0)

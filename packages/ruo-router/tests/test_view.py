@@ -14,7 +14,6 @@ HOME = """
 from ruo import Text, component
 
 
-@component
 def Screen(params, router):
     return Text(children=["home"])
 """
@@ -23,7 +22,6 @@ ABOUT = """
 from ruo import Text, component
 
 
-@component
 def Screen(params, router):
     return Text(children=["about"])
 """
@@ -32,7 +30,6 @@ POST = """
 from ruo import Text, component
 
 
-@component
 def Screen(params, router):
     return Text(children=[f"post {params['id']}"])
 """
@@ -41,7 +38,6 @@ LAYOUT = """
 from ruo import View, component
 
 
-@component
 def Layout(children, router):
     return View(children=children)
 """

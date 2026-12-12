@@ -9,7 +9,6 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Card(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -23,7 +22,6 @@ def Card(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def CardHeader(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("flex flex-col gap-2 px-4", className)}>
@@ -32,26 +30,21 @@ def CardHeader(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def CardTitle(children: Any, className: str = "") -> Element:
     return <View className={cn("font-semibold leading-none", className)}>{renderChildren(children)}</View>
 
 
-@component
 def CardDescription(children: Any, className: str = "") -> Element:
     return <View className={cn("text-sm text-muted-foreground", className)}>{renderChildren(children)}</View>
 
 
-@component
 def CardAction(children: Any, className: str = "") -> Element:
     return <View className={cn("flex items-center justify-end", className)}>{renderChildren(children)}</View>
 
 
-@component
 def CardContent(children: Any, className: str = "") -> Element:
     return <View className={cn("px-4", className)}>{renderChildren(children)}</View>
 
 
-@component
 def CardFooter(children: Any, className: str = "") -> Element:
     return <View className={cn("flex items-center px-4", className)}>{renderChildren(children)}</View>

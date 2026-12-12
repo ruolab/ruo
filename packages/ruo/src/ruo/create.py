@@ -52,18 +52,16 @@ __pycache__/
 tmp/
 """,
     "app/_layout.py": """\
-from ruo import View, component
+from ruo import View
 
 
-@component
 def Layout(children, router):
     return <View style={{"padding": 16}}>{children}</View>
 """,
     "app/index.py": """\
-from ruo import Text, View, component
+from ruo import Text, View
 
 
-@component
 def Screen(router, params):
     def openAbout():
         router.push("/about")
@@ -81,10 +79,9 @@ def Screen(router, params):
     )
 """,
     "app/about.py": """\
-from ruo import Text, View, component
+from ruo import Text, View
 
 
-@component
 def Screen(router, params):
     def goBack():
         router.back()

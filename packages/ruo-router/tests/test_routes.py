@@ -12,7 +12,6 @@ SCREEN = """
 from ruo import Text, component
 
 
-@component
 def Screen(params, router):
     return Text(children=["screen"])
 """
@@ -21,7 +20,6 @@ LAYOUT = """
 from ruo import View, component
 
 
-@component
 def Layout(children, router):
     return View(children=children)
 """
@@ -136,7 +134,6 @@ def test_jsx_route_files(tmp_path: Path) -> None:
 from ruo import Text, component
 
 
-@component
 def Screen():
     return <Text>Hello</Text>
 """

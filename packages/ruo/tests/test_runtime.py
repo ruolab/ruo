@@ -11,7 +11,6 @@ from ruo import (
     Root,
     Text,
     View,
-    component,
     createSignal,
     useEffect,
     useSignal,
@@ -86,7 +85,6 @@ def test_key_is_not_forwarded_to_the_backend() -> None:
 def test_state_re_renders() -> None:
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         count, setCount = useState(0)
         setter.append(setCount)
@@ -104,14 +102,12 @@ def test_state_update_only_re_renders_the_owner() -> None:
     renders = {"a": 0, "b": 0}
     setters: dict[str, Callable[[int], None]] = {}
 
-    @component
     def A() -> Element:
         renders["a"] += 1
         value, setValue = useState(0)
         setters["a"] = setValue
         return Text(children=[f"a: {value}"])
 
-    @component
     def B() -> Element:
         renders["b"] += 1
         value, setValue = useState(0)
@@ -133,7 +129,6 @@ def test_batch_coalesces_updates_into_one_render() -> None:
     renders = 0
     setters: list[Callable[[int], None]] = []
 
-    @component
     def Pair() -> Element:
         nonlocal renders
         renders += 1
@@ -157,7 +152,6 @@ def test_batch_coalesces_updates_into_one_render() -> None:
 def test_setter_after_unmount_is_ignored() -> None:
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         value, setValue = useState(0)
         setter.append(setValue)
@@ -175,12 +169,10 @@ def test_signal_only_re_renders_its_readers() -> None:
     renders = {"reader": 0, "other": 0}
     count = createSignal(0)
 
-    @component
     def Reader() -> Element:
         renders["reader"] += 1
         return Text(children=[f"count: {count.value}"])
 
-    @component
     def Other() -> Element:
         renders["other"] += 1
         return Text(children=["other"])
@@ -201,7 +193,6 @@ def test_use_signal_persists_across_renders() -> None:
     seen: list[int] = []
     signal: list[Any] = []
 
-    @component
     def Counter() -> Element:
         count = useSignal(0)
         signal.append(count)
@@ -221,7 +212,6 @@ def test_effect_runs_after_commit_and_cleans_up() -> None:
     events: list[tuple[str, int]] = []
     setter: list[Callable[[int], None]] = []
 
-    @component
     def App() -> Element:
         count, setCount = useState(0)
         setter.append(setCount)
@@ -294,7 +284,6 @@ def test_explicit_child_style_wins_over_inheritance() -> None:
 
 
 def test_inheritance_crosses_component_boundaries() -> None:
-    @component
     def Label() -> Element:
         return Text(children=["hi"])
 
@@ -312,7 +301,6 @@ def test_host_scheduler_defers_updates_until_flush() -> None:
     renders = 0
     setters: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         nonlocal renders
         renders += 1
@@ -396,7 +384,6 @@ def test_async_component_resolves_through_post() -> None:
     import asyncio
     import time
 
-    @component
     async def Slow() -> Element:
         await asyncio.sleep(0)
         return Text(children=["ready"])
@@ -419,7 +406,6 @@ def test_async_component_resolves_through_post() -> None:
 
 
 def test_async_component_resolves_inline_without_post() -> None:
-    @component
     async def Immediate() -> Element:
         return Text(children=["now"])
 

@@ -163,7 +163,7 @@ def _componentFrom(path: Path, load: Callable[[Path], ModuleType], preferred: st
     module = load(path)
     for name in (preferred, "default"):
         value = getattr(module, name, None)
-        if isinstance(value, Component):
+        if isinstance(value, Component) or callable(value):
             return value
     raise ValueError(f"{path} must define a {preferred} component")
 

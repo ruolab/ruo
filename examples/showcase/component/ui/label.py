@@ -9,7 +9,6 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Label(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("text-sm font-medium", className)}>

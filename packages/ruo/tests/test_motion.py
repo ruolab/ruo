@@ -6,9 +6,8 @@ from typing import Any
 
 import pytest
 
-from ruo import Root, Style, Text, View
-from ruo.css import Keyframes
-from ruo.element import el
+from ruo import Element, Root, Style, Text, View, component, m, motion, motionComponent, useReducedMotion
+from ruo.css import Environment, Keyframes
 from ruo_test import HeadlessBackend, Node
 
 
@@ -112,6 +111,155 @@ def test_animate_names_change_only_when_targets_change() -> None:
     assert len(backend.keyframes) == 2
 
 
+def test_transform_shorthands_are_atomic_motion_props() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["motion"],
+            style=Style(transform="rotate(5deg)"),
+            animate={
+                "x": 10,
+                "y": "50%",
+                "scale": 1.1,
+                "scaleX": 0.9,
+                "scaleY": 0.8,
+                "rotate": 45,
+                "skewX": 5,
+                "skewY": -5,
+            },
+            initial={
+                "x": 0,
+                "y": 0,
+                "scale": 1,
+                "scaleX": 1,
+                "scaleY": 1,
+                "rotate": 0,
+                "skewX": 0,
+                "skewY": 0,
+            },
+        )
+    )
+    transform = renderedStyle(container).transform
+    assert isinstance(transform, str)
+    assert transform.startswith("rotate(5deg) translateX(10px)")
+    assert "translateY(50%)" in transform
+    assert "scale(1.1)" in transform
+    assert "scaleX(0.9)" in transform
+    assert "scaleY(0.8)" in transform
+    assert "rotate(45deg)" in transform
+    assert "skewX(5deg)" in transform
+    assert "skewY(-5deg)" in transform
+
+
+def test_keyframes_arrays_per_property() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        Text(children=["x"], animate={"opacity": [0, 1, 0.5], "color": ["#000000", "#FFFFFF"]})
+    )
+    style = renderedStyle(container)
+    assert style.opacity == 0.5
+    assert style.color == "#FFFFFF"
+
+    generated = [
+        keyframes
+        for keyframes in backend.keyframes.values()
+        if keyframes.frames[0].declarations.keys() == {"opacity"}
+    ]
+    assert generated
+    opacityFrames = generated[0].frames
+    assert [frame.declarations["opacity"] for frame in opacityFrames] == ["0", "1", "0.5"]
+    assert [frame.offset for frame in opacityFrames] == [0.0, 0.5, 1.0]
+
+
+def test_motion_transition_and_motion_transition_alias() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 1},
+            transition={
+                "duration": 0.4,
+                "ease": "easeOut",
+                "delay": 0.1,
+                "repeat": 2,
+                "repeatType": "mirror",
+            },
+        )
+    )
+    style = renderedStyle(container)
+    assert style.animation is not None
+    assert "0.4s ease-out 0.1s 3 alternate both" in style.animation
+
+    root.render(
+        Text(
+            children=["x"],
+            animate={"opacity": 0},
+            motionTransition={"duration": "300ms"},
+        )
+    )
+    style = renderedStyle(container)
+    assert style.animation is not None
+    assert "0.3s ease both" in style.animation
+
+
+def test_spring_transition_generates_sampled_keyframes() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.render(
+        Text(
+            children=["x"],
+            style=Style(opacity=1),
+            animate={"opacity": 1},
+            initial={"opacity": 0},
+            transition={"type": "spring", "duration": 0.5, "stiffness": 120, "damping": 12},
+        )
+    )
+    style = renderedStyle(container)
+    assert style.animation is not None
+    assert "0.5s linear both" in style.animation
+    name = style.animation.split(" ", 1)[0]
+    keyframes = backend.keyframes[name]
+    assert len(keyframes.frames) == 61
+    assert keyframes.frames[0].declarations == {"opacity": "0.0"}
+    assert keyframes.frames[-1].declarations == {"opacity": "1.0"}
+
+
+def test_variants_select_animate_initial_and_transition() -> None:
+    root, container = makeRoot()
+    root.render(
+        Text(
+            children=["x"],
+            variants={
+                "hidden": {"opacity": 0, "x": -10},
+                "visible": {
+                    "opacity": 1,
+                    "x": 0,
+                    "transition": {"duration": 0.4},
+                },
+            },
+            initial="hidden",
+            animate="visible",
+        )
+    )
+    style = renderedStyle(container)
+    assert style.opacity == 1
+    assert style.transform == "translateX(0px)"
+
+
+def test_reduced_motion_skips_generated_animation_but_applies_final_style() -> None:
+    backend = KeyframesBackend()
+    root, container = makeRoot(backend)
+    root.environment = Environment(reducedMotion=True)
+    root.render(Text(children=["x"], animate={"opacity": 1, "x": 10}, initial={"opacity": 0}))
+    style = renderedStyle(container)
+    assert style.opacity == 1
+    assert style.transform == "translateX(10px)"
+    assert style.animation is None
+    assert backend.keyframes == {}
+
+
 def test_animate_rejects_unknown_keys_and_bad_values() -> None:
     root, _ = makeRoot()
     with pytest.raises(ValueError, match="unsupported animate key 'definitely-not-a-style'"):
@@ -129,11 +277,12 @@ def test_animate_works_on_any_host_component_not_only_text() -> None:
 
 
 def test_developer_component_accepts_and_forwards_animate() -> None:
+    @component
     def Card(
         animate: dict[str, object] | None = None,
         initial: dict[str, object] | None = None,
         children: list[object] | None = None,
-    ) -> object:
+    ) -> Element:
         return View(
             animate=animate,
             initial=initial,
@@ -142,8 +291,7 @@ def test_developer_component_accepts_and_forwards_animate() -> None:
 
     root, container = makeRoot()
     root.render(
-        el(
-            Card,
+        Card(
             animate={"opacity": 1},
             initial={"opacity": 0},
             children=[Text(children=["x"])],
