@@ -100,12 +100,19 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
     }
     if isinstance(style, Style):
         css = _styleToCss(style)
-        if node.kind not in ("Text", "Input"):
+        if node.kind == "Text":
+            # Ruo keeps the text as written and uses a 1.4 line box.
+            css.setdefault("white-space", "pre-wrap")
+            css.setdefault("line-height", 1.4)
+        elif node.kind in ("Input", "TextInput"):
+            css.setdefault("line-height", 1.4)
+        else:
             # Ruo boxes are flex containers, column by default (CSS divs are
             # block): mirror the layout engine so the browser lays out the same.
             css.setdefault("display", "flex")
             if css["display"] == "flex":
                 css.setdefault("flex-direction", "column")
+            css.setdefault("position", "relative")
         css.setdefault("box-sizing", "border-box")
         data["css"] = css
     if pressable:
