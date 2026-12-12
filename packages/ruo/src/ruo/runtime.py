@@ -487,6 +487,38 @@ def useStore[T, S](
     return selected
 
 
+# -- suspense ---------------------------------------------------------------
+
+
+def _renderSuspense(children: Any = (), fallback: Any = None, **_props: Any) -> Any:
+    """Render children, supplying *fallback* to nested async components."""
+    return _withSuspenseFallback(children, fallback)
+
+
+def _withSuspenseFallback(value: Any, fallback: Any) -> Any:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Element):
+        props = dict(value.props)
+        componentType = value.type
+        asyncFn = componentType.fn if isinstance(componentType, Component) else componentType
+        if callable(componentType) and inspect.iscoroutinefunction(asyncFn):
+            props.setdefault("fallback", fallback)
+        cloned = Element(
+            componentType,
+            props,
+            _withSuspenseFallback(value.children, fallback),
+        )
+        object.__setattr__(cloned, "key", value.key)
+        return cloned
+    if isinstance(value, Iterable):
+        return [_withSuspenseFallback(item, fallback) for item in value]
+    return value
+
+
+Suspense = Component(_renderSuspense)
+
+
 # -- root scheduler ---------------------------------------------------------
 
 
@@ -1151,9 +1183,8 @@ def _renderComponent(
         _contextStack.clear()
         _contextStack.update(inherited)
         instance.contexts = dict(inherited)
-        props = {
-            name: value for name, value in instance.props.items() if name not in ("key", "fallback")
-        }
+        excluded = {"key"} if instance.component is Suspense else {"key", "fallback"}
+        props = {name: value for name, value in instance.props.items() if name not in excluded}
         if instance.children:
             props["children"] = instance.children
         function = (

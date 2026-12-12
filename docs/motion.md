@@ -26,6 +26,7 @@ def App() -> Element:
 ```
 
 - `fallback` : `None`, `str`, `Element`, ou callable produisant un élément. Affiché au premier rendu en attente ; une sortie précédente reste en place lors d’un re-render en attente.
+- **`Suspense` partiel** : `<Suspense fallback={<Text>Chargement…</Text>}><Profile /></Suspense>` propage `fallback` aux composants `@component async def` imbriqués qui n’ont pas déjà `fallback`, recursivement. Il n’y a pas encore de **boundary `Suspense` complète** : les enfants sync / déjà rendus restent montés, les outputs précédents restent, `mode`, `onExitComplete`, retained output, hiding siblings et attente groupée de tous les enfants ne sont pas implémentés ; `Suspense` ne remplace pas `AnimatePresence`. Chaque composant async peut simplement recevoir `fallback`.
 - **Non bloquant :** `Root.post` doit renvoyer les callbacks vers le thread / la boucle UI : `root.post = scheduleOnUIThread`. `GSK.run` le configure avec `GLib.idle_add`.
 - Sans `Root.post`, sans event loop asyncio, un `render()` synchrone résout inline et peut bloquer. Avec une boucle asyncio active, Ruo planifie la tâche ; `post` reste la voie portable vers le thread UI.
 - Hooks (`useState`, `useStore`, `useContext`, `useMemo`, `useReducedMotion`, etc.) : dans un composant **sync** ; pas après `await`. Le composant async rend simplement `Element`.
