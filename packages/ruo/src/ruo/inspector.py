@@ -14,7 +14,15 @@ from typing import Any
 from ruo.element import Element, HostComponent
 from ruo.style import Style
 
-__all__ = ["DevBar", "DevTools", "ErrorOverlay", "codeFrame", "errorLocation", "nodeRows"]
+__all__ = [
+    "DevBar",
+    "DevTools",
+    "ErrorOverlay",
+    "Reloading",
+    "codeFrame",
+    "errorLocation",
+    "nodeRows",
+]
 
 View = HostComponent("View")
 Text = HostComponent("Text")
@@ -325,5 +333,42 @@ def DevBar(
                 for key, label, handler in actions
                 if callable(handler)
             ],
+        ],
+    )
+
+
+def Reloading() -> Element:
+    """A small centered pill shown while the app reloads."""
+    return View(
+        style=Style(
+            position="absolute",
+            inset=0,
+            display="flex",
+            alignItems="center",
+            justifyContent="center",
+            zIndex=9999,
+        ),
+        children=[
+            View(
+                style=Style(
+                    flexDirection="row",
+                    alignItems="center",
+                    gap=8,
+                    paddingVertical=8,
+                    paddingHorizontal=14,
+                    borderRadius=999,
+                    backgroundColor="#18181BF2",
+                    borderWidth=1,
+                    borderColor="#3F3F46",
+                    boxShadow="0 8px 24px #00000066",
+                ),
+                children=[
+                    View(style=Style(width=8, height=8, borderRadius=4, backgroundColor=_ACCENT)),
+                    Text(
+                        children=["Reloading\u2026"],
+                        style=Style(color="#FAFAFA", fontSize=12),
+                    ),
+                ],
+            )
         ],
     )
