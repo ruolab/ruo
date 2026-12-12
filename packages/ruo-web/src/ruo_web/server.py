@@ -106,7 +106,12 @@ _HTML = """<!doctype html>
   #app { height: 100%; }
   [data-ruo-press] { cursor: pointer; }
   [data-ruo-text] { display: inline; }
-  input { font: inherit; border: none; outline: none; background: transparent; }
+  /* Native controls must not add their own chrome (react-native-web resets). */
+  button, input, textarea, a {
+    font: inherit; color: inherit; margin: 0; padding: 0;
+    border: none; outline: none; background: transparent; text-decoration: none;
+  }
+  input::placeholder { color: inherit; opacity: 0.6; }
 </style>
 </head>
 <body>
