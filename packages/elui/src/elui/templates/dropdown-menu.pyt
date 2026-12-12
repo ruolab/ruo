@@ -37,15 +37,26 @@ def DropdownMenu(
     )
 
 
+DROPDOWN_ITEM_VARIANTS = {
+    "default": "",
+    "destructive": "text-destructive",
+}
+
+
 def DropdownMenuItem(
     children: Any,
     onPress: Callable[[], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     return (
         <View
             onPress={onPress}
-            className={cn("flex flex-row items-center gap-2 rounded-sm px-2 py-1.5", className)}
+            className={cn(
+                "flex flex-row items-center gap-2 rounded-sm px-2 py-1.5",
+                DROPDOWN_ITEM_VARIANTS.get(variant, DROPDOWN_ITEM_VARIANTS["default"]),
+                className,
+            )}
         >
             {renderChildren(children)}
         </View>

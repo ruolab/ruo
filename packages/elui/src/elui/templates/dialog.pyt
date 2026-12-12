@@ -12,10 +12,19 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
+DIALOG_SIZES = {
+    "sm": "max-w-sm",
+    "default": "max-w-md",
+    "lg": "max-w-2xl",
+    "full": "max-w-full h-full",
+}
+
+
 def Dialog(
     open: bool = False,
     onClose: Callable[[], None] | None = None,
     children: Any = None,
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled modal panel drawn above the content."""
@@ -28,7 +37,13 @@ def Dialog(
                 className,
             )}
         >
-            <View className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground">
+            <View
+                className={cn(
+                    "flex w-full flex-col gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground",
+                    DIALOG_SIZES.get(size, DIALOG_SIZES["default"]),
+                    className,
+                )}
+            >
                 <View className="flex flex-row items-start justify-between gap-2">
                     <View className="flex flex-1 flex-col gap-1.5">{renderChildren(children)}</View>
                     <DialogClose onPress={onClose} />

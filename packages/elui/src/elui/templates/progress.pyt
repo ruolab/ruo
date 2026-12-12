@@ -6,14 +6,36 @@ from ruo import Element, View
 from utils.cn import cn
 
 
-def Progress(value: float = 0, className: str = "") -> Element:
+PROGRESS_VARIANTS = {
+    "default": "bg-primary",
+    "success": "bg-success",
+    "warning": "bg-warning",
+    "destructive": "bg-destructive",
+}
+
+PROGRESS_SIZES = {"sm": "h-1", "default": "h-1.5", "lg": "h-2.5"}
+
+
+def Progress(
+    value: float = 0,
+    variant: str = "default",
+    size: str = "default",
+    className: str = "",
+) -> Element:
     percent = max(0.0, min(100.0, value))
     return (
         <View
-            className={cn("h-1.5 w-full overflow-hidden rounded-full bg-input", className)}
+            className={cn(
+                "w-full overflow-hidden rounded-full bg-input",
+                PROGRESS_SIZES.get(size, PROGRESS_SIZES["default"]),
+                className,
+            )}
         >
             <View
-                className="h-full rounded-full bg-primary"
+                className={cn(
+                    "h-full rounded-full",
+                    PROGRESS_VARIANTS.get(variant, PROGRESS_VARIANTS["default"]),
+                )}
                 style={{"width": f"{percent:.1f}%"}}
             />
         </View>

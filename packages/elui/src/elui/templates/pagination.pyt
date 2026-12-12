@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ruo import Element, Text, View
-from component.ui.icon import ChevronLeft, ChevronRight
+from component.ui.icons import ChevronLeft, ChevronRight
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 

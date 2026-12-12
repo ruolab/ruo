@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ruo import Element, View
-from component.ui.icon import Check
+from component.ui.icons import Check
 from utils.cn import cn
 
 

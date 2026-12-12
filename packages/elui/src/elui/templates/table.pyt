@@ -10,8 +10,29 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Table(children: Any, className: str = "") -> Element:
-    return <View className={cn("flex w-full flex-col text-sm", className)}>{renderChildren(children)}</View>
+TABLE_VARIANTS = {
+    "default": "",
+    "bordered": "rounded-md border border-border",
+}
+
+ROW_VARIANTS = {
+    "default": "",
+    "muted": "bg-muted/50",
+    "selected": "bg-accent",
+}
+
+CELL_VARIANTS = {
+    "default": "",
+    "muted": "text-muted-foreground",
+}
+
+
+def Table(children: Any, variant: str = "default", className: str = "") -> Element:
+    return (
+        <View className={cn("flex w-full flex-col text-sm", TABLE_VARIANTS.get(variant, ""), className)}>
+            {renderChildren(children)}
+        </View>
+    )
 
 
 def TableHeader(children: Any, className: str = "") -> Element:
@@ -37,6 +58,7 @@ def TableFooter(children: Any, className: str = "") -> Element:
 def TableRow(
     children: Any,
     onPress: Callable[[], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     return (
@@ -44,6 +66,7 @@ def TableRow(
             onPress={onPress}
             className={cn(
                 "flex flex-row items-center border-b border-border last:border-b-0",
+                ROW_VARIANTS.get(variant, ROW_VARIANTS["default"]),
                 className,
             )}
         >
@@ -62,9 +85,15 @@ def TableHead(children: Any, className: str = "") -> Element:
     )
 
 
-def TableCell(children: Any, className: str = "") -> Element:
+def TableCell(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
-        <View className={cn("flex flex-1 flex-row items-center px-3 py-2", className)}>
+        <View
+            className={cn(
+                "flex flex-1 flex-row items-center px-3 py-2",
+                CELL_VARIANTS.get(variant, CELL_VARIANTS["default"]),
+                className,
+            )}
+        >
             {renderChildren(children)}
         </View>
     )

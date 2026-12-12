@@ -55,6 +55,7 @@ __all__ = [
     "SvgPolygon",
     "SvgPolyline",
     "SvgRect",
+    "SvgText",
     "loadSvg",
 ]
 
@@ -277,6 +278,7 @@ Stop = _SvgPrimitive("Stop", "stop")
 Mask = _SvgPrimitive("Mask", "mask")
 Use = _SvgPrimitive("Use", "use")
 Symbol = _SvgPrimitive("Symbol", "symbol")
+SvgText = _SvgPrimitive("Text", "text")
 
 # Explicit aliases: `Path`, `Circle`... also double as icon component names in
 # generated icon modules, so the `Svg`-prefixed names are the safe ones to import.

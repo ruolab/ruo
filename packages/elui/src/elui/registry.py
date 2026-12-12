@@ -439,7 +439,13 @@ REGISTRY: dict[str, RegistryItem] = {
         "data-table",
         "Table with controlled sorting and row presses.",
         ("DataTable",),
-        registryDependencies=("utils", "elui/theme", "elui/table", "elui/icon"),
+        registryDependencies=(
+            "utils",
+            "elui/theme",
+            "elui/table",
+            "elui/pagination",
+            "elui/icon",
+        ),
     ),
     "elui/form": _component(
         "form",

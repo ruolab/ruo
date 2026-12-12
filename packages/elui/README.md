@@ -122,6 +122,11 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/segmented-control` | `SegmentedControl` |
 | `elui/meter` | `Meter` |
 
+La plupart des composants exposent des variantes (`variant`, `size`) : `button`, `badge`,
+`card`, `input`, `dialog`, `dropdown-menu`, `table`, `toolbar`, `meter`, `progress`, `toggle`,
+`alert`, `toast`, `sheet`... Une variante inconnue retombe sur la variante par défaut, sauf pour les
+icônes où elle lève une `ValueError` explicite.
+
 ## Utilisation
 
 ```python

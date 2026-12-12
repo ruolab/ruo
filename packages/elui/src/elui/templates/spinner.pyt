@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ruo import Element, View
-from component.ui.icon import Loader
+from component.ui.icons import Loader
 from utils.cn import cn
 
 

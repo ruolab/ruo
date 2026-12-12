@@ -8,11 +8,19 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Toolbar(children: Any = None, className: str = "") -> Element:
+TOOLBAR_VARIANTS = {
+    "default": "border border-border bg-background",
+    "floating": "border border-border bg-background shadow-md",
+    "ghost": "bg-transparent",
+}
+
+
+def Toolbar(children: Any = None, variant: str = "default", className: str = "") -> Element:
     return (
         <View
             className={cn(
-                "flex flex-row items-center gap-1 rounded-md border border-border bg-background p-1",
+                "flex flex-row items-center gap-1 rounded-md p-1",
+                TOOLBAR_VARIANTS.get(variant, TOOLBAR_VARIANTS["default"]),
                 className,
             )}
         >

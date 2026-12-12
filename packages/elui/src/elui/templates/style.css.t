@@ -22,6 +22,8 @@
         --input: #E4E4E7;
         --ring: #A1A1AA;
         --brand: #7C5CFF;
+        --success: #16A34A;
+        --warning: #D97706;
         --radius: 10px;
     }
 
@@ -46,6 +48,8 @@
         --input: #27272A;
         --ring: #52525B;
         --brand: #A78BFA;
+        --success: #22C55E;
+        --warning: #F59E0B;
     }
 }
 

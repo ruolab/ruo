@@ -5,6 +5,7 @@ from typing import Any
 
 from ruo import Element, Text, View
 from component.ui.icons import ChevronDown, ChevronUp
+from component.ui.pagination import Pagination, PaginationLink, PaginationNext, PaginationPrevious
 from component.ui.table import Table, TableBody, TableCell, TableHead, TableHeader, TableRow
 from utils.cn import cn
 
@@ -16,6 +17,9 @@ def DataTable(
     sortDirection: str = "asc",
     onSortChange: Callable[[str], None] | None = None,
     onRowPress: Callable[[dict[str, Any]], None] | None = None,
+    page: int = 0,
+    pageSize: int = 0,
+    onPageChange: Callable[[int], None] | None = None,
     emptyText: str = "No data.",
     className: str = "",
 ) -> Element:
@@ -27,6 +31,11 @@ def DataTable(
             key=lambda row: str(row.get(sortKey, "")),
             reverse=sortDirection == "desc",
         )
+    pageCount = 0 if pageSize <= 0 else (len(records) + pageSize - 1) // pageSize
+    currentPage = page
+    if pageCount:
+        currentPage = max(0, min(pageCount - 1, page))
+        records = records[currentPage * pageSize : (currentPage + 1) * pageSize]
 
     headerCells: list[Element] = []
     for column in entries:
@@ -79,11 +88,36 @@ def DataTable(
             </TableRow>
         )
 
+    pagination: list[Element] = []
+    if pageCount > 1 and onPageChange is not None:
+        links: list[Element] = [
+            <PaginationPrevious
+                key="previous"
+                onPress={lambda: onPageChange(currentPage - 1)}
+            />,
+        ]
+        for index in range(pageCount):
+            links.append(
+                <PaginationLink
+                    key={index}
+                    page={index + 1}
+                    active={index == currentPage}
+                    onPress={lambda target=index: onPageChange(target)}
+                />
+            )
+        links.append(
+            <PaginationNext key="next" onPress={lambda: onPageChange(currentPage + 1)} />
+        )
+        pagination.append(<Pagination>{links}</Pagination>)
+
     return (
-        <Table className={cn(className)}>
-            <TableHeader>
-                <TableRow>{headerCells}</TableRow>
-            </TableHeader>
-            <TableBody>{bodyRows}</TableBody>
-        </Table>
+        <View className="flex flex-col gap-2">
+            <Table variant="default" className={cn(className)}>
+                <TableHeader>
+                    <TableRow>{headerCells}</TableRow>
+                </TableHeader>
+                <TableBody>{bodyRows}</TableBody>
+            </Table>
+            {pagination}
+        </View>
     )

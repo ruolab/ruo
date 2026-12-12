@@ -4,11 +4,23 @@ from ruo import Element, Text, View
 from utils.cn import cn
 
 
+METER_VARIANTS = {
+    "default": "bg-primary",
+    "success": "bg-success",
+    "warning": "bg-warning",
+    "destructive": "bg-destructive",
+}
+
+METER_SIZES = {"sm": "h-1", "default": "h-2", "lg": "h-3"}
+
+
 def Meter(
     value: float = 0,
     minimum: float = 0,
     maximum: float = 100,
     label: str = "",
+    variant: str = "default",
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A labeled gauge for a bounded value."""
@@ -25,9 +37,17 @@ def Meter(
     return (
         <View className={cn("flex flex-col gap-1", className)}>
             <View className="flex flex-row items-center justify-between">{header}</View>
-            <View className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <View
+                className={cn(
+                    "w-full overflow-hidden rounded-full bg-muted",
+                    METER_SIZES.get(size, METER_SIZES["default"]),
+                )}
+            >
                 <View
-                    className="h-full rounded-full bg-primary"
+                    className={cn(
+                        "h-full rounded-full",
+                        METER_VARIANTS.get(variant, METER_VARIANTS["default"]),
+                    )}
                     style={{"width": f"{ratio * 100:.1f}%"}}
                 />
             </View>

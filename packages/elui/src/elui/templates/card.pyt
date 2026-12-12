@@ -9,11 +9,20 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Card(children: Any, className: str = "") -> Element:
+CARD_VARIANTS = {
+    "default": "border border-border bg-card text-card-foreground shadow-sm",
+    "outline": "border border-border bg-transparent text-foreground",
+    "elevated": "border border-border bg-card text-card-foreground shadow-md",
+    "ghost": "bg-transparent text-foreground",
+}
+
+
+def Card(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
         <View
             className={cn(
-                "flex flex-col gap-4 rounded-xl border border-border bg-card py-4 text-card-foreground shadow-sm",
+                "flex flex-col gap-4 rounded-xl py-4",
+                CARD_VARIANTS.get(variant, CARD_VARIANTS["default"]),
                 className,
             )}
         >
