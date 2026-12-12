@@ -815,13 +815,215 @@ class Painter:
         )
         snapshot.append_border(outline, [width] * 4, [color] * 4)
 
+    def _appendBorderSides(
+        self,
+        snapshot: Any,
+        frame: Frame,
+        widths: tuple[float, float, float, float],
+        colors: list[str | None],
+        styles: list[str],
+    ) -> None:
+        """Paint per-side border styles (solid, dashed, dotted, double, none)."""
+        top, right, bottom, left = widths
+        edges = (
+            (top, frame.x, frame.y, frame.width, top, True),
+            (right, frame.x + frame.width - right, frame.y, right, frame.height, False),
+            (bottom, frame.x, frame.y + frame.height - bottom, frame.width, bottom, True),
+            (left, frame.x, frame.y, left, frame.height, False),
+        )
+        for (width, x, y, spanX, spanY, horizontal), color, borderStyle in zip(
+            edges, colors, styles, strict=True
+        ):
+            if width <= 0 or color is None or borderStyle in ("none", "hidden"):
+                continue
+            rgba = _rgba(color)
+            if borderStyle == "double":
+                for offset in (0.0, width * 2 / 3):
+                    if horizontal:
+                        snapshot.append_color(
+                            rgba, self._rect(x, y + offset, spanX, max(width / 3, 1.0))
+                        )
+                    else:
+                        snapshot.append_color(
+                            rgba, self._rect(x + offset, y, max(width / 3, 1.0), spanY)
+                        )
+                continue
+            if borderStyle in ("dashed", "dotted"):
+                dash = max(width, 1.0) if borderStyle == "dotted" else max(width * 3, 2.0)
+                step = dash * 2
+                position = 0.0
+                extent = spanX if horizontal else spanY
+                while position < extent:
+                    length = min(dash, extent - position)
+                    if horizontal:
+                        snapshot.append_color(rgba, self._rect(x + position, y, length, spanY))
+                    else:
+                        snapshot.append_color(rgba, self._rect(x, y + position, spanX, length))
+                    position += step
+                continue
+            snapshot.append_color(rgba, self._rect(x, y, spanX, spanY))
+
+    def _borderImageGsk(self, snapshot: Any, style: Style, frame: Frame) -> bool:
+        """Nine-patch ``border-image`` through clipped, scaled textures."""
+        spec = _parseBorderImage(style.borderImage)
+        if spec is None:
+            return False
+        path = Path(spec.source)
+        if not path.is_file():
+            return False
+        try:
+            from gi.repository import Gdk, Graphene
+
+            texture = Gdk.Texture.new_from_filename(str(path))
+        except Exception:
+            return False
+        imageWidth = float(texture.get_width())
+        imageHeight = float(texture.get_height())
+        if imageWidth <= 0 or imageHeight <= 0:
+            return False
+
+        def resolve(token: str, extent: float) -> float:
+            text = token.strip().lower()
+            if text.endswith("%"):
+                with contextlib.suppress(ValueError):
+                    return extent * float(text[:-1]) / 100
+                return 0.0
+            value = _lengthValue(text)
+            return 0.0 if value is None else value
+
+        top = min(max(resolve(spec.slices[0], imageHeight), 0.0), imageHeight)
+        right = min(max(resolve(spec.slices[1], imageWidth), 0.0), imageWidth)
+        bottom = min(max(resolve(spec.slices[2], imageHeight), 0.0), imageHeight)
+        left = min(max(resolve(spec.slices[3], imageWidth), 0.0), imageWidth)
+        borderTop, borderRight, borderBottom, borderLeft = _borderEdges(style)
+        if spec.widths is not None:
+            borderTop = resolve(spec.widths[0], borderTop or top)
+            borderRight = resolve(spec.widths[1], borderRight or right)
+            borderBottom = resolve(spec.widths[2], borderBottom or bottom)
+            borderLeft = resolve(spec.widths[3], borderLeft or left)
+        if not any((borderTop, borderRight, borderBottom, borderLeft)):
+            borderTop, borderRight, borderBottom, borderLeft = top, right, bottom, left
+        innerWidth = frame.width - borderLeft - borderRight
+        innerHeight = frame.height - borderTop - borderBottom
+        if innerWidth <= 0 or innerHeight <= 0:
+            return False
+        full = Graphene.Rect().init(0, 0, imageWidth, imageHeight)
+
+        def draw(
+            sourceLeft: float,
+            sourceTop: float,
+            sourceRight: float,
+            sourceBottom: float,
+            destX: float,
+            destY: float,
+            destWidth: float,
+            destHeight: float,
+        ) -> None:
+            sourceWidth = imageWidth - sourceLeft - sourceRight
+            sourceHeight = imageHeight - sourceTop - sourceBottom
+            if sourceWidth <= 0 or sourceHeight <= 0 or destWidth <= 0 or destHeight <= 0:
+                return
+            snapshot.save()
+            snapshot.push_clip(Graphene.Rect().init(destX, destY, destWidth, destHeight))
+            snapshot.translate(Graphene.Point().init(destX, destY))
+            snapshot.scale(destWidth / sourceWidth, destHeight / sourceHeight)
+            snapshot.translate(Graphene.Point().init(-sourceLeft, -sourceTop))
+            snapshot.append_texture(texture, full)
+            snapshot.pop()
+            snapshot.restore()
+
+        x, y, width, height = frame.x, frame.y, frame.width, frame.height
+        draw(0, 0, imageWidth - left, imageHeight - top, x, y, borderLeft, borderTop)
+        draw(
+            imageWidth - right,
+            0,
+            0,
+            imageHeight - top,
+            x + width - borderRight,
+            y,
+            borderRight,
+            borderTop,
+        )
+        draw(
+            0,
+            imageHeight - bottom,
+            imageWidth - left,
+            0,
+            x,
+            y + height - borderBottom,
+            borderLeft,
+            borderBottom,
+        )
+        draw(
+            imageWidth - right,
+            imageHeight - bottom,
+            0,
+            0,
+            x + width - borderRight,
+            y + height - borderBottom,
+            borderRight,
+            borderBottom,
+        )
+        draw(
+            left,
+            0,
+            right,
+            imageHeight - top,
+            x + borderLeft,
+            y,
+            width - borderLeft - borderRight,
+            borderTop,
+        )
+        draw(
+            left,
+            imageHeight - bottom,
+            right,
+            0,
+            x + borderLeft,
+            y + height - borderBottom,
+            width - borderLeft - borderRight,
+            borderBottom,
+        )
+        draw(
+            0,
+            top,
+            imageWidth - left,
+            bottom,
+            x,
+            y + borderTop,
+            borderLeft,
+            height - borderTop - borderBottom,
+        )
+        draw(
+            imageWidth - right,
+            top,
+            0,
+            bottom,
+            x + width - borderRight,
+            y + borderTop,
+            borderRight,
+            height - borderTop - borderBottom,
+        )
+        if spec.fill:
+            draw(left, top, right, bottom, x + borderLeft, y + borderTop, innerWidth, innerHeight)
+        return True
+
     def _borders(self, snapshot: Any, style: Style, frame: Frame) -> None:
+        if style.borderImage and self._borderImageGsk(snapshot, style, frame):
+            return
         sides = ("Top", "Right", "Bottom", "Left")
         colors = [getattr(style, f"border{side}Color") or style.borderColor for side in sides]
         if not any(colors):
             return
         top, right, bottom, left = _borderEdges(style)
         if max(top, right, bottom, left) <= 0:
+            return
+        styles = [
+            (getattr(style, f"border{side}Style") or style.borderStyle or "solid").lower()
+            for side in sides
+        ]
+        if any(item != "solid" for item in styles):
+            self._appendBorderSides(snapshot, frame, (top, right, bottom, left), colors, styles)
             return
         if hasattr(snapshot, "append_border"):
             from gi.repository import Gsk
@@ -1979,17 +2181,19 @@ def run(
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
 
-    def banner(url: str | None = None) -> None:
-        """QR code, URL and command menu, in that order.
+    def banner() -> None:
+        """QR code, URLs and command menu, in that order.
 
-        The URL is the app's own ``ruo://<machine>:<port>`` one until the web
-        view is opened, then the web URL replaces it.
+        The main URL is the app's own ``ruo://<machine>:<port>`` one, like
+        Expo's ``exp://``: it addresses the app, not the web view. The web URL,
+        once its server runs, is printed below it.
         """
-        if url is None:
-            url = state.get("displayUrl") or "ruo://app"
-        state["displayUrl"] = url
+        port = webPort()
+        url = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
         _printQr(url)
         log(url)
+        if state.get("webUrl"):
+            log(f"web: {state['webUrl']}")
         menu()
 
     def webPort() -> str:
@@ -2020,7 +2224,7 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
-            banner(state.get("webUrl"))
+            banner()
             return
         elif key == "q":
             state["quit"] = True
@@ -2803,9 +3007,7 @@ def run(
         if watch is not None:
             # Dev server: the web view runs from the start, like Expo's.
             openWeb()
-            banner(f"ruo://{_lanAddress()}:{webPort()}")
-        else:
-            banner()
+        banner()
         openWindow()
         # The dev server outlives its window: keep handling commands until q.
         while not state.get("quit"):
