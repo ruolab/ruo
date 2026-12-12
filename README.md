@@ -2,9 +2,10 @@
 
 Native cross-platform UI for Python, with JSX and an Expo-like developer experience.
 
-Ruo is an early-stage framework. The repository is a scaffold today: no
-runnable app yet. The goal is a minimal core with a CSS-like style engine,
-pluggable native backends, a file-based router and community UI libraries.
+Ruo is an early-stage framework. It already runs real applications: a core
+reconciler with hooks, a CSS-like style engine, a GTK/Skia window backend, a
+file-based router and a CLI (`ruo new`, `ruo init`, `ruo start`). See
+`docs/guide.md` for the current API.
 
 ## Principles
 
