@@ -6,10 +6,11 @@ import copy
 import dataclasses
 import functools
 import inspect
+import operator
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from ruo.css import (
     Environment,
@@ -31,7 +32,25 @@ from ruo.style import (
     replaceStyle,
 )
 
-__all__ = ["Root", "Signal", "createSignal", "useEffect", "useSignal", "useState"]
+__all__ = [
+    "Context",
+    "Ref",
+    "Root",
+    "Signal",
+    "Store",
+    "createContext",
+    "createSignal",
+    "createStore",
+    "shallowEqual",
+    "useCallback",
+    "useContext",
+    "useEffect",
+    "useMemo",
+    "useRef",
+    "useSignal",
+    "useState",
+    "useStore",
+]
 
 _MAX_PASSES = 50
 
@@ -56,7 +75,72 @@ class _SignalHook:
     signal: Signal[Any]
 
 
-_Hook = _StateHook | _EffectHook | _SignalHook
+@dataclass
+class _MemoHook:
+    deps: tuple[Any, ...] | None
+    value: Any
+
+
+class Ref[T]:
+    """A mutable value whose identity survives renders."""
+
+    __slots__ = ("current",)
+
+    def __init__(self, current: T) -> None:
+        self.current = current
+
+
+@dataclass
+class _RefHook:
+    ref: Ref[Any]
+
+
+# -- context ----------------------------------------------------------------
+
+
+_contextStack: dict[Context[Any], Any] = {}
+
+
+class Context[T]:
+    """A value provided to a subtree, with a default outside providers.
+
+    Wrap children in ``context.provider(value=..., children=[...])`` and read
+    the nearest value with :func:`useContext`.
+    """
+
+    def __init__(self, default: T) -> None:
+        self.default = default
+        self.provider = _ContextProvider(self)
+
+    def __repr__(self) -> str:
+        return f"<Context {self.default!r}>"
+
+
+def _renderProvider(*, children: Any = (), **_props: Any) -> Any:
+    return children
+
+
+class _ContextProvider(Component):
+    """Provider component; the reconciler exposes its ``value`` to children."""
+
+    def __init__(self, context: Context[Any]) -> None:
+        super().__init__(_renderProvider)
+        self.context = context
+
+    @property
+    def id(self) -> str:
+        return f"{super().id}#{id(self.context)}"
+
+
+def createContext[T](default: T) -> Context[T]:
+    """Create a context with *default* used outside any provider."""
+    return Context(default)
+
+
+def useContext[T](context: Context[T]) -> T:
+    """Return the nearest provider value, or the context default."""
+    _requireComponent()
+    return cast(T, _contextStack.get(context, context.default))
 
 
 # -- instances --------------------------------------------------------------
@@ -76,6 +160,7 @@ class ComponentInstance:
     hooks: list[_Hook] = field(default_factory=list)
     hookIndex: int = 0
     mounted: list[Instance] = field(default_factory=list)
+    contexts: dict[Context[Any], Any] = field(default_factory=dict)
     alive: bool = True
     generation: int = 0
 
@@ -102,6 +187,119 @@ class TextInstance:
 
 
 Instance = HostInstance | ComponentInstance | TextInstance
+
+
+# -- stores -----------------------------------------------------------------
+
+
+@dataclass
+class _StoreSubscription:
+    instance: ComponentInstance
+    store: Store[Any]
+    selector: Callable[[Any], Any]
+    equal: Callable[[Any, Any], bool]
+    selected: Any
+
+
+class Store[T]:
+    """A Zustand-like state container.
+
+    Components subscribe through :func:`useStore`; only those whose selected
+    slice changed are re-rendered. Non-component code can use
+    :meth:`subscribe`. Assigning a state equal (``==``) to the current one is
+    ignored, so pass a new object instead of mutating in place.
+    """
+
+    def __init__(self, state: T) -> None:
+        self._state = state
+        self._subscriptions: list[_StoreSubscription] = []
+        self._listeners: list[Callable[[T, T], None]] = []
+
+    def get(self) -> T:
+        """Return the current state."""
+        return self._state
+
+    def set(self, state: T) -> None:
+        """Replace the whole state."""
+        self._replace(state)
+
+    def update(self, updater: Callable[[T], T]) -> None:
+        """Compute the next state from the current one."""
+        self._replace(updater(self._state))
+
+    def patch(self, **fields: Any) -> None:
+        """Merge *fields* into a mapping state."""
+        state = self._state
+        if not isinstance(state, Mapping):
+            raise TypeError("patch() requires a mapping state")
+        self._replace(cast(T, {**state, **fields}))
+
+    def subscribe(self, listener: Callable[[T, T], None]) -> Callable[[], None]:
+        """Call *listener* with ``(state, previous)`` on every change."""
+        self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def _unsubscribe(self, subscription: _StoreSubscription) -> None:
+        with suppress(ValueError):
+            self._subscriptions.remove(subscription)
+
+    def _replace(self, state: T) -> None:
+        previous = self._state
+        if state is previous or state == previous:
+            return
+        self._state = state
+        for subscription in list(self._subscriptions):
+            instance = subscription.instance
+            if not instance.alive:
+                self._unsubscribe(subscription)
+                continue
+            selected = subscription.selector(state)
+            if not subscription.equal(selected, subscription.selected):
+                subscription.selected = selected
+                instance.root.scheduleUpdate(instance)
+        for listener in list(self._listeners):
+            listener(state, previous)
+
+
+@dataclass
+class _StoreHook:
+    store: Store[Any]
+    subscription: _StoreSubscription
+
+
+_Hook = _StateHook | _EffectHook | _SignalHook | _MemoHook | _RefHook | _StoreHook
+
+
+def createStore[T](state: T) -> Store[T]:
+    """Create a store holding *state*."""
+    return Store(state)
+
+
+def shallowEqual(first: Any, second: Any) -> bool:
+    """Compare mappings, dataclasses, sequences or scalars one level deep."""
+    if first is second:
+        return True
+    if isinstance(first, Mapping) and isinstance(second, Mapping):
+        if first.keys() != second.keys():
+            return False
+        return all(first[key] == second[key] for key in first)
+    if dataclasses.is_dataclass(first) and dataclasses.is_dataclass(second):
+        if type(first) is not type(second):
+            return False
+        return all(
+            getattr(first, item.name) == getattr(second, item.name)
+            for item in dataclasses.fields(first)
+        )
+    if isinstance(first, (list, tuple)) and type(first) is type(second):
+        return len(first) == len(second) and all(
+            left == right for left, right in zip(first, second, strict=True)
+        )
+    return bool(first == second)
 
 
 # -- hooks ------------------------------------------------------------------
@@ -203,6 +401,83 @@ def useEffect(
     hook.deps = newDeps
     if changed:
         instance.root.pendingEffects.append((instance, hook))
+
+
+def useMemo[T](factory: Callable[[], T], deps: Sequence[Any] | None = None) -> T:
+    """Compute *factory* once and cache it until *deps* change."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    newDeps = None if deps is None else tuple(deps)
+
+    if index == len(instance.hooks):
+        value = factory()
+        instance.hooks.append(_MemoHook(newDeps, value))
+        return value
+
+    hook = instance.hooks[index]
+    if not isinstance(hook, _MemoHook):
+        raise RuntimeError("hook order changed between renders")
+    if newDeps is None or hook.deps != newDeps:
+        hook.value = factory()
+        hook.deps = newDeps
+    return cast(T, hook.value)
+
+
+def useCallback[T: Callable[..., Any]](callback: T, deps: Sequence[Any] | None = None) -> T:
+    """Return *callback* itself, kept stable until *deps* change."""
+    return useMemo(lambda: callback, deps)
+
+
+def useRef[T](initial: T) -> Ref[T]:
+    """Return a mutable box whose identity survives renders."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        instance.hooks.append(_RefHook(Ref(initial)))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _RefHook):
+        raise RuntimeError("hook order changed between renders")
+    return cast(Ref[T], hook.ref)
+
+
+def useStore[T, S](
+    store: Store[T],
+    selector: Callable[[T], S] | None = None,
+    equality: Callable[[S, S], bool] | None = None,
+) -> S:
+    """Read a slice of *store* and re-render only when that slice changes."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+
+    def select(state: T) -> S:
+        return selector(state) if selector is not None else cast(S, state)
+
+    equals: Callable[[S, S], bool] = equality if equality is not None else operator.eq
+    selected = select(store.get())
+
+    if index == len(instance.hooks):
+        subscription = _StoreSubscription(
+            instance,
+            cast(Store[Any], store),
+            cast(Callable[[Any], Any], select),
+            cast(Callable[[Any, Any], bool], equals),
+            selected,
+        )
+        instance.hooks.append(_StoreHook(cast(Store[Any], store), subscription))
+        store._subscriptions.append(subscription)
+        return selected
+
+    hook = instance.hooks[index]
+    if not isinstance(hook, _StoreHook) or hook.store is not store:
+        raise RuntimeError("hook order changed between renders")
+    subscription = hook.subscription
+    subscription.selector = cast(Callable[[Any], Any], select)
+    subscription.equal = cast(Callable[[Any, Any], bool], equals)
+    subscription.selected = selected
+    return selected
 
 
 # -- root scheduler ---------------------------------------------------------
@@ -720,6 +995,8 @@ def _unmount(instance: Instance, root: Root) -> None:
             if isinstance(hook, _EffectHook) and hook.cleanup is not None:
                 hook.cleanup()
                 hook.cleanup = None
+            elif isinstance(hook, _StoreHook):
+                hook.store._unsubscribe(hook.subscription)
         return
     if isinstance(instance, HostInstance):
         for child in instance.mounted:
@@ -759,7 +1036,7 @@ def _reconcile(
             instance.component = element.type
             instance.props = element.props
             instance.children = element.children
-            _renderComponent(instance)
+            _renderComponent(instance, _contextStack)
             return instance
         if instance is not None:
             _unmount(instance, root)
@@ -804,17 +1081,27 @@ def _mountComponent(
         parentKind,
         element.key,
     )
-    _renderComponent(instance)
+    _renderComponent(instance, _contextStack)
     return instance
 
 
-def _renderComponent(instance: ComponentInstance) -> None:
+def _renderComponent(
+    instance: ComponentInstance,
+    environment: Mapping[Context[Any], Any] | None = None,
+) -> None:
     global _currentComponent
     instance.root._dirtyComponents.pop(id(instance), None)
     instance.hookIndex = 0
     previous = _currentComponent
+    savedContexts = _contextStack.copy()
     _currentComponent = instance
     try:
+        # A top-down render passes the ancestors' live environment; a targeted
+        # render (environment is None) restores this instance's snapshot.
+        inherited = dict(instance.contexts if environment is None else environment)
+        _contextStack.clear()
+        _contextStack.update(inherited)
+        instance.contexts = dict(inherited)
         props = {
             name: value for name, value in instance.props.items() if name not in ("key", "fallback")
         }
@@ -822,36 +1109,50 @@ def _renderComponent(instance: ComponentInstance) -> None:
             props["children"] = instance.children
         output = instance.component.fn(**props)
     finally:
+        _contextStack.clear()
+        _contextStack.update(savedContexts)
         _currentComponent = previous
     _applyComponentOutput(instance, output)
 
 
 def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
     """Mount a component's output, awaiting it first when it is a coroutine."""
-    if inspect.isawaitable(output):
-        if not instance.mounted:
-            # First render while pending: show the declared skeleton.
-            fallback = instance.props.get("fallback")
-            if callable(fallback):
-                fallback = fallback()
-            if fallback is not None:
-                instance.mounted = _reconcileChildren(
-                    instance.hostParent,
-                    instance.hostParentKind,
-                    instance.mounted,
-                    normalizeChildren(fallback),
-                    instance.root,
-                )
-        _resolveComponent(instance, output)
-        return
-    children = normalizeChildren(output)
-    instance.mounted = _reconcileChildren(
-        instance.hostParent,
-        instance.hostParentKind,
-        instance.mounted,
-        children,
-        instance.root,
-    )
+    savedContexts = _contextStack.copy()
+    try:
+        # Children may be mounted now (sync output) or after an await; the
+        # instance's snapshot is what keeps context values available then.
+        _contextStack.clear()
+        _contextStack.update(instance.contexts)
+        provider = getattr(instance.component, "context", None)
+        if provider is not None:
+            _contextStack[provider] = instance.props.get("value", provider.default)
+        if inspect.isawaitable(output):
+            if not instance.mounted:
+                # First render while pending: show the declared skeleton.
+                fallback = instance.props.get("fallback")
+                if callable(fallback):
+                    fallback = fallback()
+                if fallback is not None:
+                    instance.mounted = _reconcileChildren(
+                        instance.hostParent,
+                        instance.hostParentKind,
+                        instance.mounted,
+                        normalizeChildren(fallback),
+                        instance.root,
+                    )
+            _resolveComponent(instance, output)
+            return
+        children = normalizeChildren(output)
+        instance.mounted = _reconcileChildren(
+            instance.hostParent,
+            instance.hostParentKind,
+            instance.mounted,
+            children,
+            instance.root,
+        )
+    finally:
+        _contextStack.clear()
+        _contextStack.update(savedContexts)
 
 
 def _resolveComponent(instance: ComponentInstance, awaitable: Any) -> None:
