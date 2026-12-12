@@ -38,7 +38,7 @@ def _component(
     return RegistryItem(
         f"elui/{name}",
         description,
-        (_file(f"{name}.pyt", f"component/ui/{name}.py"),),
+        (_file(f"{name}.pyt", f"component/ui/{name.replace('-', '_')}.py"),),
         registryDependencies=registryDependencies,
         exports=exports,
     )
@@ -262,5 +262,100 @@ REGISTRY: dict[str, RegistryItem] = {
         "Controlled month grid with date selection.",
         ("Calendar",),
         registryDependencies=("utils", "elui/theme", "elui/icon"),
+    ),
+    "elui/radio-group": _component(
+        "radio-group",
+        "Controlled radio group.",
+        ("RadioGroup",),
+    ),
+    "elui/slider": _component(
+        "slider",
+        "Pressable segmented slider.",
+        ("Slider",),
+    ),
+    "elui/textarea": _component(
+        "textarea",
+        "Multiline text field.",
+        ("Textarea",),
+        registryDependencies=("utils", "elui/theme", "elui/input"),
+    ),
+    "elui/input-otp": _component(
+        "input-otp",
+        "One-time-password slots.",
+        ("InputOTP",),
+    ),
+    "elui/combobox": _component(
+        "combobox",
+        "Searchable select driven by a query prop.",
+        ("Combobox",),
+        registryDependencies=("utils", "elui/theme", "elui/input", "elui/icon"),
+    ),
+    "elui/command": _component(
+        "command",
+        "Command palette with grouped results.",
+        ("Command",),
+        registryDependencies=("utils", "elui/theme", "elui/input"),
+    ),
+    "elui/dropdown-menu": _component(
+        "dropdown-menu",
+        "Dropdown menu + item + label + separator + shortcut.",
+        (
+            "DropdownMenu",
+            "DropdownMenuItem",
+            "DropdownMenuLabel",
+            "DropdownMenuSeparator",
+            "DropdownMenuShortcut",
+        ),
+    ),
+    "elui/sheet": _component(
+        "sheet",
+        "Edge panel + header + title + description + footer.",
+        ("Sheet", "SheetHeader", "SheetTitle", "SheetDescription", "SheetFooter"),
+        registryDependencies=("utils", "elui/theme", "elui/button", "elui/icon"),
+    ),
+    "elui/drawer": _component(
+        "drawer",
+        "Bottom sheet + header + title + description + footer.",
+        ("Drawer", "DrawerHeader", "DrawerTitle", "DrawerDescription", "DrawerFooter"),
+    ),
+    "elui/alert-dialog": _component(
+        "alert-dialog",
+        "Alert dialog + header + title + description + footer + action + cancel.",
+        (
+            "AlertDialog",
+            "AlertDialogHeader",
+            "AlertDialogTitle",
+            "AlertDialogDescription",
+            "AlertDialogFooter",
+            "AlertDialogAction",
+            "AlertDialogCancel",
+        ),
+        registryDependencies=("utils", "elui/theme", "elui/button"),
+    ),
+    "elui/sonner": _component(
+        "sonner",
+        "Controlled toast stack with positions.",
+        ("Sonner",),
+        registryDependencies=("utils", "elui/theme", "elui/toast"),
+    ),
+    "elui/collapsible": _component(
+        "collapsible",
+        "Controlled collapsible panel.",
+        ("Collapsible",),
+    ),
+    "elui/scroll-area": _component(
+        "scroll-area",
+        "Scroll container + visual scrollbar.",
+        ("ScrollArea", "ScrollBar"),
+    ),
+    "elui/aspect-ratio": _component(
+        "aspect-ratio",
+        "Container keeping a width / height ratio.",
+        ("AspectRatio",),
+    ),
+    "elui/hover-card": _component(
+        "hover-card",
+        "Controlled rich preview card.",
+        ("HoverCard",),
     ),
 }

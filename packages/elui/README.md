@@ -92,6 +92,21 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/toast` | `Toast`, `ToastTitle`, `ToastDescription`, `ToastAction` |
 | `elui/accordion` | `Accordion` |
 | `elui/calendar` | `Calendar` |
+| `elui/radio-group` | `RadioGroup` |
+| `elui/slider` | `Slider` |
+| `elui/textarea` | `Textarea` |
+| `elui/input-otp` | `InputOTP` |
+| `elui/combobox` | `Combobox` |
+| `elui/command` | `Command` |
+| `elui/dropdown-menu` | `DropdownMenu`, `DropdownMenuItem`, `DropdownMenuLabel`, `DropdownMenuSeparator`, `DropdownMenuShortcut` |
+| `elui/sheet` | `Sheet`, `SheetHeader`, `SheetTitle`, `SheetDescription`, `SheetFooter` |
+| `elui/drawer` | `Drawer`, `DrawerHeader`, `DrawerTitle`, `DrawerDescription`, `DrawerFooter` |
+| `elui/alert-dialog` | `AlertDialog`, `AlertDialogHeader`, `AlertDialogTitle`, `AlertDialogDescription`, `AlertDialogFooter`, `AlertDialogAction`, `AlertDialogCancel` |
+| `elui/sonner` | `Sonner` |
+| `elui/collapsible` | `Collapsible` |
+| `elui/scroll-area` | `ScrollArea`, `ScrollBar` |
+| `elui/aspect-ratio` | `AspectRatio` |
+| `elui/hover-card` | `HoverCard` |
 
 ## Utilisation
 

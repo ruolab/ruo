@@ -1,0 +1,54 @@
+"""Sonner-style toaster, shadcn/coss-style."""
+
+from typing import Any
+
+from ruo import Element, View
+from component.ui.toast import Toast, ToastDescription, ToastTitle
+from utils.cn import cn
+
+TOASTER_POSITIONS = {
+    "top-left": "top-4 left-4 items-start",
+    "top-right": "top-4 right-4 items-end",
+    "bottom-left": "bottom-4 left-4 items-start",
+    "bottom-right": "bottom-4 right-4 items-end",
+}
+
+
+def Sonner(
+    toasts: list[dict[str, Any]] | None = None,
+    position: str = "bottom-right",
+    className: str = "",
+) -> Element:
+    """A controlled stack of toasts.
+
+    Each toast is a mapping with ``title``, ``description``, ``variant`` and an
+    optional ``open`` flag.
+    """
+    entries = toasts or []
+    stack: list[Element] = []
+    for index, entry in enumerate(entries):
+        content: list[Element] = []
+        if entry.get("title") is not None:
+            content.append(ToastTitle(str(entry["title"])))
+        if entry.get("description") is not None:
+            content.append(ToastDescription(str(entry["description"])))
+        stack.append(
+            <Toast
+                key={index}
+                variant={str(entry.get("variant", "default"))}
+                open={bool(entry.get("open", True))}
+            >
+                {content}
+            </Toast>
+        )
+    return (
+        <View
+            className={cn(
+                "absolute z-50 flex w-80 flex-col gap-2",
+                TOASTER_POSITIONS.get(position, TOASTER_POSITIONS["bottom-right"]),
+                className,
+            )}
+        >
+            {stack}
+        </View>
+    )
