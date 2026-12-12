@@ -1967,6 +1967,17 @@ def run(
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
 
+    def banner() -> None:
+        """QR code, URL and command menu, in that order.
+
+        The URL is the app's own ``ruo://`` one until the web view is opened,
+        then the web URL replaces it.
+        """
+        url = state.get("webUrl") or "ruo://app"
+        _printQr(url)
+        log(url)
+        menu()
+
     def command(key: str) -> None:
         """Expo-style development command, from the terminal or the dev bar."""
         key = key.lower()
@@ -1990,6 +2001,7 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
+            return
         elif key == "q":
             state["quit"] = True
             app = state.get("app")
@@ -1997,14 +2009,15 @@ def run(
                 app.quit()
             return
         elif key in ("h", "?"):
-            menu()
+            banner()
             return
-        menu()
+        banner()
 
-    def openWeb(host: str = "0.0.0.0", stateKey: str = "webUrl", qr: bool = True) -> None:
+    def openWeb(host: str = "0.0.0.0", stateKey: str = "webUrl") -> None:
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
         if state.get(stateKey):
             log(f"web: {state[stateKey]}")
+            banner()
             return
         try:
             from ruo_web.server import serve
@@ -2014,12 +2027,11 @@ def run(
         import threading
 
         def announce(url: str) -> None:
-            state[stateKey] = url
+            state[stateKey] = url.replace("0.0.0.0", _lanAddress())
             log(f"web: {url.replace('0.0.0.0', '127.0.0.1')}")
             if host == "0.0.0.0":
                 log(f"web (network): http://{_lanAddress()}:{url.rsplit(':', 1)[-1]}")
-            if qr:
-                _printQr(url.replace("0.0.0.0", _lanAddress()))
+            banner()
 
         def work() -> None:
             try:
@@ -2765,13 +2777,8 @@ def run(
 
     restoreKeys = _installKeyCommands(commands.put)
     try:
-        if watch is not None:
-            # Dev server: the web view (and its QR) is available from the start.
-            openWeb()
-        menu()
+        banner()
         openWindow()
-        if not state.get("quit"):
-            menu()
         # The dev server outlives its window: keep handling commands until q.
         while not state.get("quit"):
             key = commands.get()
