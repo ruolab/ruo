@@ -14,8 +14,10 @@ from typing import Any, cast
 
 from ruo.css import (
     Environment,
+    MatchNode,
     emptyStyle,
     hasContainerQueries,
+    pseudoContent,
     resolveStyleSheet,
     styleFromMapping,
 )
@@ -1282,12 +1284,125 @@ def _fitContentStyle(style: Style) -> Style:
     return result
 
 
+def _matchNodeForElement(
+    element: Element,
+    parent: MatchNode | None = None,
+    previousSiblings: tuple[MatchNode, ...] = (),
+    siblingCount: int = 1,
+    typeCount: int = 1,
+) -> MatchNode:
+    props = element.props
+    kind = element.type if isinstance(element.type, str) else None
+    className = props.get("className")
+    classes = frozenset(str(className or "").split())
+    rawId = props.get("id")
+    elementId = rawId if isinstance(rawId, str) else None
+    attributes = {name: value for name, value in props.items() if name != "key"}
+    rawPseudo = props.get("pseudo", props.get("_pseudo", ()))
+    pseudo = set(rawPseudo) if isinstance(rawPseudo, (list, tuple, set, frozenset)) else set()
+    if isinstance(rawPseudo, str):
+        pseudo = set(rawPseudo.split())
+    for name in (
+        "hover",
+        "active",
+        "focus",
+        "focus-visible",
+        "focus-within",
+        "checked",
+        "disabled",
+        "required",
+        "read-only",
+        "valid",
+        "invalid",
+        "placeholder-shown",
+    ):
+        if props.get(name):
+            pseudo.add(name)
+    if props.get("checked"):
+        pseudo.add("checked")
+    if props.get("disabled"):
+        pseudo.add("disabled")
+    if props.get("required"):
+        pseudo.add("required")
+    empty = not any(isinstance(child, (Element, str)) and child != "" for child in element.children)
+    return MatchNode(
+        kind=kind,
+        elementId=elementId,
+        classes=classes,
+        attributes=attributes,
+        pseudo=frozenset(str(item) for item in pseudo),
+        root=parent is None or kind == "Root" or bool(props.get("root")),
+        scope=parent is None or bool(props.get("scope")) or kind == "Root",
+        parent=parent,
+        previousSiblings=previousSiblings,
+        siblingCount=siblingCount,
+        typeCount=typeCount,
+        empty=empty,
+        checked=bool(props.get("checked")) or "checked" in pseudo,
+        disabled=bool(props.get("disabled")) or "disabled" in pseudo,
+        required=bool(props.get("required")) or "required" in pseudo,
+        readOnly=bool(props.get("readOnly") or props.get("read-only")) or "read-only" in pseudo,
+        valid=False if props.get("invalid") else True if props.get("valid") else None,
+        placeholderShown=bool(props.get("placeholderShown") or props.get("placeholder-shown")),
+        lang=str(props["lang"]) if props.get("lang") is not None else None,
+        direction=str(props["dir"]) if props.get("dir") is not None else None,
+    )
+
+
+def _generatedPseudoElements(
+    pseudoElement: str,
+    matchNode: MatchNode,
+    root: Root,
+) -> Element | None:
+    kind = matchNode.kind
+    if kind is None:
+        return None
+    matchNodeClasses = " ".join(matchNode.classes)
+    pseudoStyle = resolveStyleSheet(
+        root.styles,
+        matchNodeClasses,
+        kind,
+        matchNode.elementId,
+        root.size,
+        root.environment,
+        matchNode=matchNode,
+        pseudoElement=pseudoElement,
+    )
+    content = pseudoContent(
+        root.styles,
+        matchNode,
+        pseudoElement,
+        viewport=root.size,
+        environment=root.environment,
+    )
+    if not content:
+        return None
+    return Element("Text", {"style": pseudoStyle}, (content,))
+
+
+def _childrenWithGeneratedPseudo(
+    children: tuple[Element | str, ...],
+    matchNode: MatchNode,
+    root: Root,
+) -> tuple[Element | str, ...]:
+    before = _generatedPseudoElements("before", matchNode, root)
+    after = _generatedPseudoElements("after", matchNode, root)
+    if before is None and after is None:
+        return children
+    return (
+        *((before,) if before is not None else ()),
+        *children,
+        *((after,) if after is not None else ()),
+    )
+
+
 def _hostProps(
     element: Element,
     parentNode: Any = None,
     styles: StyleSheet | None = None,
     viewport: Size | None = None,
     environment: Environment | None = None,
+    matchNode: MatchNode | None = None,
 ) -> Mapping[str, Any]:
     props = {name: value for name, value in element.props.items() if name != "key"}
     kind = element.type if isinstance(element.type, str) else None
@@ -1324,6 +1439,7 @@ def _hostProps(
             environment,
             container,
             frozenset(containerNames),
+            matchNode=matchNode or _matchNodeForElement(element),
         )
         if styles is not None
         else styleFromMapping(props)
@@ -1407,6 +1523,8 @@ def _reconcile(
     instance: Instance | None,
     element: Element | str,
     root: Root,
+    matchParent: MatchNode | None = None,
+    matchNode: MatchNode | None = None,
 ) -> Instance:
     if isinstance(element, str):
         if parentKind not in {"Text", "Button", "Link"}:
@@ -1442,29 +1560,60 @@ def _reconcile(
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
         motionElement = _applyAnimate(element, root, instance, mounted=False)
-        props = _hostProps(motionElement, parentNode, root.styles, root.size, root.environment)
+        nodeMatch = matchNode or _matchNodeForElement(element, matchParent)
+        props = _hostProps(
+            motionElement,
+            parentNode,
+            root.styles,
+            root.size,
+            root.environment,
+            matchNode=nodeMatch,
+        )
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
+        renderedChildren = _childrenWithGeneratedPseudo(element.children, nodeMatch, root)
         instance.mounted = _reconcileChildren(
-            instance.node, instance.kind, instance.mounted, element.children, root
+            instance.node,
+            instance.kind,
+            instance.mounted,
+            renderedChildren,
+            root,
+            matchParent=nodeMatch,
         )
         return instance
 
     if instance is not None:
         _unmount(instance, root)
-    return _mountHost(parentNode, element, root)
+    return _mountHost(parentNode, element, root, matchParent=matchParent, matchNode=matchNode)
 
 
-def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
+def _mountHost(
+    parentNode: Any,
+    element: Element,
+    root: Root,
+    matchParent: MatchNode | None = None,
+    matchNode: MatchNode | None = None,
+) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
     kind = element.type
     motionElement = _applyAnimate(element, root, None, mounted=True)
-    props = _hostProps(motionElement, parentNode, root.styles, root.size, root.environment)
+    nodeMatch = matchNode or _matchNodeForElement(element, matchParent)
+    props = _hostProps(
+        motionElement,
+        parentNode,
+        root.styles,
+        root.size,
+        root.environment,
+        matchNode=nodeMatch,
+    )
     node = root.host.createInstance(kind, props)
     root.host.appendChild(parentNode, node)
     instance = HostInstance(kind, node, props, parentNode, element.key)
-    instance.mounted = _reconcileChildren(node, kind, [], element.children, root)
+    renderedChildren = _childrenWithGeneratedPseudo(element.children, nodeMatch, root)
+    instance.mounted = _reconcileChildren(
+        node, kind, [], renderedChildren, root, matchParent=nodeMatch
+    )
     return instance
 
 
@@ -1684,10 +1833,32 @@ def _reconcileChildren(
     old: list[Instance],
     elements: tuple[Element | str, ...],
     root: Root,
+    matchParent: MatchNode | None = None,
+    matchElements: tuple[Element | str, ...] | None = None,
 ) -> list[Instance]:
     keyed: dict[str | int, Instance] = {}
     unkeyed: list[Instance] = []
     oldIndex: dict[int, int] = {}
+    matchSource = matchElements if matchElements is not None else elements
+    elementItems = [item for item in matchSource if isinstance(item, Element)]
+    siblingCount = len(elementItems)
+    typeTotals: dict[str, int] = {}
+    for item in elementItems:
+        itemKind = item.type.lower() if isinstance(item.type, str) else ""
+        typeTotals[itemKind] = typeTotals.get(itemKind, 0) + 1
+    matchNodes: dict[int, MatchNode] = {}
+    precedingMatchSiblings: list[MatchNode] = []
+    for item in elementItems:
+        itemKind = item.type.lower() if isinstance(item.type, str) else ""
+        matchNode = _matchNodeForElement(
+            item,
+            matchParent,
+            tuple(precedingMatchSiblings),
+            siblingCount=siblingCount,
+            typeCount=typeTotals.get(itemKind, 1),
+        )
+        matchNodes[id(item)] = matchNode
+        precedingMatchSiblings.append(matchNode)
     for index, instance in enumerate(old):
         oldIndex[id(instance)] = index
         key = _instanceKey(instance)
@@ -1708,7 +1879,17 @@ def _reconcileChildren(
             nextUnkeyed += 1
         else:
             match = None
-        result.append(_reconcile(parentNode, parentKind, match, element, root))
+        result.append(
+            _reconcile(
+                parentNode,
+                parentKind,
+                match,
+                element,
+                root,
+                matchParent=matchParent,
+                matchNode=matchNodes.get(id(element)) if isinstance(element, Element) else None,
+            )
+        )
 
     for leftover in keyed.values():
         _unmount(leftover, root)
@@ -1769,6 +1950,7 @@ def _elementStyle(
     environment: Environment | None = None,
     container: Size | None = None,
     containerNames: frozenset[str] = frozenset(),
+    matchNode: MatchNode | None = None,
 ) -> Style | None:
     className = props.get("className")
     resolved = resolveStyleSheet(
@@ -1780,6 +1962,7 @@ def _elementStyle(
         environment,
         container,
         containerNames,
+        matchNode=matchNode,
     )
     style = styleFromMapping(props)
     if style is not None:

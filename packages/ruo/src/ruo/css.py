@@ -327,63 +327,737 @@ def styleFromMapping(props: Mapping[str, Any]) -> Style | None:
 
 
 @dataclass(frozen=True)
+class AttributeSelector:
+    """One attribute selector."""
+
+    name: str
+    operator: str = ""
+    value: str = ""
+    caseInsensitive: bool = False
+
+
+@dataclass(frozen=True)
+class PseudoClass:
+    """One pseudo-class, optionally with an argument."""
+
+    name: str
+    argument: str = ""
+
+
+@dataclass(frozen=True)
+class MatchNode:
+    """Renderer-agnostic node exposed to selector matching."""
+
+    kind: str | None = None
+    elementId: str | None = None
+    classes: frozenset[str] = frozenset()
+    attributes: Mapping[str, Any] = field(default_factory=dict)
+    pseudo: frozenset[str] = frozenset()
+    root: bool = False
+    scope: bool = False
+    parent: MatchNode | None = None
+    previousSiblings: tuple[MatchNode, ...] = ()
+    children: tuple[MatchNode, ...] = ()
+    siblingCount: int = 1
+    typeCount: int = 1
+    empty: bool = True
+    checked: bool = False
+    disabled: bool = False
+    required: bool = False
+    valid: bool | None = None
+    placeholderShown: bool = False
+    readOnly: bool = False
+    lang: str | None = None
+    direction: str | None = None
+
+
+@dataclass(frozen=True)
 class Selector:
-    """A simple compound selector: ``View.card#main``, ``.card.primary`` or ``*``."""
+    """A compound or complex selector; ``left`` + ``combinator`` form a chain."""
 
     tag: str | None = None
     elementId: str | None = None
     classes: frozenset[str] = frozenset()
     root: bool = False
+    attributes: tuple[AttributeSelector, ...] = ()
+    pseudoClasses: tuple[PseudoClass, ...] = ()
+    pseudoElement: str | None = None
+    left: Selector | None = None
+    combinator: str = ""
 
     @property
     def specificity(self) -> tuple[int, int, int]:
-        return (
-            1 if self.elementId else 0,
-            len(self.classes) + (1 if self.root else 0),
-            1 if self.tag else 0,
+        own = _addSpecificity(
+            (
+                1 if self.elementId else 0,
+                len(self.classes) + len(self.attributes),
+                1 if self.tag else 0,
+            ),
+            _pseudoSpecificity(self),
         )
+        if self.pseudoElement:
+            own = _addSpecificity(own, (0, 0, 1))
+        if self.left is not None:
+            own = _addSpecificity(own, self.left.specificity)
+        return own
 
     def matches(
         self,
         kind: str | None,
         elementId: str | None,
         classes: frozenset[str],
+        *,
+        attributes: Mapping[str, Any] | None = None,
+        pseudo: frozenset[str] = frozenset(),
+        parent: MatchNode | None = None,
+        previousSiblings: tuple[MatchNode, ...] = (),
+        root: bool = False,
+        node: MatchNode | None = None,
+        pseudoElement: str | None = None,
     ) -> bool:
-        if self.tag is not None and (kind is None or self.tag.lower() != kind.lower()):
-            return False
-        if self.elementId is not None and self.elementId != elementId:
-            return False
-        return self.classes <= classes
+        matchNode = node or MatchNode(
+            kind=kind,
+            elementId=elementId,
+            classes=classes,
+            attributes=attributes or {},
+            pseudo=pseudo,
+            parent=parent,
+            previousSiblings=previousSiblings,
+            root=root,
+            checked="checked" in pseudo or bool((attributes or {}).get("checked")),
+            disabled="disabled" in pseudo or bool((attributes or {}).get("disabled")),
+            required="required" in pseudo or bool((attributes or {}).get("required")),
+            readOnly="read-only" in pseudo or bool((attributes or {}).get("readOnly")),
+        )
+        return _matchesChain(matchNode, self, pseudoElement=pseudoElement)
 
 
-_SELECTOR_TOKEN = re.compile(r"[.#]?[\w-]+|\*")
+def _addSpecificity(
+    left: tuple[int, int, int], right: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    return (left[0] + right[0], left[1] + right[1], left[2] + right[2])
 
 
-def parseSelector(text: str) -> Selector | None:
-    """Parse one compound selector, or ``None`` when unsupported."""
+def _pseudoSpecificity(selector: Selector) -> tuple[int, int, int]:
+    total = (0, 0, 0)
+    for pseudo in selector.pseudoClasses:
+        if pseudo.name == "where":
+            continue
+        if pseudo.name in ("not", "is", "has", "matches") and pseudo.argument:
+            choices = _parseSelectorList(pseudo.argument)
+            if choices:
+                inner = max(choice.specificity for choice in choices)
+                total = _addSpecificity(total, inner)
+                continue
+        total = _addSpecificity(total, (0, 1, 0))
+    if selector.root:
+        total = _addSpecificity(total, (0, 1, 0))
+    return total
+
+
+def _skipSpace(text: str, index: int) -> int:
+    while index < len(text) and text[index].isspace():
+        index += 1
+    return index
+
+
+def _readName(text: str, index: int) -> tuple[str, int]:
+    start = index
+    while index < len(text) and (text[index].isalnum() or text[index] in ("_", "-", "\\")):
+        index += 1
+    return text[start:index], index
+
+
+def _readQuoted(text: str, index: int) -> tuple[str, int]:
+    quote = text[index]
+    index += 1
+    output: list[str] = []
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            output.append(text[index + 1])
+            index += 2
+            continue
+        if char == quote:
+            return "".join(output), index + 1
+        output.append(char)
+        index += 1
+    return "".join(output), index
+
+
+def _readParenthesized(text: str, index: int) -> tuple[str, int]:
+    if index >= len(text) or text[index] != "(":
+        return "", index
+    depth = 1
+    start = index + 1
+    index += 1
+    quote: str | None = None
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:index], index + 1
+        index += 1
+    return text[start:index], index
+
+
+def _readBracketed(text: str, index: int) -> tuple[str, int]:
+    start = index + 1
+    index += 1
+    quote: str | None = None
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "]":
+            return text[start:index], index + 1
+        index += 1
+    return text[start:index], index
+
+
+def _parseAttribute(inner: str) -> AttributeSelector | None:
+    inner = inner.strip()
+    match = re.match(r"([A-Za-z_][\w-]*|\*)(.*)$", inner, re.DOTALL)
+    if match is None:
+        return None
+    name, rest = match.group(1), match.group(2).strip()
+    if name == "*":
+        return None
+    if not rest:
+        return AttributeSelector(name=name)
+    operator = ""
+    for candidate in ("~=", "|=", "^=", "$=", "*=", "="):
+        if rest.startswith(candidate):
+            operator = candidate
+            rest = rest[len(candidate) :].strip()
+            break
+    if not operator:
+        return None
+    if rest.startswith(("'", '"')):
+        value, consumed = _readQuoted(rest, 0)
+        remainder = rest[consumed:].strip()
+    else:
+        valueMatch = re.match(r"([^\s]+)(.*)$", rest, re.DOTALL)
+        if valueMatch is None:
+            return None
+        value, remainder = valueMatch.group(1), valueMatch.group(2).strip()
+    caseInsensitive = bool(re.match(r"i(?:\s*$)", remainder, re.IGNORECASE))
+    return AttributeSelector(
+        name=name, operator=operator or "=", value=value, caseInsensitive=caseInsensitive
+    )
+
+
+def _compoundBoundary(text: str, index: int) -> bool:
+    if index >= len(text):
+        return True
+    return text[index].isspace() or text[index] in (">", "+", "~", ",", ")", "]")
+
+
+def _parseSelectorAt(text: str, index: int) -> tuple[Selector | None, int, bool]:
+    index = _skipSpace(text, index)
+    tag: str | None = None
+    elementId: str | None = None
+    classes: set[str] = set()
+    attributes: list[AttributeSelector] = []
+    pseudoClasses: list[PseudoClass] = []
+    pseudoElement: str | None = None
+    root = False
+    matched = False
+
+    if index < len(text) and text[index] == "*":
+        tag = None
+        index += 1
+        matched = True
+    elif index < len(text) and (text[index].isalnum() or text[index] in ("_", "-")):
+        tag, index = _readName(text, index)
+        matched = bool(tag)
+
+    while index < len(text):
+        char = text[index]
+        if char == ".":
+            name, index = _readName(text, index + 1)
+            if not name:
+                return None, index, matched
+            classes.add(name)
+            matched = True
+            continue
+        if char == "#":
+            elementId, index = _readName(text, index + 1)
+            if not elementId:
+                return None, index, matched
+            matched = True
+            continue
+        if char == "[":
+            inner, index = _readBracketed(text, index)
+            attribute = _parseAttribute(inner)
+            if attribute is None:
+                return None, index, matched
+            attributes.append(attribute)
+            matched = True
+            continue
+        if char == ":":
+            isElement = index + 1 < len(text) and text[index + 1] == ":"
+            nameStart = index + 2 if isElement else index + 1
+            name, nameEnd = _readName(text, nameStart)
+            if not name:
+                return None, index, matched
+            name = name.lower()
+            index = nameEnd
+            argument = ""
+            if index < len(text) and text[index] == "(":
+                argument, index = _readParenthesized(text, index)
+            generatedElements = (
+                "before",
+                "after",
+                "marker",
+                "placeholder",
+                "selection",
+                "first-line",
+                "first-letter",
+            )
+            if isElement or name in generatedElements:
+                pseudoElement = name
+            else:
+                if name == "root":
+                    root = True
+                pseudoClasses.append(PseudoClass(name=name, argument=argument))
+            matched = True
+            continue
+        break
+
+    if not matched:
+        return None, index, matched
+    return (
+        Selector(
+            tag=tag,
+            elementId=elementId,
+            classes=frozenset(classes),
+            root=root,
+            attributes=tuple(attributes),
+            pseudoClasses=tuple(pseudoClasses),
+            pseudoElement=pseudoElement,
+        ),
+        index,
+        matched,
+    )
+
+
+def _splitSelectorList(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char in ("(", "["):
+            depth += 1
+        elif char in (")", "]"):
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+        index += 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def _parseSelectorList(text: str) -> list[Selector]:
+    selectors: list[Selector] = []
+    for part in _splitSelectorList(text):
+        selector = parseSelector(part)
+        if selector is not None:
+            selectors.append(selector)
+    return selectors
+
+
+def _parseSelector(text: str) -> Selector | None:
     text = text.strip()
     if not text:
         return None
-    if text == ":root":
-        return Selector(root=True)
-    if any(char in text for char in " >+~:[]()"):
-        return None
-    tokens = _SELECTOR_TOKEN.findall(text)
-    if "".join(tokens) != text:
-        return None
-    tag = None
-    elementId = None
-    classes: set[str] = set()
-    for token in tokens:
-        if token == "*":
+    index = 0
+    left: Selector | None = None
+    length = len(text)
+
+    while index < length:
+        beforeSpace = index
+        index = _skipSpace(text, index)
+        hadSpace = index > beforeSpace
+        if index >= length:
+            break
+        relation = ""
+        if text[index] in (">", "+", "~"):
+            relation = text[index]
+            index += 1
+            index = _skipSpace(text, index)
+        elif hadSpace and left is not None:
+            relation = " "
+        if left is None:
+            current, index, _matched = _parseSelectorAt(text, index)
+            if current is None:
+                return None
+            left = current
             continue
-        if token.startswith("."):
-            classes.add(token[1:])
-        elif token.startswith("#"):
-            elementId = token[1:]
+        if relation == "":
+            return None
+        current, index, _matched = _parseSelectorAt(text, index)
+        if current is None:
+            return None
+        left = _withLeft(current, left, relation)
+    return left
+
+
+def _withLeft(current: Selector, left: Selector, combinator: str) -> Selector:
+    return Selector(
+        tag=current.tag,
+        elementId=current.elementId,
+        classes=current.classes,
+        root=current.root,
+        attributes=current.attributes,
+        pseudoClasses=current.pseudoClasses,
+        pseudoElement=current.pseudoElement,
+        left=left,
+        combinator=combinator,
+    )
+
+
+def parseSelector(text: str) -> Selector | None:
+    """Parse one complex selector, or ``None`` when unsupported."""
+    return _parseSelector(text.strip()) if text.strip() else None
+
+
+def _attrNameVariants(name: str) -> tuple[str, ...]:
+    hyphen = re.sub(r"(?<!^)([A-Z])", r"-\1", name).lower()
+    camel = re.sub(r"-([a-z])", lambda match: match.group(1).upper(), name)
+    variants = [name, name.lower(), hyphen, camel]
+    if name == "class":
+        variants.extend(["className", "class"])
+    if name == "for":
+        variants.extend(["htmlFor", "for"])
+    return tuple(dict.fromkeys(variants))
+
+
+def _attributeValue(attributes: Mapping[str, Any], name: str) -> tuple[bool, str]:
+    for candidate in _attrNameVariants(name):
+        if candidate in attributes:
+            value = attributes[candidate]
+            if value is None:
+                return True, ""
+            if value is False:
+                return True, "false"
+            if value is True:
+                return True, "true"
+            return True, str(value)
+    return False, ""
+
+
+def _matchAttribute(attributes: Mapping[str, Any], selector: AttributeSelector) -> bool:
+    present, rawValue = _attributeValue(attributes, selector.name)
+    if not present:
+        return False
+    if selector.operator == "":
+        return True
+    actual = rawValue.lower() if selector.caseInsensitive else rawValue
+    expected = selector.value.lower() if selector.caseInsensitive else selector.value
+    operator = selector.operator
+    if operator == "=":
+        return actual == expected
+    if operator == "~=":
+        return expected in actual.split()
+    if operator == "|=":
+        return actual == expected or actual.startswith(expected + "-")
+    if operator == "^=":
+        return actual.startswith(expected)
+    if operator == "$=":
+        return actual.endswith(expected)
+    if operator == "*=":
+        return expected in actual
+    return False
+
+
+def _matchNth(argument: str, index: int, count: int, last: bool = False) -> bool:
+    argument = argument.strip().lower()
+    if argument in ("odd", "2n+1"):
+        a, b = 2, 1
+    elif argument in ("even", "2n"):
+        a, b = 2, 0
+    elif re.fullmatch(r"[+-]?\d+", argument):
+        a, b = 0, int(argument)
+    else:
+        match = re.fullmatch(r"([+-]?\d*)n(?:\s*([+-]\s*\d+))?", argument.replace(" ", ""))
+        if match is None:
+            return False
+        aText, bText = match.groups()
+        if aText == "+":
+            a = 1
+        elif aText == "-":
+            a = -1
+        elif aText == "":
+            a = 1
         else:
-            tag = token
-    return Selector(tag=tag, elementId=elementId, classes=frozenset(classes))
+            a = int(aText)
+        b = int(bText.replace(" ", "")) if bText else 0
+    actualIndex = count - index + 1 if last else index
+    if a == 0:
+        return actualIndex == b
+    n = (actualIndex - b) / a
+    return n.is_integer() and n >= 0
+
+
+def _descendants(node: MatchNode) -> list[MatchNode]:
+    output: list[MatchNode] = []
+    for child in node.children:
+        output.append(child)
+        output.extend(_descendants(child))
+    return output
+
+
+def _relativeHas(node: MatchNode, argument: str) -> bool:
+    argument = argument.strip()
+    if not argument:
+        return False
+    candidates: list[MatchNode]
+    if argument.startswith(">"):
+        candidates = list(node.children)
+    elif argument.startswith(("+", "~")):
+        # Following siblings are not retained in this lightweight match node.
+        candidates = []
+    else:
+        candidates = _descendants(node)
+    if argument.startswith((">", "+", "~")):
+        argument = argument[1:].strip()
+    selector = parseSelector(argument)
+    if selector is None:
+        return False
+    return any(_matchesChain(candidate, selector) for candidate in candidates)
+
+
+def _matchPseudoReadOnly(node: MatchNode) -> bool:
+    return bool(
+        node.readOnly or node.attributes.get("readOnly") or node.attributes.get("read-only")
+    )
+
+
+def _matchPseudo(node: MatchNode, pseudo: PseudoClass) -> bool:
+    name = pseudo.name
+    argument = pseudo.argument
+    kind = (node.kind or "").lower()
+    previous = node.previousSiblings
+    siblingIndex = len(previous) + 1
+    typePrevious = [item for item in previous if (item.kind or "").lower() == kind]
+    typeIndex = len(typePrevious) + 1
+    siblingCount = max(node.siblingCount, siblingIndex)
+    typeCount = max(node.typeCount, typeIndex)
+
+    if name in node.pseudo:
+        return True
+    match name:
+        case "root":
+            return node.root
+        case "scope":
+            return node.scope or node.root
+        case "defined":
+            return True
+        case "hover":
+            return "hover" in node.pseudo or bool(node.attributes.get("hover"))
+        case "active":
+            return "active" in node.pseudo or bool(node.attributes.get("active"))
+        case "focus":
+            return "focus" in node.pseudo or bool(node.attributes.get("focus"))
+        case "focus-visible":
+            return "focus-visible" in node.pseudo or "focus" in node.pseudo
+        case "focus-within":
+            return "focus-within" in node.pseudo or "focus" in node.pseudo
+        case "checked":
+            return node.checked or bool(node.attributes.get("checked"))
+        case "selected":
+            return bool(node.attributes.get("selected")) or node.checked
+        case "disabled":
+            return node.disabled or bool(node.attributes.get("disabled"))
+        case "enabled":
+            return not (node.disabled or bool(node.attributes.get("disabled")))
+        case "required":
+            return node.required or bool(node.attributes.get("required"))
+        case "optional":
+            return not (node.required or bool(node.attributes.get("required")))
+        case "read-only":
+            return _matchPseudoReadOnly(node)
+        case "read-write":
+            return not _matchPseudoReadOnly(node)
+        case "valid":
+            return node.valid is True or node.attributes.get("valid") is True
+        case "invalid":
+            return node.valid is False or bool(node.attributes.get("invalid"))
+        case "placeholder-shown":
+            return node.placeholderShown
+        case "empty":
+            return node.empty
+        case "first-child":
+            return siblingIndex == 1
+        case "last-child":
+            return siblingIndex == siblingCount
+        case "only-child":
+            return siblingIndex == 1 and siblingCount == 1
+        case "nth-child":
+            return _matchNth(argument, siblingIndex, siblingCount)
+        case "nth-last-child":
+            return _matchNth(argument, siblingIndex, siblingCount, last=True)
+        case "first-of-type":
+            return typeIndex == 1
+        case "last-of-type":
+            return typeIndex == typeCount
+        case "only-of-type":
+            return typeIndex == 1 and typeCount == 1
+        case "nth-of-type":
+            return _matchNth(argument, typeIndex, typeCount)
+        case "nth-last-of-type":
+            return _matchNth(argument, typeIndex, typeCount, last=True)
+        case "nth-col":
+            return _matchNth(argument, siblingIndex, siblingCount)
+        case "nth-last-col":
+            return _matchNth(argument, siblingIndex, siblingCount, last=True)
+        case "not":
+            choices = _parseSelectorList(argument)
+            return not any(_matchesChain(node, choice) for choice in choices)
+        case "is" | "where" | "matches":
+            choices = _parseSelectorList(argument)
+            return any(_matchesChain(node, choice) for choice in choices)
+        case "has":
+            return _relativeHas(node, argument)
+        case "dir":
+            direction = node.direction or str(node.attributes.get("dir", ""))
+            return direction.lower() == argument.lower()
+        case "lang":
+            value = node.lang or str(node.attributes.get("lang", ""))
+            wanted = argument.strip("\"'").lower()
+            return value.lower() == wanted or value.lower().startswith(wanted + "-")
+        case "state":
+            return argument in node.pseudo
+        case _:
+            return False
+
+
+def pseudoContent(
+    sheet: StyleSheet,
+    matchNode: MatchNode,
+    pseudoElement: str,
+    *,
+    viewport: Size | None = None,
+    environment: Environment | None = None,
+    container: Size | None = None,
+    containerNames: frozenset[str] = frozenset(),
+) -> str:
+    """Return generated ``content`` for a supported pseudo-element."""
+    matches: list[tuple[int, int, str]] = []
+    candidates = _ruleIndex(sheet).candidates(
+        matchNode.kind, matchNode.elementId, matchNode.classes
+    )
+    for rule in candidates:
+        if rule.selector.pseudoElement != pseudoElement:
+            continue
+        if not _matchesChain(matchNode, rule.selector, pseudoElement=pseudoElement):
+            continue
+        if rule.media is not None and (
+            viewport is None or not rule.media.test(viewport, environment)
+        ):
+            continue
+        if rule.supports is not None and not rule.supports.test(Size(0, 0), environment):
+            continue
+        rawContent = rule.declarations.get("content")
+        if rawContent is None:
+            continue
+        value = _contentValue(rawContent.strip(), matchNode)
+        matches.append((rule.specificity[0], rule.specificity[1], value))
+    if not matches:
+        return ""
+    # Simplified content cascade: source order is preserved by append order.
+    return matches[-1][2]
+
+
+def _contentValue(raw: str, matchNode: MatchNode) -> str:
+    if raw in ("none", "normal", "") or raw == '""' or raw == "''":
+        return ""
+    if raw.startswith(("'", '"')):
+        value, _ = _readQuoted(raw, 0)
+        return value
+    if raw.startswith("attr(") and raw.endswith(")"):
+        inner = raw[5:-1].strip()
+        name = re.match(r"([A-Za-z_][\w-]*)", inner)
+        if name is not None:
+            _present, value = _attributeValue(matchNode.attributes, name.group(1))
+            return value
+        return ""
+    if raw == "open-quote":
+        return '"'
+    if raw == "close-quote":
+        return '"'
+    return raw
+
+
+def _matchCompound(node: MatchNode, selector: Selector, pseudoElement: str | None = None) -> bool:
+    if selector.pseudoElement != pseudoElement:
+        return False
+    if (
+        selector.tag is not None
+        and selector.tag != "*"
+        and (node.kind is None or selector.tag.lower() != node.kind.lower())
+    ):
+        return False
+    if selector.elementId is not None and selector.elementId != node.elementId:
+        return False
+    if not selector.classes <= node.classes:
+        return False
+    if not all(_matchAttribute(node.attributes, attribute) for attribute in selector.attributes):
+        return False
+    return all(_matchPseudo(node, pseudo) for pseudo in selector.pseudoClasses)
+
+
+def _matchesChain(node: MatchNode, selector: Selector, pseudoElement: str | None = None) -> bool:
+    if not _matchCompound(node, selector, pseudoElement=pseudoElement):
+        return False
+    if selector.left is None:
+        return True
+    left = selector.left
+    relation = selector.combinator or " "
+    if relation == ">":
+        return node.parent is not None and _matchesChain(node.parent, left)
+    if relation == "+":
+        if not node.previousSiblings:
+            return False
+        return _matchesChain(node.previousSiblings[-1], left)
+    if relation == "~":
+        return any(_matchesChain(previous, left) for previous in reversed(node.previousSiblings))
+    current = node.parent
+    while current is not None:
+        if _matchesChain(current, left):
+            return True
+        current = current.parent
+    return False
 
 
 # -- rules ------------------------------------------------------------------
@@ -703,8 +1377,17 @@ class CSSRule:
         kind: str | None,
         elementId: str | None,
         classes: frozenset[str],
+        *,
+        matchNode: MatchNode | None = None,
+        pseudoElement: str | None = None,
     ) -> bool:
-        return self.selector.matches(kind, elementId, classes)
+        return self.selector.matches(
+            kind,
+            elementId,
+            classes,
+            node=matchNode,
+            pseudoElement=pseudoElement,
+        )
 
 
 def _matchingBrace(text: str, start: int) -> int:
@@ -1040,10 +1723,30 @@ def resolveStyleSheet(
     environment: Environment | None = None,
     container: Size | None = None,
     containerNames: frozenset[str] = frozenset(),
+    matchNode: MatchNode | None = None,
+    pseudoElement: str | None = None,
 ) -> Style:
     """Apply the cascade of *sheet* for an element, then its inline classes."""
     cache = _styleCache(sheet)
-    cacheKey = (className, kind, elementId, viewport, environment, container, containerNames)
+    classes = frozenset((className or "").split())
+    matchNode = matchNode or MatchNode(
+        kind=kind,
+        elementId=elementId,
+        classes=classes,
+        root=True,
+        scope=True,
+    )
+    cacheKey = (
+        className,
+        kind,
+        elementId,
+        viewport,
+        environment,
+        container,
+        containerNames,
+        repr(matchNode),
+        pseudoElement,
+    )
     try:
         cached = cache.get(cacheKey)
     except TypeError:  # unhashable value somewhere in the key
@@ -1057,12 +1760,17 @@ def resolveStyleSheet(
         cache[cacheKey] = style
         return style
 
-    classes = frozenset((className or "").split())
     known = [name for name in (className or "").split() if name in sheet.classes]
     base = sheet.resolve(" ".join(known)) if known else _EMPTY_STYLE
     rules = []
     for rule in _ruleIndex(sheet).candidates(kind, elementId, classes):
-        if not rule.matches(kind, elementId, classes):
+        if not rule.selector.matches(
+            kind,
+            elementId,
+            classes,
+            node=matchNode,
+            pseudoElement=pseudoElement,
+        ):
             continue
         if rule.media is not None and (
             viewport is None or not rule.media.test(viewport, environment)

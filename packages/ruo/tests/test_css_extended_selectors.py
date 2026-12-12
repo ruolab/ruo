@@ -1,0 +1,126 @@
+"""Extended selector matching and generated pseudo-element checks."""
+
+from __future__ import annotations
+
+from ruo import Root, Text, View
+from ruo.css import MatchNode, parseSelector, stylesheetFromCss
+from ruo_test import HeadlessBackend, Node, TextNode, toDict
+
+
+def renderedTexts(node: Node | TextNode | str | object) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, TextNode):
+        return [node.text]
+    if not isinstance(node, Node):
+        return []
+    output: list[str] = []
+    for child in node.children:
+        output.extend(renderedTexts(child))
+    return output
+
+
+def test_attribute_selector_operators_and_case() -> None:
+    node = MatchNode(
+        kind="View",
+        attributes={
+            "data-tags": "one two",
+            "lang": "en-US",
+            "data-prefix": "Hello World",
+            "data-suffix": "World Hello",
+            "data-substring": "xxhelloxx",
+            "title": "Bonjour",
+        },
+    )
+    for selector in (
+        "[data-tags]",
+        '[data-tags~="two"]',
+        '[lang|="en"]',
+        '[data-prefix^="Hello"]',
+        '[data-suffix$="Hello"]',
+        '[data-substring*="hello"]',
+        '[title="bonjour" i]',
+    ):
+        parsed = parseSelector(selector)
+        assert parsed is not None
+        assert parsed.matches(None, None, frozenset(), node=node), selector
+
+
+def test_pseudo_classes_and_structural_selectors() -> None:
+    first = MatchNode(kind="Text", classes=frozenset({"a"}))
+    second = MatchNode(kind="Text", classes=frozenset({"b"}), previousSiblings=(first,))
+    third = MatchNode(kind="View", previousSiblings=(first, second), siblingCount=3, typeCount=2)
+    checked = MatchNode(
+        kind="Input", checked=True, disabled=True, required=True, pseudo=frozenset({"hover"})
+    )
+
+    assert parseSelector(".a + .b").matches(None, None, frozenset(), node=second)  # type: ignore[union-attr]
+    assert parseSelector(".a ~ View").matches(None, None, frozenset(), node=third)  # type: ignore[union-attr]
+    assert parseSelector(":nth-child(3)").matches(None, None, frozenset(), node=third)  # type: ignore[union-attr]
+    assert parseSelector(":nth-of-type(1)").matches(None, None, frozenset(), node=third)  # type: ignore[union-attr]
+    for selector in (":checked", ":disabled", ":required", ":hover", ":not(:enabled)"):
+        parsed = parseSelector(selector)
+        assert parsed is not None
+        assert parsed.matches(None, None, frozenset(), node=checked), selector
+
+    nested = MatchNode(kind="View", children=(MatchNode(kind="Image"),))
+    assert parseSelector(":has(Image)").matches(None, None, frozenset(), node=nested)  # type: ignore[union-attr]
+
+
+def test_runtime_applies_complex_and_pseudo_element_styles() -> None:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        styles=stylesheetFromCss(
+            """
+            View.card > Text.title { color: #FF0000; }
+            View.card > Text.title + Text.detail { color: #00FF00; }
+            [data-x="1"] { width: 4px; }
+            View.card::before { content: "Prefix "; }
+            View.card::after { content: attr(data-suffix); }
+            View:checked { opacity: .5; }
+            Text:required { height: 1px; }
+            """
+        ),
+    )
+    root.render(
+        View(
+            className="card",
+            checked=True,
+            **{"data-x": "1", "data-suffix": "suffix"},
+            children=[
+                Text(className="title", children=["Title"]),
+                Text(className="detail", children=["Detail"], required=True),
+            ],
+        )
+    )
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    rendered = repr(toDict(viewNode))
+    assert "Prefix" in rendered
+    assert "suffix" in rendered
+    texts = renderedTexts(viewNode)
+    assert texts.index("Prefix ") < texts.index("Title") < texts.index("suffix")
+    assert viewNode.props["style"].opacity == 0.5
+    assert viewNode.props["style"].width == "4px"
+    title = next(
+        child
+        for child in viewNode.children
+        if isinstance(child, Node)
+        and child.kind == "Text"
+        and child.props.get("className") == "title"
+    )
+    assert isinstance(title, Node)
+    assert title.props["style"].color == "#FF0000"
+    detail = next(
+        child
+        for child in viewNode.children
+        if isinstance(child, Node)
+        and child.kind == "Text"
+        and child.props.get("className") == "detail"
+    )
+    assert isinstance(detail, Node)
+    assert detail.props["style"].color == "#00FF00"
+    assert detail.props["style"].height == "1px"

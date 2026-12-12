@@ -32,6 +32,13 @@ def test_style_from_mapping_expands_aliases_and_shorthands() -> None:
     assert style.borderColor == "red"
 
 
+def test_style_from_mapping_keeps_corner_shape_shorthand() -> None:
+    style = styleFromMapping({"style": {"corner-shape": "scoop notch"}})
+
+    assert style is not None
+    assert style.cornerShape == "scoop notch"
+
+
 def test_style_from_mapping_memoizes_equal_dicts() -> None:
     first = styleFromMapping({"style": {"margin": "8px 16px", "color": "red"}})
     second = styleFromMapping({"style": {"color": "red", "margin": "8px 16px"}})
@@ -107,8 +114,13 @@ def test_parse_selector() -> None:
 
     assert parseSelector("*") is not None
     assert parseSelector(":root") is not None
-    assert parseSelector(".a .b") is None
-    assert parseSelector(":hover") is None
+    combinator = parseSelector(".a .b")
+    assert combinator is not None
+    assert combinator.combinator == " "
+    assert combinator.classes == frozenset({"b"})
+    assert combinator.left is not None
+    assert combinator.left.classes == frozenset({"a"})
+    assert parseSelector(":hover") is not None
 
 
 def test_parse_css_rules() -> None:
@@ -185,11 +197,14 @@ def test_custom_properties_and_var() -> None:
     assert style.backgroundColor == "#00FF00"
 
 
-def test_unsupported_selectors_are_skipped() -> None:
+def test_combinator_selectors_are_accepted() -> None:
     rules = parseCss(".a .b { color: red; } .ok { color: blue; }")
 
-    assert len(rules) == 1
-    assert rules[0].selector.classes == frozenset({"ok"})
+    assert len(rules) == 2
+    assert rules[0].selector.classes == frozenset({"b"})
+    assert rules[0].selector.left is not None
+    assert rules[0].selector.left.classes == frozenset({"a"})
+    assert rules[1].selector.classes == frozenset({"ok"})
 
 
 def test_root_applies_css_styles_to_elements() -> None:
