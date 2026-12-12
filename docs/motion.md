@@ -2,12 +2,11 @@
 
 ## Composants async dans le JSX
 
-Un composant `@component async def` s’appelle **comme un composant normal** ; ne pas le `await`. On ne l’enveloppe pas dans `asyncio.run`, `threading`, ni view model.
+Un composant `async def` s’appelle **comme un composant normal** ; ne pas le `await`. On ne l’enveloppe pas dans `asyncio.run`, `threading`, ni view model.
 
 ```python
-from ruo import Element, Text, View, component
+from ruo import Element, Text, View
 
-@component
 async def Profile(userId: int) -> Element:
     profile = await fetchProfile(userId)
     return (
@@ -16,7 +15,6 @@ async def Profile(userId: int) -> Element:
         </View>
     )
 
-@component
 def App() -> Element:
     return (
         <View>
@@ -73,10 +71,9 @@ Skia : interpolation keyframes pour propriétés comme `opacity`, `color`, `back
 
 ## Composants custom
 
-Rien n’est injecté automatiquement. Un composant `@component` doit accepter `animate`, `initial`, `transition`, `variants`, etc. et les forwarder à un hôte interne. `motionComponent(Card)` ne forwarde pas pour vous. Fragments `<>...</>`, chaînes brutes, providers, composants async, composants custom sans forwarding : mettre `animate` sur un hôte interne et s’assurer qu’il est rendu. Un composant custom peut animer zéro, un, ou plusieurs hôtes explicitement.
+Rien n’est injecté automatiquement. Un composant doit accepter `animate`, `initial`, `transition`, `variants`, etc. et les forwarder à un hôte interne. `motionComponent(Card)` ne forwarde pas pour vous. Fragments `<>...</>`, chaînes brutes, providers, composants async, composants custom sans forwarding : mettre `animate` sur un hôte interne et s’assurer qu’il est rendu. Un composant custom peut animer zéro, un, ou plusieurs hôtes explicitement.
 
 ```python
-@component
 def Card(animate=None, initial=None, children=None):
     return View(animate=animate, initial=initial, children=children or [])
 ```
