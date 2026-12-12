@@ -12,6 +12,9 @@ from typing import Any
 
 __all__ = ["installKeyCommands"]
 
+# Terminal fds with a running key reader, so two servers never split keys.
+_owners: set[int] = set()
+
 
 def installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
     """Read single keys from the terminal (Expo-style dev commands).
@@ -28,8 +31,12 @@ def installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
         return lambda: None
     try:
         fd = sys.stdin.fileno()
+        if fd in _owners:
+            # Another server in this process already reads the terminal.
+            return lambda: None
         saved = termios.tcgetattr(fd)
         tty.setcbreak(fd)
+        _owners.add(fd)
     except (termios.error, OSError):
         return lambda: None
     stop = threading.Event()
@@ -42,6 +49,7 @@ def installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
             return
         restored = True
         stop.set()
+        _owners.discard(fd)
         with contextlib.suppress(Exception):
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
