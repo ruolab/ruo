@@ -7,7 +7,8 @@ Run it with:
 
 from __future__ import annotations
 
-from ruo import Element, Text, TextInput, View, component, useState
+from ruo import Element, Text, TextInput, View, useState
+from ruo.element import el
 from ruo.style import Style
 from ruo_skia import run
 
@@ -32,7 +33,6 @@ ROW = Style(flexDirection="row", gap=8, alignItems="center")
 SWATCH = Style(width=44, height=44, borderRadius=8, backgroundColor="#3F3F46")
 
 
-@component
 def Chip(label: str) -> Element:
     hovered, setHovered = useState(False)
     return View(
@@ -49,7 +49,6 @@ def Chip(label: str) -> Element:
     )
 
 
-@component
 def AnimatedButton(label: str) -> Element:
     hovered, setHovered = useState(False)
     pressed, setPressed = useState(False)
@@ -71,7 +70,6 @@ def AnimatedButton(label: str) -> Element:
     )
 
 
-@component
 def TextInputDemo() -> Element:
     value, setValue = useState("")
     return View(
@@ -95,7 +93,6 @@ def TextInputDemo() -> Element:
     )
 
 
-@component
 def Gallery() -> Element:
     return View(
         style=PAGE,
@@ -155,7 +152,7 @@ def Gallery() -> Element:
                                     flexWrap="wrap",
                                     gap=8,
                                 ),
-                                children=[Chip(label=f"chip {index}") for index in range(6)],
+                                children=[el(Chip, label=f"chip {index}") for index in range(6)],
                             ),
                             View(
                                 style=Style(
@@ -339,15 +336,65 @@ def Gallery() -> Element:
                     ),
                 ],
             ),
+            # Corner shapes
+            View(
+                style=SECTION,
+                children=[
+                    Text(
+                        children=["Corner shapes: round, squircle, bevel, scoop, notch"],
+                        style=TITLE,
+                    ),
+                    View(
+                        style=Style(flexDirection="row", flexWrap="wrap", gap=10),
+                        children=[
+                            View(
+                                style=Style(
+                                    width=110,
+                                    height=70,
+                                    padding=8,
+                                    backgroundColor="#F87171",
+                                    color="#09090B",
+                                    borderRadius=24,
+                                    cornerShape=shape,
+                                ),
+                                children=[Text(children=[shape])],
+                            )
+                            for shape in (
+                                "round",
+                                "squircle",
+                                "bevel",
+                                "square",
+                                "scoop",
+                                "notch",
+                            )
+                        ],
+                    ),
+                    View(
+                        style=Style(
+                            width=180,
+                            height=90,
+                            backgroundColor="#60A5FA",
+                            borderRadius=32,
+                            cornerShape="scoop notch",
+                        ),
+                        children=[
+                            Text(
+                                children=["scoop notch"],
+                                style=Style(padding=12, color="#09090B"),
+                            )
+                        ],
+                    ),
+                ],
+            ),
             # Input and transitions
             View(
                 style=SECTION,
                 children=[
                     Text(children=["Input & transitions"], style=TITLE),
-                    View(style=CARD, children=[TextInputDemo()]),
+                    View(style=CARD, children=[el(TextInputDemo)]),
                     View(
                         style=ROW,
-                        children=[Chip(label="hover me"), AnimatedButton(label="press me")],
+                        children=[el(Chip, label="hover me"), el(AnimatedButton, label="press me")],
                     ),
                 ],
             ),
