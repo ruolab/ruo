@@ -492,4 +492,50 @@ REGISTRY: dict[str, RegistryItem] = {
         "Labeled gauge for a bounded value.",
         ("Meter",),
     ),
+    "elui/autocomplete": _component(
+        "autocomplete",
+        "Free-text input with filtered suggestions.",
+        ("Autocomplete",),
+        registryDependencies=("utils", "elui/theme", "elui/input"),
+    ),
+    "elui/checkbox-group": _component(
+        "checkbox-group",
+        "Group of checkboxes sharing one value list.",
+        ("CheckboxGroup",),
+        registryDependencies=("utils", "elui/theme", "elui/checkbox"),
+    ),
+    "elui/composer": _component(
+        "composer",
+        "Chat composer with attach and send actions.",
+        ("Composer",),
+        registryDependencies=(
+            "utils",
+            "elui/theme",
+            "elui/textarea",
+            "elui/button",
+            "elui/icon",
+        ),
+    ),
+    "elui/fieldset": _component(
+        "fieldset",
+        "Fieldset + legend + description.",
+        ("Fieldset", "FieldsetLegend", "FieldsetDescription"),
+    ),
+    "elui/frame": _component(
+        "frame",
+        "Frame + header + title + description + panel + footer.",
+        (
+            "Frame",
+            "FrameHeader",
+            "FrameTitle",
+            "FrameDescription",
+            "FramePanel",
+            "FrameFooter",
+        ),
+    ),
+    "elui/group": _component(
+        "group",
+        "Group + item + text + separator.",
+        ("Group", "GroupItem", "GroupText", "GroupSeparator"),
+    ),
 }

@@ -121,6 +121,12 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/number-field` | `NumberField` |
 | `elui/segmented-control` | `SegmentedControl` |
 | `elui/meter` | `Meter` |
+| `elui/autocomplete` | `Autocomplete` |
+| `elui/checkbox-group` | `CheckboxGroup` |
+| `elui/composer` | `Composer` |
+| `elui/fieldset` | `Fieldset`, `FieldsetLegend`, `FieldsetDescription` |
+| `elui/frame` | `Frame`, `FrameHeader`, `FrameTitle`, `FrameDescription`, `FramePanel`, `FrameFooter` |
+| `elui/group` | `Group`, `GroupItem`, `GroupText`, `GroupSeparator` |
 
 La plupart des composants exposent des variantes (`variant`, `size`) : `button`, `badge`,
 `card`, `input`, `dialog`, `dropdown-menu`, `table`, `toolbar`, `meter`, `progress`, `toggle`,

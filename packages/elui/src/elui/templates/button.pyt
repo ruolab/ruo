@@ -37,10 +37,11 @@ BUTTON_SIZES = {
 
 
 def Button(
-    children: Any,
+    children: Any = None,
     onPress: Callable[[], None] | None = None,
     variant: str = "default",
     size: str = "default",
+    disabled: bool = False,
     className: str = "",
 ) -> Element:
     return (
@@ -49,9 +50,11 @@ def Button(
                 BUTTON_BASE,
                 BUTTON_VARIANTS.get(variant, BUTTON_VARIANTS["default"]),
                 BUTTON_SIZES.get(size, BUTTON_SIZES["default"]),
+                disabled and "opacity-50" or "",
                 className,
             )}
             onPress={onPress}
+            disabled={disabled}
         >
             {renderChildren(children)}
         </RuoButton>
