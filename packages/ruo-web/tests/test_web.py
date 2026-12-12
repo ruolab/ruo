@@ -9,6 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from ruo_web import WebBackend, serialize
 from ruo_web.server import serve
 
@@ -141,3 +142,16 @@ def test_served_page_embeds_the_native_font() -> None:
     assert "@font-face" in css
     assert 'font-family: "Adwaita Sans"' in css
     assert 'url("/font/regular")' in css
+
+
+def test_app_tree_spans_the_viewport() -> None:
+    from ruo_web.server import WebApp
+
+    webApp = WebApp(View(style=Style(padding=4)))
+    webApp.render()
+    tree = webApp.currentTree()
+    assert tree["kind"] == "Root"
+    root = tree["children"][0]
+    assert root["css"]["min-width"] == "100vw"
+    assert root["css"]["min-height"] == "100dvh"
+    assert (tree["css"]["width"], tree["css"]["height"]) == ("100vw", "100dvh")
