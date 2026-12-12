@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -93,6 +94,9 @@ def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
             # the watched modules were purged, an already-built element would
             # keep the old components.
             lambda: _appElement(root, config),
+            # One GApplication per project, so starting the demo does not
+            # just re-activate another project's window.
+            appId="dev.ruo.gsk.p" + hashlib.md5(str(root.resolve()).encode()).hexdigest()[:8],
             title=config.title,
             size=config.size,
             watch=root if reload else None,
@@ -157,10 +161,12 @@ def _runWeb(root: Path, config: AppConfig) -> int:
     _installHook(root)
     port = int(os.environ.get("PORT", "8000"))
     serve(
-        _appElement(root, config),
+        # A callable so a reload re-scans and re-imports the routes.
+        lambda: _appElement(root, config),
         styles=config.styles,
         port=port,
         size=config.size,
+        watch=root,
         onReady=lambda url: print(f"[ruo] web: {url}", file=sys.stderr, flush=True),
     )
     return 0
