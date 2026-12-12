@@ -1979,16 +1979,23 @@ def run(
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
 
-    def banner() -> None:
+    def banner(url: str | None = None) -> None:
         """QR code, URL and command menu, in that order.
 
-        The URL is the app's own ``ruo://`` one until the web view is opened,
-        then the web URL replaces it.
+        The URL is the app's own ``ruo://<machine>:<port>`` one until the web
+        view is opened, then the web URL replaces it.
         """
-        url = state.get("webUrl") or "ruo://app"
+        if url is None:
+            url = state.get("displayUrl") or "ruo://app"
+        state["displayUrl"] = url
         _printQr(url)
         log(url)
         menu()
+
+    def webPort() -> str:
+        """The port of the running web server, or empty."""
+        url = str(state.get("webUrl") or "")
+        return url.rsplit(":", 1)[-1].rstrip("/") if url else ""
 
     def command(key: str) -> None:
         """Expo-style development command, from the terminal or the dev bar."""
@@ -2013,6 +2020,7 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
+            banner(state.get("webUrl"))
             return
         elif key == "q":
             state["quit"] = True
@@ -2028,8 +2036,6 @@ def run(
     def openWeb(host: str = "0.0.0.0", stateKey: str = "webUrl") -> None:
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
         if state.get(stateKey):
-            log(f"web: {state[stateKey]}")
-            banner()
             return
         try:
             from ruo_web.server import serve
@@ -2038,12 +2044,14 @@ def run(
             return
         import threading
 
+        ready = threading.Event()
+
         def announce(url: str) -> None:
             state[stateKey] = url.replace("0.0.0.0", _lanAddress())
             log(f"web: {url.replace('0.0.0.0', '127.0.0.1')}")
             if host == "0.0.0.0":
-                log(f"web (network): http://{_lanAddress()}:{url.rsplit(':', 1)[-1]}")
-            banner()
+                log(f"web (network): {state[stateKey]}")
+            ready.set()
 
         def work() -> None:
             try:
@@ -2059,8 +2067,11 @@ def run(
                 )
             except Exception as error:  # a busy port or a broken app must not kill the window
                 log(f"web error: {error}")
+                ready.set()
 
         threading.Thread(target=work, name="ruo-web", daemon=True).start()
+        # Bind synchronously enough that the banner can show the real port.
+        ready.wait(2.0)
 
     def reloadApp() -> None:
         """Reload with a loading state, like Expo's splash during a rebundle."""
@@ -2789,7 +2800,12 @@ def run(
 
     restoreKeys = _installKeyCommands(commands.put)
     try:
-        banner()
+        if watch is not None:
+            # Dev server: the web view runs from the start, like Expo's.
+            openWeb()
+            banner(f"ruo://{_lanAddress()}:{webPort()}")
+        else:
+            banner()
         openWindow()
         # The dev server outlives its window: keep handling commands until q.
         while not state.get("quit"):
