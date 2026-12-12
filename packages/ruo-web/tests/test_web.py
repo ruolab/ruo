@@ -130,3 +130,14 @@ def test_server_streams_the_tree_and_handles_events() -> None:
     assert presses == ["hit"]
     assert "count 1" in _texts(updated)
     events.close()
+
+
+def test_served_page_embeds_the_native_font() -> None:
+    from ruo_web.server import _fontFaceCss, _fontFiles
+
+    if not _fontFiles():
+        pytest.skip("no fontconfig fonts on this machine")
+    css = _fontFaceCss()
+    assert "@font-face" in css
+    assert 'font-family: "Adwaita Sans"' in css
+    assert 'url("/font/regular")' in css
