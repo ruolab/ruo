@@ -147,4 +147,50 @@ REGISTRY: dict[str, RegistryItem] = {
         "Two-state toggle button.",
         ("Toggle",),
     ),
+    "elui/toggle-group": _component(
+        "toggle-group",
+        "Row of toggles sharing a value.",
+        ("ToggleGroup",),
+        registryDependencies=("utils", "elui/theme", "elui/toggle"),
+    ),
+    "elui/checkbox": _component(
+        "checkbox",
+        "Controlled checkbox.",
+        ("Checkbox",),
+        registryDependencies=("utils", "elui/theme", "elui/icon"),
+    ),
+    "elui/switch": _component(
+        "switch",
+        "Controlled switch.",
+        ("Switch",),
+    ),
+    "elui/tabs": _component(
+        "tabs",
+        "Tabs with an optional controlled value.",
+        ("Tabs",),
+    ),
+    "elui/breadcrumb": _component(
+        "breadcrumb",
+        "Breadcrumb + list + item + link + page + separator.",
+        (
+            "Breadcrumb",
+            "BreadcrumbList",
+            "BreadcrumbItem",
+            "BreadcrumbLink",
+            "BreadcrumbPage",
+            "BreadcrumbSeparator",
+        ),
+    ),
+    "elui/pagination": _component(
+        "pagination",
+        "Pagination + links + previous + next + ellipsis.",
+        (
+            "Pagination",
+            "PaginationLink",
+            "PaginationPrevious",
+            "PaginationNext",
+            "PaginationEllipsis",
+        ),
+        registryDependencies=("utils", "elui/theme", "elui/icon"),
+    ),
 }

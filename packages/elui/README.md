@@ -78,6 +78,12 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/field` | `Field`, `FieldLabel`, `FieldDescription`, `FieldError` |
 | `elui/input-group` | `InputGroup`, `InputGroupAddon`, `InputGroupInput` |
 | `elui/toggle` | `Toggle` |
+| `elui/toggle-group` | `ToggleGroup` |
+| `elui/checkbox` | `Checkbox` |
+| `elui/switch` | `Switch` |
+| `elui/tabs` | `Tabs` |
+| `elui/breadcrumb` | `Breadcrumb`, `BreadcrumbList`, `BreadcrumbItem`, `BreadcrumbLink`, `BreadcrumbPage`, `BreadcrumbSeparator` |
+| `elui/pagination` | `Pagination`, `PaginationLink`, `PaginationPrevious`, `PaginationNext`, `PaginationEllipsis` |
 
 ## Utilisation
 
