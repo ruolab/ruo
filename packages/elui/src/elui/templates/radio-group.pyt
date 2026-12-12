@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 
 
@@ -15,7 +15,8 @@ RADIO_SIZES = {
 
 def RadioGroup(
     items: list[dict] | None = None,
-    value: str = "",
+    value: str | None = None,
+    defaultValue: str = "",
     onChange: Callable[[str], None] | None = None,
     variant: str = "default",
     size: str = "default",
@@ -23,11 +24,20 @@ def RadioGroup(
 ) -> Element:
     """A controlled group of radio options."""
     entries = items or []
+    internal, setInternal = useState(defaultValue)
+    active = value if value is not None else internal
+
+    def choose(nextValue: str) -> None:
+        if value is None:
+            setInternal(nextValue)
+        if onChange is not None:
+            onChange(nextValue)
+
     boxSize, dotSize, textSize = RADIO_SIZES.get(size, RADIO_SIZES["default"])
     options: list[Element] = []
     for entry in entries:
         entryValue = str(entry["value"])
-        checked = entryValue == value
+        checked = entryValue == active
         marker: list[Element] = []
         if checked:
             marker.append(
@@ -36,7 +46,7 @@ def RadioGroup(
         options.append(
             <View
                 key={entryValue}
-                onPress={lambda v=entryValue: onChange(v) if onChange is not None else None}
+                onPress={lambda v=entryValue: choose(v)}
                 className={cn(
                     "flex flex-row items-center gap-2",
                     variant == "card" and "rounded-md border border-border p-2" or "",

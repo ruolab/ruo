@@ -47,7 +47,7 @@
     },
     "elui/collapsible": {
       "files": {
-        "component/ui/collapsible.py": "e3db6fec1b62308f8476e6ead8b8f5a0337b5db39a8879f71e0a6a9a7cffade9"
+        "component/ui/collapsible.py": "3c687277788895c0733088f96436ea00bcd1018fc8685ea13db7a97c379f610d"
       }
     },
     "elui/command": {
@@ -147,7 +147,7 @@
     },
     "elui/radio-group": {
       "files": {
-        "component/ui/radio_group.py": "40a2a6f2f15d5ec3dde590dd3c0b2035b7a32930a654dcbc75b656e1056547c4"
+        "component/ui/radio_group.py": "286cb2b3ddd4226cef5b4218efbf68cc134b54a850a7a005ba9a0b7f69f6903c"
       }
     },
     "elui/resizable": {
@@ -162,7 +162,7 @@
     },
     "elui/segmented-control": {
       "files": {
-        "component/ui/segmented_control.py": "e498e2942530a0196799b9f25bf67481edf276c51c9631288f9e962b01582ad3"
+        "component/ui/segmented_control.py": "494e5a8ec4f91cb29c018490ea7b3fe3251fe12dfe3d2c6dd64c78994263a323"
       }
     },
     "elui/separator": {
@@ -177,12 +177,12 @@
     },
     "elui/slider": {
       "files": {
-        "component/ui/slider.py": "3092048e075500373559ae3818c5ae8c31213e3aa2923e31849d5cac10bc6ee2"
+        "component/ui/slider.py": "d7ec91bd9cb42f23ef2f8169710f09ce1a7f28261fa1c967a722b7d3d8ccb200"
       }
     },
     "elui/switch": {
       "files": {
-        "component/ui/switch.py": "26214d8e1aaae52c42a716c518598471faa21d2125b7cb95c0271976aa6e95fb"
+        "component/ui/switch.py": "371d4d19a60f7f3372c67f83ffb80a9ecb0ce664f3233ea93f8145e5a2d0c68c"
       }
     },
     "elui/table": {
@@ -192,7 +192,7 @@
     },
     "elui/tabs": {
       "files": {
-        "component/ui/tabs.py": "80f2dd7c02a8686831052ec6d27be3cb0785ef7b40e13929955fcb7171a4b049"
+        "component/ui/tabs.py": "bb90eebb38f35ee6bc5fac85632e3ae3d83cbf8811d5eb2b5ca2cde7c54ffb0e"
       }
     },
     "elui/textarea": {
@@ -207,12 +207,12 @@
     },
     "elui/toggle": {
       "files": {
-        "component/ui/toggle.py": "12e444e712b821b2335bc352cd0d74ea8e74a932c1fdfd7edb8e4ccfdf7a518c"
+        "component/ui/toggle.py": "a8d02e84793704dc9a0c8611fefbf5ab0255473b8d3e498cc760f67154397b75"
       }
     },
     "elui/toggle-group": {
       "files": {
-        "component/ui/toggle_group.py": "6b51057c1cb7f3cf2415e5f9bde2d963a92febae1fdfb47b9420741eae6f0aa2"
+        "component/ui/toggle_group.py": "cdef30528260e6e612cdce31ef2c49c75bd5f32df4d4055285835c8dc0405db0"
       }
     },
     "elui/toolbar": {

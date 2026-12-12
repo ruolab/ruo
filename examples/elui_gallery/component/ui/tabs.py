@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -13,14 +13,19 @@ from utils.renderChildren import renderChildren
 def Tabs(
     items: list[dict[str, Any]] | None = None,
     value: str | None = None,
+    defaultValue: str = "",
     onChange: Callable[[str], None] | None = None,
     className: str = "",
 ) -> Element:
-    """A controlled tab list; pass *value* and *onChange* from the app state."""
+    """Tabs; controlled with *value*, uncontrolled with *defaultValue*."""
     entries = items or []
-    active = value if value is not None else (str(entries[0]["value"]) if entries else "")
+    fallback = defaultValue or (str(entries[0]["value"]) if entries else "")
+    internal, setInternal = useState(fallback)
+    active = value if value is not None else internal
 
     def select(nextValue: str) -> None:
+        if value is None:
+            setInternal(nextValue)
         if onChange is not None:
             onChange(nextValue)
 

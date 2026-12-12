@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 
 
@@ -28,7 +28,8 @@ SEGMENTED_SIZES = {
 
 def SegmentedControl(
     items: list[dict[str, Any]] | None = None,
-    value: str = "",
+    value: str | None = None,
+    defaultValue: str = "",
     onChange: Callable[[str], None] | None = None,
     variant: str = "default",
     size: str = "default",
@@ -36,14 +37,23 @@ def SegmentedControl(
 ) -> Element:
     """A controlled row of mutually exclusive options."""
     entries = items or []
+    internal, setInternal = useState(defaultValue)
+    activeValue = value if value is not None else internal
+
+    def choose(nextValue: str) -> None:
+        if value is None:
+            setInternal(nextValue)
+        if onChange is not None:
+            onChange(nextValue)
+
     segments: list[Element] = []
     for entry in entries:
         entryValue = str(entry["value"])
-        active = entryValue == value
+        active = entryValue == activeValue
         segments.append(
             <View
                 key={entryValue}
-                onPress={lambda v=entryValue: onChange(v) if onChange is not None else None}
+                onPress={lambda v=entryValue: choose(v)}
                 className={cn(
                     "flex flex-1 items-center justify-center",
                     "rounded-none" if variant == "underline" else "rounded-sm",

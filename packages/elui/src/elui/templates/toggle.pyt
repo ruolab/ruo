@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, View
+from ruo import Element, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -16,17 +16,24 @@ TOGGLE_VARIANTS = {
 
 
 def Toggle(
-    children: Any,
-    pressed: bool = False,
+    children: Any = None,
+    pressed: bool | None = None,
+    defaultPressed: bool = False,
     onPressedChange: Callable[[bool], None] | None = None,
     variant: str = "default",
     className: str = "",
 ) -> Element:
-    def toggle() -> None:
-        if onPressedChange is not None:
-            onPressedChange(not pressed)
+    internal, setInternal = useState(defaultPressed)
+    active = pressed if pressed is not None else internal
 
-    state = "bg-accent text-accent-foreground" if pressed else ""
+    def toggle() -> None:
+        nextPressed = not active
+        if pressed is None:
+            setInternal(nextPressed)
+        if onPressedChange is not None:
+            onPressedChange(nextPressed)
+
+    state = "bg-accent text-accent-foreground" if active else ""
     return (
         <View
             onPress={toggle}

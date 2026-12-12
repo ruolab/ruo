@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, View
+from ruo import Element, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -18,18 +18,25 @@ COLLAPSIBLE_VARIANTS = {
 def Collapsible(
     trigger: Any = None,
     children: Any = None,
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onOpenChange: Callable[[bool], None] | None = None,
     variant: str = "default",
     className: str = "",
 ) -> Element:
-    """A controlled panel toggled by its trigger."""
+    """A panel toggled by its trigger; controlled with *open*."""
+    internal, setInternal = useState(defaultOpen)
+    opened = open if open is not None else internal
+
     def toggle() -> None:
+        nextOpen = not opened
+        if open is None:
+            setInternal(nextOpen)
         if onOpenChange is not None:
-            onOpenChange(not open)
+            onOpenChange(nextOpen)
 
     body: list[Element] = []
-    if open:
+    if opened:
         body.append(<View className="pt-2">{renderChildren(children)}</View>)
     return (
         <View
