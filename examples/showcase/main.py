@@ -24,7 +24,9 @@ def app():
 
     return View(
         className="showcase-root",
-        children=[el(Dashboard), el(ComponentGallery)],
+        # children=[el(Dashboard), el(ComponentGallery)],
+        children=[el(Dashboard)],
+        
     )
 
 
@@ -35,4 +37,5 @@ if __name__ == "__main__":
         size=(1280, 800),
         watch=ROOT,
         styles=styles,
+        icon=ROOT / "assets" / "icon-desktop.svg",
     )

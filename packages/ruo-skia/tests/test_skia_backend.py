@@ -4,11 +4,12 @@ import math
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from ruo import Image, Root, Style, TextInput, View
+from ruo import Element, Image, Root, Style, TextInput, View, component
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
@@ -59,6 +60,7 @@ from ruo_skia.gsk import (
     _charToByte,
     _clipboardText,
     _editInput,
+    _ensureDesktopEntry,
     _focusOrder,
     _gskColorMatrix,
     _gskGradientBands,
@@ -75,6 +77,8 @@ from ruo_skia.gsk import (
     _selectableTexts,
     _selectionRanges,
     _selectionRects,
+    _shellElement,
+    _streamChunks,
     _textSelectable,
     _wordRange,
 )
@@ -394,6 +398,16 @@ def test_measure_image_from_svg_markup() -> None:
     assert backend.measureImage("missing.png") is None
 
 
+def test_measure_image_from_data_url() -> None:
+    backend = SkiaBackend()
+    markup = '<svg width="24" height="12"></svg>'
+
+    percent = "data:image/svg+xml," + markup.replace("<", "%3C").replace(">", "%3E")
+    assert backend.measureImage(percent) == Size(24, 12)
+    base64Url = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMTIiPjwvc3ZnPg=="
+    assert backend.measureImage(base64Url) == Size(24, 12)
+
+
 def test_css_color_functions() -> None:
     assert _parseCssColor("rgb(255, 0, 0)") == (1.0, 0.0, 0.0, 1.0)
     assert _parseCssColor("rgb(100% 0% 0% / 50%)") == pytest.approx((1.0, 0.0, 0.0, 0.5))
@@ -617,7 +631,7 @@ def test_css_animation_advances() -> None:
         "View", {"style": Style(width=10, height=10, animation="fade 1s linear")}
     )
     backend.setFrame(node, Frame(0, 0, 10, 10))
-    start = backend._cssAnimations[id(node)].start
+    start = backend._cssAnimations[id(node)][0].start
 
     backend.advanceAnimations(start + 0.5)
     assert backend._style(node).opacity == pytest.approx(0.5)
@@ -1642,3 +1656,45 @@ def test_text_index_at_converts_pixels_to_pango_units() -> None:
     assert start == 0
     assert 0 < middle < len("hello world")
     assert end == len("hello world")
+
+
+def test_stream_chunks_mounts_children_progressively() -> None:
+    from typing import cast
+
+    backend = SkiaBackend()
+    children = [backend.createInstance("View", {}) for _ in range(3)]
+    element = Element("View", {}, cast(tuple[Element | str, ...], tuple(children)))
+
+    chunks = list(_streamChunks(element))
+    assert [len(chunk.children) for chunk in chunks] == [1, 2, 3]
+    # Every chunk is a superset of the previous one: reconciliation reuses
+    # what is already mounted.
+    assert list(chunks[-1].children) == cast(list[Any], children)
+
+    single = Element("View", {}, cast(tuple[Element | str, ...], (children[0],)))
+    assert list(_streamChunks(single)) == [single]
+
+
+def test_shell_element_is_the_root_without_children() -> None:
+    element = Element("View", {"className": "root"}, ("a", "b"))
+    shell = _shellElement(element)
+    assert shell is not None
+    assert (shell.type, shell.props, shell.children) == ("View", {"className": "root"}, ())
+    # A component root has no known frame before it runs, so there is no shell.
+    assert _shellElement(Element(component(lambda: None), {}, ())) is None
+
+
+def test_desktop_entry_is_written_for_development_icons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    icon = tmp_path / "icon.svg"
+    icon.write_text("<svg/>")
+
+    path = _ensureDesktopEntry("dev.ruo.gsk", icon, "Dashboard")
+    assert path == tmp_path / "applications" / "dev.ruo.gsk.desktop"
+    content = path.read_text()
+    assert "Icon=" + str(icon) in content
+    assert "Name=Dashboard" in content
+    # Idempotent: an unchanged entry is left alone.
+    assert _ensureDesktopEntry("dev.ruo.gsk", icon, "Dashboard") == path

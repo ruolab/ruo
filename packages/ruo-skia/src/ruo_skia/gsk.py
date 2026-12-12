@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeGuard, cast
 
-from ruo import Element, Root, Style, StyleSheet, mergeStyles
+from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
+from ruo.inspector import DevTools, ErrorOverlay
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
 from ruo_skia import (
@@ -1074,6 +1077,26 @@ class Painter:
         return None
 
 
+def _ensureDesktopEntry(appId: str, icon: str | Path, title: str) -> Path:
+    """Register a .desktop entry so the window gets its icon while developing.
+
+    Wayland and X11 take an application's icon from the desktop entry matching
+    its application id; an app run from sources has none, so it shows a generic
+    icon. Writing the entry (idempotently) fixes that for development runs.
+    """
+    dataHome = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    path = dataHome / "applications" / f"{appId}.desktop"
+    iconPath = Path(icon).expanduser().resolve()
+    content = (
+        f"[Desktop Entry]\nType=Application\nName={title}\nExec={sys.executable}\nIcon={iconPath}\n"
+    )
+    if path.is_file() and path.read_text(encoding="utf-8") == content:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
 def _make_view_class() -> Any:
     import gi
 
@@ -1540,6 +1563,7 @@ def run(
     initial: Element | Callable[[], Element] | None = None,
     decorated: bool = True,
     titlebar: Any | None = None,
+    icon: str | Path | None = None,
 ) -> None:
     """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window."""
     import gi
@@ -1550,6 +1574,8 @@ def run(
     gi.require_version("Gdk", "4.0")
     from gi.repository import Gdk, GLib, Gtk
 
+    if icon is not None:
+        _ensureDesktopEntry("dev.ruo.gsk", icon, title)
     ViewClass = _make_view_class()
     backend = SkiaBackend()
     # Layout must measure with the same engine that paints below (Pango), or
@@ -1571,6 +1597,9 @@ def run(
         "dragStart": None,
         "selectionStart": None,
         "selectionEnd": None,
+        "devtools": False,
+        "overlay": None,
+        "errorMode": False,
     }
 
     def currentStyles() -> StyleSheet:
@@ -1599,10 +1628,44 @@ def run(
             # Async components resolve off-thread; idle callbacks are the
             # thread-safe way back into the GTK main loop.
             root.post = lambda callback: GLib.idle_add(callback)
-        element = first if first is not None else (app() if callable(app) else app)
+        if state.get("errorMode"):
+            # Only the error overlay stays mounted until it is dismissed.
+            element = state["overlay"]
+        else:
+            element = first if first is not None else (app() if callable(app) else app)
+            if state.get("overlay") is not None:
+                element = View(children=[element, state["overlay"]])
         root.render(element)
         state["node"] = node
         state["root"] = root
+
+    def safeMount(first: Element | None = None, reuse: bool = False) -> None:
+        """Mount, or show the error overlay when rendering fails."""
+        try:
+            mount(first, reuse)
+        except Exception:
+            import traceback
+
+            details = traceback.format_exc()
+            message = details.strip().splitlines()[-1]
+            state["overlay"] = ErrorOverlay(message, details)
+            state["errorMode"] = True
+            state["devtools"] = False
+            mount(None, reuse=False)
+
+    def toggleDevtools() -> None:
+        if state.get("errorMode"):
+            state["errorMode"] = False
+            state["overlay"] = None
+        elif state.get("devtools"):
+            state["devtools"] = False
+            state["overlay"] = None
+        else:
+            state["devtools"] = True
+            state["overlay"] = DevTools(state["node"]) if state.get("node") is not None else None
+        safeMount(reuse=True)
+        if state.get("root") is not None:
+            state["root"].scheduleUpdate()
 
     appElement: Element | None = None
     if initial is not None:
@@ -1611,7 +1674,7 @@ def run(
         # Ruo paints the app's own frame first; nothing to declare in the app.
         appElement = app() if callable(app) else app
         initialElement = _shellElement(appElement)
-    mount(initialElement)
+    safeMount(initialElement)
     appGtk = Gtk.Application(application_id="dev.ruo.gsk")
 
     def onActivate(application: Gtk.Application) -> None:
@@ -2152,7 +2215,7 @@ def run(
                 chunk = next(chunks, None)
                 if chunk is None:
                     return False
-                mount(chunk, reuse=True)
+                safeMount(chunk, reuse=True)
                 view.node = state["node"]
                 view.queue_draw()
                 GLib.idle_add(hydrateNext)
