@@ -26,7 +26,14 @@ def test_backend_builds_a_serializable_tree() -> None:
 
     tree = serialize(root)
     assert tree["kind"] == "View"
-    assert tree["css"] == {"padding": 8, "background-color": "#FFF"}
+    # Numbers become px lengths; Ruo boxes are flex columns like the engine.
+    assert tree["css"] == {
+        "padding": "8px",
+        "background-color": "#FFF",
+        "box-sizing": "border-box",
+        "display": "flex",
+        "flex-direction": "column",
+    }
     child = tree["children"][0]
     assert child["kind"] == "Button"
     assert child["press"] is True
