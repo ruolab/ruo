@@ -163,6 +163,16 @@ class ComponentInstance:
     hookIndex: int = 0
     mounted: list[Instance] = field(default_factory=list)
     contexts: dict[Context[Any], Any] = field(default_factory=dict)
+    parent: ComponentInstance | None = None
+    suspensePendingIds: set[int] = field(default_factory=set)
+    suspenseBoundaries: list[ComponentInstance] = field(default_factory=list)
+    suspenseFallbackMounted: list[Instance] = field(default_factory=list)
+    suspenseShowingFallback: bool = False
+    suspenseWasPending: bool = False
+    suspenseSyncOnly: bool = False
+    boundaryError: Exception | None = None
+    boundaryPath: tuple[str, ...] = ()
+    boundaryResetKeys: tuple[Any, ...] = ()
     alive: bool = True
     generation: int = 0
 
@@ -307,6 +317,7 @@ def shallowEqual(first: Any, second: Any) -> bool:
 # -- hooks ------------------------------------------------------------------
 
 _currentComponent: ComponentInstance | None = None
+_currentOwner: ComponentInstance | None = None
 
 
 class Signal[T]:
@@ -487,36 +498,330 @@ def useStore[T, S](
     return selected
 
 
+# -- error boundary ---------------------------------------------------------
+
+
+def _componentName(componentType: Any) -> str:
+    fn = componentType.fn if isinstance(componentType, Component) else componentType
+    if isinstance(componentType, Component):
+        name = getattr(componentType.fn, "__qualname__", None)
+    else:
+        name = getattr(componentType, "__qualname__", None)
+    return name or getattr(fn, "__name__", None) or repr(componentType)
+
+
+def _componentPath(instance: ComponentInstance) -> tuple[str, ...]:
+    path: list[str] = []
+    current: ComponentInstance | None = instance
+    while current is not None:
+        path.append(_componentName(current.component))
+        current = current.parent
+    path.reverse()
+    return tuple(path)
+
+
+def _isErrorBoundaryComponent(componentType: Any) -> bool:
+    return componentType is ErrorBoundary or _sameComponent(componentType, ErrorBoundary)
+
+
+def _findErrorBoundary(instance: ComponentInstance) -> ComponentInstance | None:
+    current = instance.parent
+    while current is not None:
+        if _isErrorBoundaryComponent(current.component):
+            return current
+        current = current.parent
+    return None
+
+
+def _normalizeResetKeys(value: Any) -> tuple[Any, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, Iterable):
+        return tuple(value)
+    return (value,)
+
+
+def _resetErrorBoundary(instance: ComponentInstance) -> None:
+    if instance.boundaryError is None:
+        return
+    instance.boundaryError = None
+    instance.boundaryPath = ()
+    callback = instance.props.get("onReset")
+    if callable(callback):
+        callback()
+    instance.root.scheduleUpdate(instance)
+
+
+def _callErrorFallback(fallback: Any, error: Exception, reset: Callable[[], None]) -> Any:
+    if isinstance(fallback, Component):
+        target = fallback.fn
+        kwargs: dict[str, Any] = {}
+        params: Mapping[str, inspect.Parameter] = {}
+        with suppress(TypeError, ValueError):
+            params = inspect.signature(target).parameters
+        acceptsKwargs = any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+        if acceptsKwargs or "error" in params:
+            kwargs["error"] = error
+        if acceptsKwargs or "reset" in params:
+            kwargs["reset"] = reset
+        if acceptsKwargs or "resetErrorBoundary" in params:
+            kwargs["resetErrorBoundary"] = reset
+        return fallback(**kwargs)
+    if callable(fallback):
+        callableParams: Mapping[str, inspect.Parameter] = {}
+        with suppress(TypeError, ValueError):
+            callableParams = inspect.signature(fallback).parameters
+        positional = [
+            param
+            for param in callableParams.values()
+            if param.kind
+            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        acceptsKwargs = any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in callableParams.values()
+        )
+        if not callableParams or not positional:
+            if acceptsKwargs:
+                return fallback(error=error, reset=reset)
+            return fallback()
+        if len(positional) == 1:
+            return fallback(error)
+        return fallback(error, reset)
+    return fallback
+
+
+def _renderErrorBoundary(
+    fallback: Any = None,
+    children: Any = (),
+    resetKeys: Any = None,
+    onError: Any = None,
+    onReset: Any = None,
+    **_props: Any,
+) -> Any:
+    del onError, onReset
+    instance = _requireComponent()
+    keys = _normalizeResetKeys(resetKeys)
+    if instance.boundaryError and instance.boundaryResetKeys != keys:
+        instance.boundaryError = None
+        instance.boundaryPath = ()
+        callback = instance.props.get("onReset")
+        if callable(callback):
+            callback()
+    instance.boundaryResetKeys = keys
+    if instance.boundaryError is None:
+        return children
+    reset = functools.partial(_resetErrorBoundary, instance)
+    return _callErrorFallback(fallback, instance.boundaryError, reset)
+
+
+ErrorBoundary = Component(_renderErrorBoundary)
+
+
+def _handleRenderError(instance: ComponentInstance, error: Exception) -> bool:
+    boundary = _findErrorBoundary(instance)
+    if boundary is None:
+        return False
+    if boundary.boundaryError is error:
+        return False
+    path = _componentPath(instance)
+    boundary.boundaryError = error
+    boundary.boundaryPath = path
+    callback = boundary.props.get("onError")
+    if callable(callback):
+        try:
+            callback(
+                error,
+                {"componentStack": "\n".join(f"    in {name}" for name in path), "path": path},
+            )
+        except Exception as handlerError:
+            import traceback
+
+            traceback.print_exception(type(handlerError), handlerError, handlerError.__traceback__)
+    boundary.root.scheduleUpdate(boundary)
+    return True
+
+
 # -- suspense ---------------------------------------------------------------
 
 
-def _renderSuspense(children: Any = (), fallback: Any = None, **_props: Any) -> Any:
-    """Render children, supplying *fallback* to nested async components."""
-    return _withSuspenseFallback(children, fallback)
-
-
-def _withSuspenseFallback(value: Any, fallback: Any) -> Any:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, Element):
-        props = dict(value.props)
-        componentType = value.type
-        asyncFn = componentType.fn if isinstance(componentType, Component) else componentType
-        if callable(componentType) and inspect.iscoroutinefunction(asyncFn):
-            props.setdefault("fallback", fallback)
-        cloned = Element(
-            componentType,
-            props,
-            _withSuspenseFallback(value.children, fallback),
-        )
-        object.__setattr__(cloned, "key", value.key)
-        return cloned
-    if isinstance(value, Iterable):
-        return [_withSuspenseFallback(item, fallback) for item in value]
-    return value
+def _renderSuspense(children: Any = (), **_props: Any) -> Any:
+    return children
 
 
 Suspense = Component(_renderSuspense)
+SuspenseList = Suspense
+
+
+def _isSuspenseComponent(componentType: Any) -> bool:
+    return componentType is Suspense or _sameComponent(componentType, Suspense)
+
+
+def _removeChildSafe(root: Root, parentNode: Any, node: Any) -> None:
+    # Hidden retained output need not currently be attached.
+    with suppress(ValueError):
+        root.host.removeChild(parentNode, node)
+
+
+def _removeInstanceNodes(children: Sequence[Instance], parentNode: Any, root: Root) -> None:
+    for child in children:
+        for node in _nodes(child):
+            _removeChildSafe(root, parentNode, node)
+
+
+def _attachInstanceNodes(children: Sequence[Instance], parentNode: Any, root: Root) -> None:
+    for child in children:
+        for node in _nodes(child):
+            root.host.appendChild(parentNode, node)
+
+
+def _scheduleSuspenseSync(instance: ComponentInstance) -> None:
+    instance.suspenseSyncOnly = True
+    instance.root.scheduleUpdate(instance)
+
+
+def _findSuspenseBoundaries(instance: ComponentInstance) -> list[ComponentInstance]:
+    found: list[ComponentInstance] = []
+    current = instance.parent
+    while current is not None:
+        if _isSuspenseComponent(current.component):
+            found.append(current)
+            break
+        current = current.parent
+    if found and found[0].props.get("propagate"):
+        found.extend(_findSuspenseBoundaries(found[0]))
+    return found
+
+
+def _registerSuspensePending(instance: ComponentInstance) -> None:
+    key = id(instance)
+    boundaries = _findSuspenseBoundaries(instance)
+    if (
+        instance.suspenseBoundaries == boundaries
+        and boundaries
+        and all(key in boundary.suspensePendingIds for boundary in boundaries)
+    ):
+        return
+    instance.suspenseBoundaries = boundaries
+    for boundary in boundaries:
+        if key in boundary.suspensePendingIds:
+            continue
+        boundary.suspensePendingIds.add(key)
+        _scheduleSuspenseSync(boundary)
+
+
+def _settleSuspensePending(instance: ComponentInstance) -> None:
+    key = id(instance)
+    boundaries = instance.suspenseBoundaries or _findSuspenseBoundaries(instance)
+    instance.suspenseBoundaries = []
+    for boundary in boundaries:
+        if key not in boundary.suspensePendingIds:
+            continue
+        boundary.suspensePendingIds.discard(key)
+        _scheduleSuspenseSync(boundary)
+
+
+def _callSuspenseCallback(instance: ComponentInstance, name: str, *args: Any) -> None:
+    callback = instance.props.get(name)
+    if callable(callback):
+        callback(*args)
+
+
+def _suspenseMode(instance: ComponentInstance) -> str:
+    raw = instance.props.get("mode", instance.props.get("revealOrder", "fallback"))
+    if raw == "together":
+        return "fallback"
+    if raw == "retained":
+        return "retained"
+    if raw == "hidden":
+        return "hidden"
+    return "fallback"
+
+
+def _fallbackElements(instance: ComponentInstance) -> tuple[Element | str, ...]:
+    if _suspenseMode(instance) == "hidden":
+        return ()
+    fallback = instance.props.get("fallback")
+    if callable(fallback):
+        fallback = fallback()
+    return normalizeChildren(fallback)
+
+
+def _showSuspenseFallback(instance: ComponentInstance, root: Root) -> None:
+    if instance.suspenseShowingFallback:
+        return
+    _removeInstanceNodes(instance.mounted, instance.hostParent, root)
+    instance.suspenseFallbackMounted = _reconcileChildren(
+        instance.hostParent,
+        instance.hostParentKind,
+        instance.suspenseFallbackMounted,
+        _fallbackElements(instance),
+        root,
+    )
+    instance.suspenseShowingFallback = True
+
+
+def _unmountSuspenseFallback(instance: ComponentInstance, root: Root) -> None:
+    if not instance.suspenseFallbackMounted:
+        instance.suspenseShowingFallback = False
+        return
+    for child in instance.suspenseFallbackMounted:
+        _unmount(child, root)
+    instance.suspenseFallbackMounted = []
+    instance.suspenseShowingFallback = False
+
+
+def _showSuspenseChildren(instance: ComponentInstance, root: Root) -> None:
+    wasShowingFallback = instance.suspenseShowingFallback
+    _unmountSuspenseFallback(instance, root)
+    if wasShowingFallback:
+        _attachInstanceNodes(instance.mounted, instance.hostParent, root)
+        _callSuspenseCallback(instance, "onExitComplete")
+    if not instance.suspenseShowingFallback:
+        instance.suspenseShowingFallback = False
+
+
+def _syncSuspenseDisplay(instance: ComponentInstance, root: Root) -> None:
+    pending = bool(instance.suspensePendingIds)
+    if pending != instance.suspenseWasPending:
+        if instance.suspenseWasPending and not pending:
+            _callSuspenseCallback(instance, "onResolve")
+        instance.suspenseWasPending = pending
+    if pending and _suspenseMode(instance) != "retained":
+        _showSuspenseFallback(instance, root)
+    else:
+        _showSuspenseChildren(instance, root)
+
+
+def _renderSuspenseChildren(instance: ComponentInstance, output: Any, root: Root) -> None:
+    elements = normalizeChildren(output)
+    if instance.suspenseShowingFallback:
+        _unmountSuspenseFallback(instance, root)
+    instance.mounted = _reconcileChildren(
+        instance.hostParent,
+        instance.hostParentKind,
+        instance.mounted,
+        elements,
+        root,
+    )
+    _syncSuspenseDisplay(instance, root)
+
+
+def _applySuspenseOutput(instance: ComponentInstance, output: Any) -> None:
+    savedContexts = _contextStack.copy()
+    try:
+        _contextStack.clear()
+        _contextStack.update(instance.contexts)
+        provider = getattr(instance.component, "context", None)
+        if provider is not None:
+            _contextStack[provider] = instance.props.get("value", provider.default)
+        _renderSuspenseChildren(instance, output, instance.root)
+    finally:
+        _contextStack.clear()
+        _contextStack.update(savedContexts)
 
 
 # -- root scheduler ---------------------------------------------------------
@@ -631,7 +936,6 @@ class Root:
                         self.container, None, self._instance, self._element, self
                     )
                     self._rootDirty = False
-                    self._dirtyComponents.clear()
                 elif self._dirtyComponents:
                     pending = list(self._dirtyComponents.values())
                     for component in pending:
@@ -1060,15 +1364,30 @@ def _instanceKey(instance: Instance) -> str | int | None:
 def _nodes(instance: Instance) -> list[Any]:
     if isinstance(instance, (HostInstance, TextInstance)):
         return [instance.node]
-    return [node for child in instance.mounted for node in _nodes(child)]
+    if _isSuspenseComponent(instance.component):
+        children = (
+            instance.suspenseFallbackMounted
+            if instance.suspenseShowingFallback
+            else instance.mounted
+        )
+    else:
+        children = instance.mounted
+    return [node for child in children for node in _nodes(child)]
 
 
 def _unmount(instance: Instance, root: Root) -> None:
     if isinstance(instance, ComponentInstance):
         instance.alive = False
         root._dirtyComponents.pop(id(instance), None)
-        for child in instance.mounted:
+        _settleSuspensePending(instance)
+        retainedChildren = list(instance.mounted)
+        if _isSuspenseComponent(instance.component):
+            retainedChildren.extend(instance.suspenseFallbackMounted)
+            instance.suspenseFallbackMounted = []
+        for child in retainedChildren:
             _unmount(child, root)
+        instance.mounted = []
+        instance.suspenseShowingFallback = False
         for hook in instance.hooks:
             if isinstance(hook, _EffectHook) and hook.cleanup is not None:
                 hook.cleanup()
@@ -1079,7 +1398,7 @@ def _unmount(instance: Instance, root: Root) -> None:
     if isinstance(instance, HostInstance):
         for child in instance.mounted:
             _unmount(child, root)
-    root.host.removeChild(instance.parent, instance.node)
+    _removeChildSafe(root, instance.parent, instance.node)
 
 
 def _reconcile(
@@ -1114,6 +1433,7 @@ def _reconcile(
             instance.component = element.type
             instance.props = element.props
             instance.children = element.children
+            instance.parent = _currentOwner
             _renderComponent(instance, _contextStack)
             return instance
         if instance is not None:
@@ -1161,6 +1481,7 @@ def _mountComponent(
         parentNode,
         parentKind,
         element.key,
+        parent=_currentOwner,
     )
     _renderComponent(instance, _contextStack)
     return instance
@@ -1172,6 +1493,10 @@ def _renderComponent(
 ) -> None:
     global _currentComponent
     instance.root._dirtyComponents.pop(id(instance), None)
+    if _isSuspenseComponent(instance.component) and instance.suspenseSyncOnly:
+        instance.suspenseSyncOnly = False
+        _syncSuspenseDisplay(instance, instance.root)
+        return
     instance.hookIndex = 0
     previous = _currentComponent
     savedContexts = _contextStack.copy()
@@ -1183,7 +1508,12 @@ def _renderComponent(
         _contextStack.clear()
         _contextStack.update(inherited)
         instance.contexts = dict(inherited)
-        excluded = {"key"} if instance.component is Suspense else {"key", "fallback"}
+        excluded = (
+            {"key"}
+            if _isSuspenseComponent(instance.component)
+            or _isErrorBoundaryComponent(instance.component)
+            else {"key", "fallback"}
+        )
         props = {name: value for name, value in instance.props.items() if name not in excluded}
         if instance.children:
             props["children"] = instance.children
@@ -1193,16 +1523,23 @@ def _renderComponent(
             else instance.component
         )
         output = function(**props)
+        _applyComponentOutput(instance, output)
+    except Exception as error:
+        if _handleRenderError(instance, error):
+            return
+        raise
     finally:
         _contextStack.clear()
         _contextStack.update(savedContexts)
         _currentComponent = previous
-    _applyComponentOutput(instance, output)
 
 
 def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
     """Mount a component's output, awaiting it first when it is a coroutine."""
+    global _currentOwner
     savedContexts = _contextStack.copy()
+    previousOwner = _currentOwner
+    _currentOwner = instance
     try:
         # Children may be mounted now (sync output) or after an await; the
         # instance's snapshot is what keeps context values available then.
@@ -1211,7 +1548,14 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
         provider = getattr(instance.component, "context", None)
         if provider is not None:
             _contextStack[provider] = instance.props.get("value", provider.default)
+        if _isSuspenseComponent(instance.component):
+            _applySuspenseOutput(instance, output)
+            return
         if inspect.isawaitable(output):
+            if _findSuspenseBoundaries(instance):
+                _registerSuspensePending(instance)
+                _resolveComponent(instance, output)
+                return
             if not instance.mounted:
                 # First render while pending: show the declared skeleton.
                 fallback = instance.props.get("fallback")
@@ -1236,6 +1580,7 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
             instance.root,
         )
     finally:
+        _currentOwner = previousOwner
         _contextStack.clear()
         _contextStack.update(savedContexts)
 
@@ -1261,14 +1606,31 @@ def _resolveComponent(instance: ComponentInstance, awaitable: Any) -> None:
     def deliver(result: Any) -> None:
         if not instance.alive or instance.generation != generation:
             return
-        _applyComponentOutput(instance, result)
+        try:
+            _applyComponentOutput(instance, result)
+            hiddenBoundaries = [
+                boundary
+                for boundary in _findSuspenseBoundaries(instance)
+                if boundary.suspenseShowingFallback
+            ]
+            if hiddenBoundaries:
+                _removeInstanceNodes([instance], instance.hostParent, root)
+        except Exception as error:
+            if not _handleRenderError(instance, error):
+                import traceback
+
+                traceback.print_exception(type(error), error, error.__traceback__)
+        finally:
+            _settleSuspensePending(instance)
 
     def fail(error: BaseException) -> None:
         if not instance.alive or instance.generation != generation:
             return
         import traceback
 
-        traceback.print_exception(type(error), error, error.__traceback__)
+        if not (isinstance(error, Exception) and _handleRenderError(instance, error)):
+            traceback.print_exception(type(error), error, error.__traceback__)
+        _settleSuspensePending(instance)
 
     def post(callback: Callable[[], None]) -> None:
         hook = root.post
