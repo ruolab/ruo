@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import queue
 import re
+import socket
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -1298,6 +1300,11 @@ def _make_view_class() -> Any:
             painter = Painter(self, self.scrollY, self.scrollX, background=base.to_string())
             painter.paint(snapshot, self.node)
             snapshot.restore()
+            backend = getattr(self, "backend", None)
+            if backend is not None and backend._drawViewTransitionGsk(
+                snapshot, self.get_width(), self.get_height()
+            ):
+                self.queue_draw()
             rootStyle = painter._style(self.node)
             thickness = _scrollbarThickness(rootStyle)
             if thickness <= 0:
@@ -1628,6 +1635,35 @@ def _selectionRanges(
     return spans
 
 
+def _lanAddress() -> str:
+    """The local network address, for phones on the same network."""
+    with contextlib.suppress(OSError):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 9))  # no packet is sent
+            return str(probe.getsockname()[0])
+        finally:
+            probe.close()
+    return "127.0.0.1"
+
+
+def _printQr(url: str) -> None:
+    """Print a QR code for *url* when segno is installed."""
+    try:
+        import segno
+    except ImportError:
+        return
+    matrix = [list(row) for row in segno.make(url, error="m").matrix]
+    if len(matrix) % 2:
+        matrix.append([0] * len(matrix[0]))
+    blocks = {(0, 0): " ", (1, 0): "▄", (0, 1): "▀", (1, 1): "█"}
+    lines = []
+    for index in range(0, len(matrix), 2):
+        upper, lower = matrix[index], matrix[index + 1]
+        lines.append("".join(blocks[(lower[x], upper[x])] for x in range(len(upper))))
+    print("\n".join(lines), file=sys.stderr, flush=True)
+
+
 def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
     """Successive trees that mount *element*'s children a few at a time.
 
@@ -1911,10 +1947,14 @@ def run(
     def menu() -> None:
         """Expo-style command menu: key hints, printed once and on demand."""
         rows = [
+            ("w", "open web"),
+            ("a", "open on Android (phone browser)"),
+            ("i", "open on iOS (phone browser)"),
+            ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
+            ("c", "close the desktop window"),
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
-            ("d", "devtools"),
-            ("w", "open web"),
+            ("t", "devtools"),
             ("h", "show all commands"),
             ("q", "quit"),
         ]
@@ -1936,7 +1976,18 @@ def run(
         if key == "r":
             reloadApp()
         elif key == "d":
+            window = state.get("window")
+            if window is not None:
+                window.present()
+        elif key == "c":
+            window = state.get("window")
+            if window is not None:
+                window.close()
+                log("desktop window closed - ruo start keeps running")
+        elif key == "t":
             toggleDevtools()
+        elif key in ("a", "i"):
+            openMobile(key)
         elif key == "s":
             state["selectMode"] = not state.get("selectMode", False)
             log(f"select mode {'on' if state['selectMode'] else 'off'}")
@@ -1952,12 +2003,17 @@ def run(
         elif key in ("h", "?"):
             menu()
         elif key == "q":
-            appGtk.quit()
+            state["quit"] = True
+            app = state.get("app")
+            if app is not None:
+                app.quit()
 
-    def openWeb() -> None:
-        """Serve the same app over HTTP, in-process (press w again for the URL)."""
-        if state.get("webUrl"):
-            log(f"web: {state['webUrl']}")
+    def openWeb(
+        host: str = "127.0.0.1", stateKey: str = "webUrl", qr: bool = False, label: str = ""
+    ) -> None:
+        """Serve the same app over HTTP, in-process (press the key again for the URL)."""
+        if state.get(stateKey):
+            log(f"web: {state[stateKey]}")
             return
         try:
             from ruo_web.server import serve
@@ -1967,8 +2023,12 @@ def run(
         import threading
 
         def announce(url: str) -> None:
-            state["webUrl"] = url
+            state[stateKey] = url
             log(f"web: {url}")
+            if label:
+                log(f"{label}: open {url.replace('0.0.0.0', _lanAddress())} in the phone browser")
+            if qr:
+                _printQr(url)
 
         def work() -> None:
             try:
@@ -1978,12 +2038,19 @@ def run(
                     port=0,
                     size=(width, height),
                     watch=watch,
+                    host=host,
+                    commands=False,
                     onReady=announce,
                 )
             except Exception as error:  # a busy port or a broken app must not kill the window
                 log(f"web error: {error}")
 
         threading.Thread(target=work, name="ruo-web", daemon=True).start()
+
+    def openMobile(platform: str) -> None:
+        """Serve for a phone browser: every interface, with the LAN URL."""
+        label = "Android" if platform == "a" else "iOS"
+        openWeb("0.0.0.0", stateKey=f"mobileUrl{label}", qr=True, label=label)
 
     def reloadApp() -> None:
         """Reload with a loading state, like Expo's splash during a rebundle."""
@@ -2055,7 +2122,7 @@ def run(
         appElement = app() if callable(app) else app
         initialElement = _shellElement(appElement)
     safeMount(initialElement)
-    appGtk = Gtk.Application(application_id=appId)
+    commands: queue.Queue[str] = queue.Queue()
 
     def onActivate(application: Gtk.Application) -> None:
         window = Gtk.ApplicationWindow(application=application, title=title)
@@ -2069,6 +2136,7 @@ def run(
         if not decorated:
             window.set_decorated(False)
         view = ViewClass()
+        view.backend = backend
         state["view"] = view
         view.node = state["node"]
         view.set_hexpand(True)
@@ -2683,23 +2751,45 @@ def run(
 
             GLib.timeout_add(400, poll)
 
-        state["restoreKeys"] = _installKeyCommands(lambda key: GLib.idle_add(command, key))
-        menu()
+        def drain() -> bool:
+            """Run the terminal commands queued while the window is open."""
+            while True:
+                try:
+                    key = commands.get_nowait()
+                except queue.Empty:
+                    return True
+                command(key)
+
+        GLib.timeout_add(50, drain)
 
     def onShutdown(*_args: Any) -> None:
-        restore = state.get("restoreKeys")
-        if callable(restore):
-            restore()
-            state["restoreKeys"] = None
+        caretTimer = int(state.get("caretTimer", 0))
+        if caretTimer:
+            GLib.source_remove(caretTimer)
+            state["caretTimer"] = 0
+        state["window"] = None
+        state["view"] = None
 
-    appGtk.connect("shutdown", onShutdown)
-    appGtk.connect("activate", onActivate)
+    def openWindow() -> None:
+        application = Gtk.Application(application_id=appId)
+        state["app"] = application
+        application.connect("shutdown", onShutdown)
+        application.connect("activate", onActivate)
+        application.run(None)
+
+    restoreKeys = _installKeyCommands(commands.put)
     try:
-        appGtk.run(None)
+        menu()
+        openWindow()
+        # The dev server outlives its window: keep handling commands until q.
+        while not state.get("quit"):
+            key = commands.get()
+            if key.lower() == "d":
+                openWindow()
+            else:
+                command(key)
     except KeyboardInterrupt:
         # Ctrl+C: leave the loop quietly instead of a traceback.
         pass
     finally:
-        caretTimer = int(state.get("caretTimer", 0))
-        if caretTimer:
-            GLib.source_remove(caretTimer)
+        restoreKeys()
