@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, View, component
+from ruo import Element, View
 from component.ui.toggle import Toggle
 from utils.cn import cn
 
 
-@component
 def ToggleGroup(
     items: list[dict[str, Any]] | None = None,
     value: str | None = None,

@@ -60,7 +60,12 @@ class HostComponent:
 
 
 def component(fn: Callable[..., Any]) -> Component:
-    """Decorate a function as a component."""
+    """Wrap *fn* as a component.
+
+    Deprecated for stateless components: any callable is accepted as a
+    component. Keep it for components that use hooks, which still need a
+    ``Component`` instance.
+    """
     return Component(fn)
 
 

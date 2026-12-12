@@ -5,27 +5,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View, component, useState
+from ruo import Element, Text, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Tabs(
     items: list[dict[str, Any]] | None = None,
-    defaultValue: str = "",
     value: str | None = None,
     onChange: Callable[[str], None] | None = None,
     className: str = "",
 ) -> Element:
+    """A controlled tab list; pass *value* and *onChange* from the app state."""
     entries = items or []
-    fallback = defaultValue or (str(entries[0]["value"]) if entries else "")
-    current, setCurrent = useState(fallback)
-    active = value if value is not None else current
+    active = value if value is not None else (str(entries[0]["value"]) if entries else "")
 
     def select(nextValue: str) -> None:
-        if value is None:
-            setCurrent(nextValue)
         if onChange is not None:
             onChange(nextValue)
 

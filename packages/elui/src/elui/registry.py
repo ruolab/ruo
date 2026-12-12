@@ -47,7 +47,7 @@ REGISTRY: dict[str, RegistryItem] = {
         "elui/icon",
         "Icon primitive with 2725 lucide/heroicons-style icons.",
         (_file("icon.pyt", "component/ui/icon.py"),),
-        exports=("Icon", "iconNames"),
+        exports=("iconNames",),
     ),
     "elui/button": _component(
         "button",

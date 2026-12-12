@@ -61,7 +61,7 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | Élément | Contenu |
 | --- | --- |
 | `elui/theme` | Jetons du thème ELUI (clair + sombre) dans `style.css` |
-| `elui/icon` | `Icon` + 2 725 icônes sur grille 24 × 24 (`<Icon name="home" />`) |
+| `elui/icon` | 2 725 icônes sur grille 24 × 24, une par composant (`<House />`, `<User />`...) |
 | `elui/button` | `Button`, `buttonVariants` |
 | `elui/badge` | `Badge`, `badgeVariants` |
 | `elui/card` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction` |
@@ -89,7 +89,8 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 
 ```python
 from ruo import Text, View
-from component.ui import Button, Card, CardTitle, Icon
+from component.ui import Button, Card, CardTitle
+from component.ui.icon import Plus
 
 def Home():
     return (
@@ -97,7 +98,7 @@ def Home():
             <Card>
                 <CardTitle>ELUI</CardTitle>
                 <Button onPress=lambda: print("ok")>
-                    <Icon name="plus" size={16} />
+                    <Plus size={16} />
                     <Text>Nouveau</Text>
                 </Button>
             </Card>

@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View, component
+from ruo import Element, Text, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Breadcrumb(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("flex flex-row items-center", className)}>
@@ -19,7 +18,6 @@ def Breadcrumb(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def BreadcrumbList(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -33,7 +31,6 @@ def BreadcrumbList(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def BreadcrumbItem(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("flex flex-row items-center gap-1.5", className)}>
@@ -42,7 +39,6 @@ def BreadcrumbItem(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def BreadcrumbLink(
     children: Any,
     onPress: Callable[[], None] | None = None,
@@ -58,7 +54,6 @@ def BreadcrumbLink(
     )
 
 
-@component
 def BreadcrumbPage(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("font-normal text-foreground", className)}>
@@ -67,7 +62,6 @@ def BreadcrumbPage(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def BreadcrumbSeparator(children: Any = None, className: str = "") -> Element:
     content = children if children is not None else "/"
     return (

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from ruo import Element, View, component
+from ruo import Element, View
 from utils.cn import cn
 
 
-@component
 def Separator(orientation: str = "horizontal", className: str = "") -> Element:
     return (
         <View

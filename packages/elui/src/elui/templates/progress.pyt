@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from ruo import Element, View, component
+from ruo import Element, View
 from utils.cn import cn
 
 
-@component
 def Progress(value: float = 0, className: str = "") -> Element:
     percent = max(0.0, min(100.0, value))
     return (

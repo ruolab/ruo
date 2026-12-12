@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, View, component
+from ruo import Element, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -15,7 +15,6 @@ TOGGLE_VARIANTS = {
 }
 
 
-@component
 def Toggle(
     children: Any,
     pressed: bool = False,

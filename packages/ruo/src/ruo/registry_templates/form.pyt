@@ -6,14 +6,13 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ruo import Button as RuoButton
-from ruo import Element, Form as RuoForm, View, component
+from ruo import Element, Form as RuoForm, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 __all__ = ["Form", "FormControl", "FormField", "FormItem", "FormMessage", "FormSubmit"]
 
 
-@component
 def Form(
     children: Any = None,
     onSubmit: Callable[[Mapping[str, str]], None] | None = None,
@@ -30,17 +29,14 @@ def Form(
     )
 
 
-@component
 def FormField(children: Any, className: str = "") -> Element:
     return View(children=renderChildren(children), className=cn("flex flex-col gap-2", className))
 
 
-@component
 def FormItem(children: Any, className: str = "") -> Element:
     return View(children=renderChildren(children), className=cn("flex flex-col gap-2", className))
 
 
-@component
 def FormMessage(children: Any, className: str = "") -> Element:
     return View(
         children=renderChildren(children),
@@ -48,12 +44,10 @@ def FormMessage(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def FormControl(children: Any, className: str = "") -> Element:
     return View(children=renderChildren(children), className=cn("w-full", className))
 
 
-@component
 def FormSubmit(children: Any = None, className: str = "") -> Element:
     return RuoButton(
         children=renderChildren(children if children is not None else "Submit"),

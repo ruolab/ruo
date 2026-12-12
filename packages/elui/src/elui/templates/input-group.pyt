@@ -5,13 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, View, component
+from ruo import Element, View
 from component.ui.input import Input
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def InputGroup(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -25,7 +24,6 @@ def InputGroup(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def InputGroupAddon(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -39,7 +37,6 @@ def InputGroupAddon(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def InputGroupInput(
     value: str = "",
     onChange: Callable[[str], None] | None = None,

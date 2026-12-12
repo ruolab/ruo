@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Image, Text, View, component
+from ruo import Element, Image, Text, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Avatar(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -23,12 +22,10 @@ def Avatar(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def AvatarImage(src: str, className: str = "") -> Element:
     return <Image src={src} className={cn("h-full w-full object-cover", className)} />
 
 
-@component
 def AvatarFallback(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("text-xs font-medium text-muted-foreground", className)}>

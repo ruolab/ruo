@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Scene as RuoScene, component
+from ruo import Element, Scene as RuoScene
 
 
-@component
 def Scene(
     objects: list[dict[str, Any]] | None = None,
     width: float | int = 640,

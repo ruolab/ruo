@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Text, View, component
+from ruo import Element, Text, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -14,7 +14,6 @@ ALERT_VARIANTS = {
 }
 
 
-@component
 def Alert(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
         <View
@@ -29,7 +28,6 @@ def Alert(children: Any, variant: str = "default", className: str = "") -> Eleme
     )
 
 
-@component
 def AlertTitle(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("text-sm font-semibold", className)}>
@@ -38,7 +36,6 @@ def AlertTitle(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def AlertDescription(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("text-sm text-muted-foreground", className)}>

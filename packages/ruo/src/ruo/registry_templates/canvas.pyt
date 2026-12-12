@@ -5,10 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from ruo import Canvas as RuoCanvas
-from ruo import Element, component
+from ruo import Element
 
 
-@component
 def Canvas(
     commands: list[dict[str, Any]] | None = None,
     width: float | int = 300,

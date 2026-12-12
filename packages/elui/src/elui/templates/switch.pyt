@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ruo import Element, View, component
+from ruo import Element, View
 from utils.cn import cn
 
 
-@component
 def Switch(
     checked: bool = False,
     onCheckedChange: Callable[[bool], None] | None = None,

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ruo import Element, Input, component
+from ruo import Element, Input
 from utils.cn import cn
 
 
-@component
 def Input(
     value: str = "",
     onChange: Callable[[str], None] | None = None,

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Text, View, component
+from ruo import Element, Text, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Empty(children: Any, className: str = "") -> Element:
     return (
         <View
@@ -23,7 +22,6 @@ def Empty(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def EmptyHeader(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("flex max-w-sm flex-col items-center gap-2 text-center", className)}>
@@ -32,7 +30,6 @@ def EmptyHeader(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def EmptyMedia(children: Any, variant: str = "default", className: str = "") -> Element:
     media = (
         "flex h-9 w-9 items-center justify-center rounded-md border bg-card"
@@ -44,7 +41,6 @@ def EmptyMedia(children: Any, variant: str = "default", className: str = "") -> 
     )
 
 
-@component
 def EmptyTitle(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("text-base font-semibold", className)}>
@@ -53,7 +49,6 @@ def EmptyTitle(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def EmptyDescription(children: Any, className: str = "") -> Element:
     return (
         <Text className={cn("text-sm text-muted-foreground", className)}>
@@ -62,7 +57,6 @@ def EmptyDescription(children: Any, className: str = "") -> Element:
     )
 
 
-@component
 def EmptyContent(children: Any, className: str = "") -> Element:
     return (
         <View className={cn("flex items-center gap-2", className)}>

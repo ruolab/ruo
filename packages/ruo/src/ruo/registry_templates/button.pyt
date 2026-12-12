@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ruo import Button as RuoButton
-from ruo import Element, component
+from ruo import Element
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -36,7 +36,6 @@ BUTTON_SIZES = {
 }
 
 
-@component
 def Button(
     children: Any,
     onPress: Callable[[], None] | None = None,
