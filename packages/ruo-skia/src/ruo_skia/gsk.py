@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
-from ruo.inspector import DevTools, ErrorOverlay
+from ruo.inspector import DevBar, DevTools, ErrorOverlay
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
 from ruo_skia import (
@@ -34,6 +34,7 @@ from ruo_skia import (
     _parseGradient,
     _parseTransforms,
     _readSourceText,
+    _resolveCurrentColor,
     _resolveTransforms,
     _scrollbar,
     _scrollbarColors,
@@ -72,16 +73,20 @@ def _px(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
-def _defaultTextColor(background: str | None) -> str:
-    """Readable text color on *background*: dark text on a light surface."""
+def _isLight(background: str | None) -> bool:
+    """Whether a CSS background color is light (perceived luminance)."""
     from ruo_skia import _parseCssColor
 
     parsed = _parseCssColor(background or "")
     if parsed is None:
-        return "#FAFAFA"
+        return False
     red, green, blue, _alpha = parsed
-    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-    return "#09090B" if luminance > 0.5 else "#FAFAFA"
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.5
+
+
+def _defaultTextColor(background: str | None) -> str:
+    """Readable text color on *background*: dark text on a light surface."""
+    return "#09090B" if _isLight(background) else "#FAFAFA"
 
 
 def _rounded(rect: Any, radii: tuple[float, float, float, float]) -> Any:
@@ -1515,6 +1520,49 @@ def _selectionRanges(
     return spans
 
 
+def _installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
+    """Read single keys from the terminal (Expo-style dev commands).
+
+    Returns a function restoring the terminal settings.
+    """
+    try:
+        if not sys.stdin.isatty():
+            return lambda: None
+        import termios
+        import threading
+        import tty
+    except (ImportError, ValueError, OSError):
+        return lambda: None
+    try:
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd)
+    except (termios.error, OSError):
+        return lambda: None
+    stop = threading.Event()
+
+    def loop() -> None:
+        import select
+
+        try:
+            tty.setcbreak(fd)
+            while not stop.is_set():
+                ready, _w, _x = select.select([fd], [], [], 0.25)
+                if not ready:
+                    continue
+                data = os.read(fd, 1)
+                if not data:
+                    break
+                handle(data.decode(errors="ignore"))
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+    threading.Thread(target=loop, name="ruo-keys", daemon=True).start()
+    return stop.set
+
+
 def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
     """Successive trees that mount *element*'s children a few at a time.
 
@@ -1542,6 +1590,63 @@ def _colorSchemeOf(node: Any) -> str | None:
             if found is not None:
                 return found
     return None
+
+
+def _firstBackground(node: Any) -> str | None:
+    """The first painted background color in the tree."""
+    style = node.props.get("style")
+    if isinstance(style, Style) and style.backgroundColor:
+        return str(style.backgroundColor)
+    for child in getattr(node, "children", ()) or ():
+        if hasattr(child, "kind"):
+            found = _firstBackground(child)
+            if found is not None:
+                return found
+    return None
+
+
+def _styleTitleBar(window: Any, node: Any) -> None:
+    """Give the title bar's text a contrasting color (its background stays)."""
+    from gi.repository import Gtk
+
+    scheme = _titleBarScheme(node)
+    if scheme is not None:
+        words = scheme.split()
+        settings = Gtk.Settings.get_default()
+        if settings is not None and ("dark" in words) != ("light" in words):
+            settings.set_property("gtk-application-prefer-dark-theme", "dark" in words)
+    display = window.get_display() if window is not None else None
+    if display is None:
+        return
+    # Contrast against the header bar's own background, not the app's.
+    titlebar = window.get_titlebar()
+    context = titlebar.get_style_context() if titlebar is not None else window.get_style_context()
+    background = None
+    for name in ("headerbar_bg_color", "theme_bg_color"):
+        found, rgba = context.lookup_color(name)
+        if found:
+            background = rgba.to_string()
+            break
+    # A softer gray reads better than pure black in the title bar; on a dark
+    # header bar the text stays light.
+    color = "#FAFAFA" if background is not None and not _isLight(background) else "#777777"
+    css = f"headerbar, headerbar .title, headerbar .subtitle {{ color: {color}; }}"
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css.encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_display(
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+
+def _titleBarScheme(node: Any) -> str | None:
+    """Light or dark for the window decorations, from the app's own colors."""
+    scheme = _colorSchemeOf(node)
+    if scheme is not None:
+        return scheme
+    background = _firstBackground(node)
+    if background is None:
+        return None
+    return "light" if _isLight(background) else "dark"
 
 
 def _shellElement(element: Element) -> Element | None:
@@ -1711,12 +1816,7 @@ def run(
             if state.get("overlay") is not None:
                 element = View(children=[element, state["overlay"]])
         root.render(element)
-        scheme = _colorSchemeOf(node)
-        if scheme is not None:
-            words = scheme.split()
-            settings = Gtk.Settings.get_default()
-            if settings is not None and ("dark" in words) != ("light" in words):
-                settings.set_property("gtk-application-prefer-dark-theme", "dark" in words)
+        _styleTitleBar(state.get("window"), node)
         state["node"] = node
         state["root"] = root
 
@@ -1734,6 +1834,43 @@ def run(
             state["devtools"] = False
             mount(None, reuse=False)
 
+    commandsHelp = "r reload - s select - d devtools - h help - q quit"
+
+    def log(message: str) -> None:
+        print(f"[ruo] {message}", file=sys.stderr, flush=True)
+
+    def command(key: str) -> None:
+        """Expo-style development command, from the terminal or the dev bar."""
+        key = key.lower()
+        if key == "r":
+            safeMount()
+            current = state.get("view")
+            if current is not None:
+                current.node = state["node"]
+                current.queue_draw()
+            log("reloaded")
+        elif key == "d":
+            toggleDevtools()
+        elif key == "s":
+            state["selectMode"] = not state.get("selectMode", False)
+            log(f"select mode {'on' if state['selectMode'] else 'off'}")
+            if state.get("devtools"):
+                toggleDevtools()
+                toggleDevtools()
+        elif key in ("h", "?"):
+            log(commandsHelp)
+        elif key == "q":
+            appGtk.quit()
+
+    def devBar() -> Element:
+        return DevBar(
+            onReload=lambda: command("r"),
+            onSelect=lambda: command("s"),
+            onInspector=lambda: command("d"),
+            onQuit=lambda: command("q"),
+            selecting=bool(state.get("selectMode")),
+        )
+
     def toggleDevtools() -> None:
         if state.get("errorMode"):
             state["errorMode"] = False
@@ -1743,7 +1880,11 @@ def run(
             state["overlay"] = None
         else:
             state["devtools"] = True
-            state["overlay"] = DevTools(state["node"]) if state.get("node") is not None else None
+            state["overlay"] = (
+                View(children=[DevTools(state["node"]), devBar()])
+                if state.get("node") is not None
+                else None
+            )
         safeMount(reuse=True)
         if state.get("root") is not None:
             state["root"].scheduleUpdate()
@@ -1761,6 +1902,7 @@ def run(
     def onActivate(application: Gtk.Application) -> None:
         window = Gtk.ApplicationWindow(application=application, title=title)
         window.set_default_size(width, height)
+        state["window"] = window
         # Default surface color is the GTK theme's, so unpainted areas are not
         # transparent on Wayland.
         window.add_css_class("background")
@@ -1769,6 +1911,7 @@ def run(
         if not decorated:
             window.set_decorated(False)
         view = ViewClass()
+        state["view"] = view
         view.node = state["node"]
         view.set_hexpand(True)
         view.set_vexpand(True)
@@ -2122,6 +2265,12 @@ def run(
             target = None
             cursor = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
+                # An explicit (or inherited) cursor wins, like CSS.
+                itemStyle = item.props.get("style")
+                declared = itemStyle.cursor if isinstance(itemStyle, Style) else None
+                if declared:
+                    target, cursor = item, str(declared)
+                    break
                 if item.kind == "Input" or _textSelectable(item):
                     # Like the web: the I-beam over text, even inside a
                     # pressable container.
@@ -2285,6 +2434,9 @@ def run(
             handle.set_child(view)
             window.set_child(handle)
         window.present()
+        # The first mount happens before the window exists: style the title
+        # bar now, and again on every later mount.
+        _styleTitleBar(window, state["node"])
 
         if initialElement is not None:
             # The lightweight view is on screen: hydrate the real app in
@@ -2318,14 +2470,25 @@ def run(
                 }
 
             mtimes.update(snapshotFiles())
+            print(f"[ruo] watching {watch} (Ctrl+C to stop)", file=sys.stderr, flush=True)
 
             def poll() -> bool:
                 current = snapshotFiles()
                 if current == mtimes:
                     return True
+                changed = sorted(
+                    str(path.relative_to(watch))
+                    for path in current
+                    if mtimes.get(path) != current[path]
+                )
+                removed = sorted(
+                    str(path.relative_to(watch)) for path in mtimes if path not in current
+                )
                 mtimes.clear()
                 mtimes.update(current)
-                import sys
+                names = changed + [f"-{path}" for path in removed]
+                shown = ", ".join(names[:3]) + (f" (+{len(names) - 3})" if len(names) > 3 else "")
+                print(f"[ruo] change: {shown} - reloading...", file=sys.stderr, flush=True)
 
                 for name, mod in list(sys.modules.items()):
                     modPath = getattr(mod, "__file__", None)
@@ -2337,16 +2500,35 @@ def run(
                         continue
                     if watch.resolve() in p.parents or p == watch.resolve():
                         sys.modules.pop(name, None)
+                import time
+
+                started = time.perf_counter()
                 try:
                     mount()
                     view.node = state["node"]
                     view.queue_draw()
                 except Exception as exc:
-                    print(f"[ruo] reload error: {exc}")
+                    print(f"[ruo] reload error: {exc}", file=sys.stderr, flush=True)
+                    import traceback
+
+                    traceback.print_exc()
+                else:
+                    elapsed = (time.perf_counter() - started) * 1000
+                    print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
                 return True
 
             GLib.timeout_add(400, poll)
 
+        state["restoreKeys"] = _installKeyCommands(lambda key: GLib.idle_add(command, key))
+        log(commandsHelp)
+
+    def onShutdown(*_args: Any) -> None:
+        restore = state.get("restoreKeys")
+        if callable(restore):
+            restore()
+            state["restoreKeys"] = None
+
+    appGtk.connect("shutdown", onShutdown)
     appGtk.connect("activate", onActivate)
     try:
         appGtk.run(None)
