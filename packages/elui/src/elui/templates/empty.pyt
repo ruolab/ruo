@@ -9,11 +9,19 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Empty(children: Any, className: str = "") -> Element:
+EMPTY_VARIANTS = {
+    "default": "",
+    "bordered": "rounded-lg border border-dashed border-border",
+    "muted": "rounded-lg bg-muted/50",
+}
+
+
+def Empty(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
         <View
             className={cn(
                 "flex flex-1 flex-col items-center justify-center gap-6 px-6 py-12 text-center",
+                EMPTY_VARIANTS.get(variant, EMPTY_VARIANTS["default"]),
                 className,
             )}
         >

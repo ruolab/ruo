@@ -7,11 +7,16 @@ from component.ui.input import Input
 from utils.cn import cn
 
 
+TEXTAREA_SIZES = {"sm": "min-h-16", "default": "min-h-20", "lg": "min-h-32"}
+
+
 def Textarea(
     value: str = "",
     onChange: Callable[[str], None] | None = None,
     placeholder: str = "",
     disabled: bool = False,
+    variant: str = "default",
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A multiline text field."""
@@ -22,6 +27,7 @@ def Textarea(
             placeholder={placeholder}
             disabled={disabled}
             multiline={True}
-            className={cn("h-auto min-h-20 py-2", className)}
+            variant={variant}
+            className={cn("h-auto py-2", TEXTAREA_SIZES.get(size, TEXTAREA_SIZES["default"]), className)}
         />
     )

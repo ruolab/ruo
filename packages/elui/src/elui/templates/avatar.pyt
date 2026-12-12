@@ -9,11 +9,27 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Avatar(children: Any, className: str = "") -> Element:
+AVATAR_VARIANTS = {
+    "default": "bg-muted",
+    "outline": "border border-border bg-transparent",
+    "ghost": "bg-transparent",
+}
+
+AVATAR_SIZES = {"sm": "h-6 w-6", "default": "h-8 w-8", "lg": "h-10 w-10"}
+
+
+def Avatar(
+    children: Any,
+    variant: str = "default",
+    size: str = "default",
+    className: str = "",
+) -> Element:
     return (
         <View
             className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted",
+                "flex shrink-0 items-center justify-center overflow-hidden rounded-full",
+                AVATAR_VARIANTS.get(variant, AVATAR_VARIANTS["default"]),
+                AVATAR_SIZES.get(size, AVATAR_SIZES["default"]),
                 className,
             )}
         >

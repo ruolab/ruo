@@ -9,12 +9,17 @@ from component.ui.icons import Calendar as CalendarIcon
 from utils.cn import cn
 
 
+DATE_PICKER_VARIANTS = {"default": "outline", "ghost": "ghost", "secondary": "secondary"}
+
+
 def DatePicker(
     value: str = "",
     open: bool = False,
     onOpenChange: Callable[[bool], None] | None = None,
     onSelect: Callable[[str], None] | None = None,
     placeholder: str = "Pick a date",
+    variant: str = "default",
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled date field backed by the Calendar primitive."""
@@ -37,7 +42,11 @@ def DatePicker(
         )
     return (
         <View className={cn("flex flex-col items-start", className)}>
-            <Button variant="outline" onPress={toggle}>
+            <Button
+                variant={DATE_PICKER_VARIANTS.get(variant, DATE_PICKER_VARIANTS["default"])}
+                size={size}
+                onPress={toggle}
+            >
                 <CalendarIcon size={16} />
                 <Text>{value or placeholder}</Text>
             </Button>

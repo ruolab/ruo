@@ -10,9 +10,16 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Field(children: Any, className: str = "") -> Element:
+FIELD_VARIANTS = {
+    "default": "flex-col gap-1.5",
+    "inline": "flex-row items-center gap-2",
+    "card": "flex-col gap-1.5 rounded-md border border-border p-3",
+}
+
+
+def Field(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
-        <View className={cn("flex flex-col gap-1.5", className)}>
+        <View className={cn("flex", FIELD_VARIANTS.get(variant, FIELD_VARIANTS["default"]), className)}>
             {renderChildren(children)}
         </View>
     )

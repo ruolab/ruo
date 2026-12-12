@@ -283,6 +283,7 @@ REGISTRY: dict[str, RegistryItem] = {
         "input-otp",
         "One-time-password slots.",
         ("InputOTP",),
+        registryDependencies=("utils", "elui/theme", "elui/input"),
     ),
     "elui/combobox": _component(
         "combobox",

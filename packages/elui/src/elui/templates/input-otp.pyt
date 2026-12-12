@@ -2,14 +2,24 @@
 
 from collections.abc import Callable
 
-from ruo import Element, Input, View
+from ruo import Element, View
+from component.ui.input import Input
 from utils.cn import cn
+
+
+OTP_SIZES = {
+    "sm": "h-8 w-8 text-xs",
+    "default": "h-9 w-9 text-sm",
+    "lg": "h-11 w-11 text-base",
+}
 
 
 def InputOTP(
     length: int = 6,
     value: str = "",
     onChange: Callable[[str], None] | None = None,
+    variant: str = "default",
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A one-time-password field made of single-character slots."""
@@ -28,9 +38,9 @@ def InputOTP(
             <Input
                 key={index}
                 value={chars[index].strip()}
-                maxLength={1}
                 onChange={lambda text, i=index: update(text, i)}
-                className="h-9 w-9 text-center"
+                variant={variant}
+                className={cn(OTP_SIZES.get(size, OTP_SIZES["default"]), "px-0 text-center")}
             />
         )
     return <View className={cn("flex flex-row gap-2", className)}>{slots}</View>

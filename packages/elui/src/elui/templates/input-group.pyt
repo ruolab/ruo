@@ -11,11 +11,27 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def InputGroup(children: Any, className: str = "") -> Element:
+INPUT_GROUP_VARIANTS = {
+    "default": "border-input bg-transparent",
+    "filled": "border-transparent bg-muted",
+    "ghost": "border-transparent bg-transparent",
+}
+
+INPUT_GROUP_SIZES = {"sm": "h-8", "default": "h-9", "lg": "h-10"}
+
+
+def InputGroup(
+    children: Any,
+    variant: str = "default",
+    size: str = "default",
+    className: str = "",
+) -> Element:
     return (
         <View
             className={cn(
-                "flex h-9 w-full items-center overflow-hidden rounded-md border border-input bg-transparent shadow-xs",
+                "flex w-full items-center overflow-hidden rounded-md border shadow-xs",
+                INPUT_GROUP_VARIANTS.get(variant, INPUT_GROUP_VARIANTS["default"]),
+                INPUT_GROUP_SIZES.get(size, INPUT_GROUP_SIZES["default"]),
                 className,
             )}
         >
