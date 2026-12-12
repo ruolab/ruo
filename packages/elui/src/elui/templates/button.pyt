@@ -11,17 +11,19 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 BUTTON_BASE = (
-    "flex shrink-0 items-center justify-center gap-2 rounded-md "
-    "text-sm font-medium whitespace-nowrap transition-all select-none"
+    "flex shrink-0 items-center justify-center gap-2 rounded-md outline-none "
+    "text-sm font-medium whitespace-nowrap transition-all select-none "
+    "focus-visible:border-ring focus-visible:ring-2 "
+    "disabled:pointer-events-none disabled:opacity-50"
 )
 
 BUTTON_VARIANTS = {
-    "default": "bg-primary text-primary-foreground",
-    "destructive": "bg-destructive text-white",
-    "outline": "border border-input bg-background shadow-xs",
-    "secondary": "bg-secondary text-secondary-foreground",
-    "ghost": "bg-transparent text-foreground",
-    "link": "bg-transparent text-primary underline",
+    "default": "bg-primary text-primary-foreground hover:bg-primary/90",
+    "destructive": "bg-destructive text-white hover:bg-destructive/90",
+    "outline": "border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground",
+    "secondary": "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+    "ghost": "hover:bg-accent hover:text-accent-foreground",
+    "link": "text-primary underline-offset-4 hover:underline",
 }
 
 BUTTON_SIZES = {

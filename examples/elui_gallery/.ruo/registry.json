@@ -32,7 +32,7 @@
     },
     "elui/button": {
       "files": {
-        "component/ui/button.py": "201272e8fc19efc5aa959cfd51d48e947068cb4724a8d9503be3f8efdc155cf9"
+        "component/ui/button.py": "70893a0dda17f8cc6f6048730cc013c11e2693a6923d65f445e2fa0b29fe7566"
       }
     },
     "elui/card": {
@@ -227,7 +227,7 @@
     },
     "tailwind": {
       "files": {
-        "utils/tailwind.py": "c44964e22a135146cc7062fa53c2fbb8f8f4c7d3be84abbe405fb813c9699c6c"
+        "utils/tailwind.py": "0215b04b6e048c287bd20ddd3f3400da0963ac145fe99e4e007daa0101068556"
       }
     },
     "utils": {

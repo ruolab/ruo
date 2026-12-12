@@ -254,6 +254,17 @@ def _extraUtilities() -> list[str]:
         _cls("opacity-40", "opacity: 0.4;"),
         _cls("opacity-60", "opacity: 0.6;"),
         ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
+        # shadcn-style state variants.
+        ".hover\\:underline:hover { text-decoration-line: underline; }",
+        ".hover\\:bg-primary\\/90:hover { background-color: color-mix(in srgb, var(--primary) 90%, transparent); }",
+        ".hover\\:bg-destructive\\/90:hover { background-color: color-mix(in srgb, var(--destructive) 90%, transparent); }",
+        ".hover\\:bg-secondary\\/80:hover { background-color: color-mix(in srgb, var(--secondary) 80%, transparent); }",
+        ".hover\\:bg-accent:hover { background-color: var(--accent); }",
+        ".hover\\:text-accent-foreground:hover { color: var(--accent-foreground); }",
+        ".focus-visible\\:border-ring:focus-visible { border-color: var(--ring); }",
+        ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
+        ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
+        ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
     ]
 
 
