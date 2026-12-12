@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import types
 from pathlib import Path
 
 import pytest
 
 from ruo.cli import main
-from ruo.registry import addComponent, removeComponent
+from ruo.registry import (
+    MANIFEST,
+    RegistryFile,
+    RegistryItem,
+    addComponent,
+    registryItems,
+    removeComponent,
+    updateComponent,
+)
 
 
 def test_add_button_recursively_adds_dependencies_and_remove(tmp_path: Path) -> None:
@@ -91,3 +102,96 @@ def test_component_docs_are_generated_from_registry(
 
     assert main(["docs"]) == 0
     assert capsys.readouterr().out.startswith("# Ruo components")
+
+
+def test_add_records_manifest_and_remove_clears_it(tmp_path: Path) -> None:
+    addComponent(["button"], cwd=tmp_path)
+
+    manifest = json.loads((tmp_path / MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["version"] == 1
+    assert "button" in manifest["items"]
+    assert "component/ui/button.py" in manifest["items"]["button"]["files"]
+
+    removeComponent(["button"], cwd=tmp_path)
+    manifest = json.loads((tmp_path / MANIFEST).read_text(encoding="utf-8"))
+    assert "button" not in manifest["items"]
+    assert "utils" in manifest["items"], "shared dependencies stay installed"
+
+
+def test_update_refreshes_unmodified_files_and_skips_customized(tmp_path: Path) -> None:
+    reference = tmp_path / "reference"
+    addComponent(["button"], cwd=reference)
+    current = (reference / "component" / "ui" / "button.py").read_text(encoding="utf-8")
+
+    project = tmp_path / "project"
+    addComponent(["button"], cwd=project)
+    button = project / "component" / "ui" / "button.py"
+
+    # Simulate an older install: the file matched the manifest, but not today's template.
+    older = "# older button template\n"
+    button.write_text(older, encoding="utf-8")
+    manifestPath = project / MANIFEST
+    manifest = json.loads(manifestPath.read_text(encoding="utf-8"))
+    manifest["items"]["button"]["files"]["component/ui/button.py"] = hashlib.sha256(
+        older.encode("utf-8")
+    ).hexdigest()
+    manifestPath.write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = updateComponent(["button"], cwd=project)
+    assert button in result.updated
+    assert button.read_text(encoding="utf-8") == current
+
+    # A customized file is preserved unless --force is explicit.
+    button.write_text("# customized\n", encoding="utf-8")
+    result = updateComponent(["button"], cwd=project)
+    assert button in result.skipped
+    assert button.read_text(encoding="utf-8") == "# customized\n"
+
+    result = updateComponent(["button"], cwd=project, force=True)
+    assert button in result.updated
+    assert button.read_text(encoding="utf-8") == current
+
+
+def test_update_requires_an_installed_component(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not installed"):
+        updateComponent(["button"], cwd=tmp_path)
+
+
+class _Entry:
+    def __init__(self, module: types.SimpleNamespace) -> None:
+        self.module = module
+
+    def load(self) -> types.SimpleNamespace:
+        return self.module
+
+
+def test_external_registry_items_are_discovered_and_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    (templates / "hello.pyt").write_text("HELLO = 1\n", encoding="utf-8")
+    module = types.SimpleNamespace(
+        REGISTRY={
+            "demo/hello": RegistryItem(
+                "demo/hello",
+                "External hello.",
+                (RegistryFile(str(templates / "hello.pyt"), "component/ui/hello.py"),),
+                exports=("Hello",),
+            )
+        }
+    )
+    monkeypatch.setattr(
+        "ruo.registry.entry_points", lambda group: [_Entry(module)] if group else []
+    )
+
+    assert "demo/hello" in registryItems()
+
+    project = tmp_path / "project"
+    addComponent(["demo/hello"], cwd=project)
+    assert (project / "component" / "ui" / "hello.py").read_text(encoding="utf-8") == "HELLO = 1\n"
+    uiInit = (project / "component" / "ui" / "__init__.py").read_text(encoding="utf-8")
+    assert "from .hello import Hello" in uiInit
+
+    removed = removeComponent(["demo/hello"], cwd=project)
+    assert removed == [project / "component" / "ui" / "hello.py"]
