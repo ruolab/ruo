@@ -33,6 +33,7 @@ def test_backend_builds_a_serializable_tree() -> None:
         "box-sizing": "border-box",
         "display": "flex",
         "flex-direction": "column",
+        "position": "relative",
     }
     child = tree["children"][0]
     assert child["kind"] == "Button"
