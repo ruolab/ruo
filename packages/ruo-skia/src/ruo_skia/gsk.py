@@ -9,24 +9,28 @@ from __future__ import annotations
 
 import contextlib
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeGuard, cast
 
-from ruo import Element, Root, Style, StyleSheet
+from ruo import Element, Root, Style, StyleSheet, mergeStyles
 from ruo.layout import Frame, Size
+from ruo.source import readSourceBytes
 from ruo_skia import (
     _contentExtent,
+    _cornerRadii,
     _filterMatrix,
     _fontSize,
     _hit,
     _insetValue,
+    _isSvgSource,
     _objectFitRect,
     _objectPosition,
     _outlineParts,
     _parseFilters,
     _parseGradient,
     _parseTransforms,
+    _readSourceText,
     _resolveTransforms,
     _scrollbar,
     _scrollbarColors,
@@ -62,6 +66,25 @@ def _rgba(value: str | None, opacity: float = 1.0) -> Any:
 
 def _px(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def _rounded(rect: Any, radii: tuple[float, float, float, float]) -> Any:
+    """Gsk.RoundedRect with per-corner radii."""
+    from gi.repository import Graphene, Gsk
+
+    rounded = Gsk.RoundedRect()
+    topLeft, topRight, bottomRight, bottomLeft = radii
+    if topLeft == topRight == bottomRight == bottomLeft:
+        rounded.init_from_rect(rect, topLeft)
+    else:
+        rounded.init(
+            rect,
+            Graphene.Size().init(topLeft, topLeft),
+            Graphene.Size().init(topRight, topRight),
+            Graphene.Size().init(bottomRight, bottomRight),
+            Graphene.Size().init(bottomLeft, bottomLeft),
+        )
+    return rounded
 
 
 def _pangoWrapMode(style: Style) -> Any:
@@ -288,6 +311,9 @@ class Painter:
         self.scrollX = scrollX
         self.scrollY = scrollY
         self.paintScroll: tuple[float, float] = (scrollX, scrollY)
+        self.hoveredNode: Any = None
+        self.pressedNode: Any = None
+        self.focusedNode: Any = None
 
     def _bar(self, snapshot: Any, bar: Any, style: Style | None = None) -> None:
         scrollbarStyle = style or Style()
@@ -385,7 +411,18 @@ class Painter:
 
     def _style(self, node: Any) -> Style:
         style = node.props.get("style")
-        return style if isinstance(style, Style) else Style()
+        style = style if isinstance(style, Style) else Style()
+        widget = getattr(self, "widget", None)
+        for active, styleName in (
+            (node is getattr(widget, "_ruoHoveredNode", None), "_whileHoverStyle"),
+            (node is getattr(widget, "_ruoPressedNode", None), "_whileTapStyle"),
+            (node is getattr(widget, "_ruoFocusedNode", None), "_whileFocusStyle"),
+        ):
+            if active:
+                interaction = node.props.get(styleName)
+                if isinstance(interaction, Style):
+                    style = mergeStyles(style, interaction)
+        return style
 
     # -- painting -----------------------------------------------------------
 
@@ -414,12 +451,9 @@ class Painter:
             clipsY = clipY in clipValues
             roundedClip = False
             if clipsX and clipsY:
-                if radius > 0:
-                    from gi.repository import Gsk
-
-                    rounded = Gsk.RoundedRect()
-                    rounded.init_from_rect(rect, radius)
-                    snapshot.push_rounded_clip(rounded)
+                radii = _cornerRadii(style)
+                if max(radii) > 0:
+                    snapshot.push_rounded_clip(_rounded(rect, radii))
                     roundedClip = True
                 else:
                     snapshot.push_clip(rect)
@@ -503,12 +537,13 @@ class Painter:
                         snapshot.pop()
 
             roundedBackground = False
-            if radius > 0 and not roundedClip and (style.backgroundColor or style.backgroundImage):
-                from gi.repository import Gsk
-
-                rounded = Gsk.RoundedRect()
-                rounded.init_from_rect(rect, radius)
-                snapshot.push_rounded_clip(rounded)
+            backgroundRadii = _cornerRadii(style)
+            if (
+                max(backgroundRadii) > 0
+                and not roundedClip
+                and (style.backgroundColor or style.backgroundImage)
+            ):
+                snapshot.push_rounded_clip(_rounded(rect, backgroundRadii))
                 roundedBackground = True
             if style.backgroundColor:
                 snapshot.append_color(_rgba(style.backgroundColor), rect)
@@ -657,10 +692,24 @@ class Painter:
         if hasattr(snapshot, "append_border"):
             from gi.repository import Gsk
 
-            outline = Gsk.RoundedRect()
-            outline.init_from_rect(
-                self._rect(frame.x, frame.y, frame.width, frame.height),
-                _px(style.borderRadius),
+            align = (style.borderAlign or "inset").strip().lower()
+            widest = max(top, right, bottom, left)
+            expand = widest if align == "outset" else widest / 2 if align == "center" else 0.0
+            corners = _cornerRadii(style)
+            outlineRadii = (
+                corners[0] + expand,
+                corners[1] + expand,
+                corners[2] + expand,
+                corners[3] + expand,
+            )
+            outline = _rounded(
+                self._rect(
+                    frame.x - expand,
+                    frame.y - expand,
+                    frame.width + 2 * expand,
+                    frame.height + 2 * expand,
+                ),
+                outlineRadii,
             )
             resolvedColors = [
                 color if color is not None else (style.color or "transparent") for color in colors
@@ -796,7 +845,13 @@ class Painter:
             if anchor != focus:
                 lower = min(anchor, focus)
                 upper = max(anchor, focus)
-                accent = _rgba("#7C5CFF", 0.35)
+                selectionStyle = node.props.get("_selectionStyle")
+                selectionColor = (
+                    selectionStyle.backgroundColor
+                    if isinstance(selectionStyle, Style) and selectionStyle.backgroundColor
+                    else None
+                )
+                accent = _rgba(selectionColor or "#7C5CFF", 1.0 if selectionColor else 0.35)
                 for rectX, rectY, rectW, rectH in _selectionRects(layout, text, lower, upper, x, y):
                     snapshot.append_color(accent, self._rect(rectX, rectY, rectW, rectH))
         snapshot.translate(Graphene.Point().init(x, y))
@@ -818,13 +873,20 @@ class Painter:
         display = _inputDisplayText(node, value)
         text = display or placeholder
         multiline = _inputMultiline(node)
+        isPlaceholder = not value and bool(placeholder)
+        placeholderStyle = node.props.get("_placeholderStyle")
+        renderStyle = (
+            mergeStyles(style, placeholderStyle)
+            if isPlaceholder and isinstance(placeholderStyle, Style)
+            else style
+        )
         layout = self.widget.create_pango_layout(text)
-        layout.set_font_description(_pangoDescription(style))
+        layout.set_font_description(_pangoDescription(renderStyle))
         innerWidth = max(frame.width - 4, 0.0)
         if multiline and innerWidth > 0:
             layout.set_width(math.ceil(innerWidth * Pango.SCALE))
             layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_alignment(_pangoAlignment(style))
+            layout.set_alignment(_pangoAlignment(renderStyle))
 
         x = frame.x + 2
         height = layout.get_pixel_size()[1]
@@ -849,7 +911,14 @@ class Painter:
         )
         x = self._snap(originX)
         y = self._snap(originY)
-        color = style.color or ("#71717A" if not value else "#FAFAFA")
+        isPlaceholder = not value and bool(placeholder)
+        placeholderStyle = node.props.get("_placeholderStyle")
+        renderStyle = (
+            mergeStyles(style, placeholderStyle)
+            if isPlaceholder and isinstance(placeholderStyle, Style)
+            else style
+        )
+        color = renderStyle.color or ("#71717A" if not value else "#FAFAFA")
         clips = _textInputClips(style)
         if clips:
             snapshot.push_clip(self._rect(frame.x, frame.y, frame.width, frame.height))
@@ -920,9 +989,10 @@ class Painter:
             return
         style = self._style(node)
         text = str(src)
-        path = Path(text)
-        if text.lstrip().startswith("<svg") or (path.is_file() and path.suffix.lower() == ".svg"):
-            markup = text if text.lstrip().startswith("<svg") else path.read_text()
+        if _isSvgSource(text):
+            markup = _readSourceText(text)
+            if markup is None:
+                return
             intrinsic = _svgIntrinsicSize(markup)
             target = (
                 frame
@@ -944,7 +1014,16 @@ class Painter:
         from gi.repository import Gdk
 
         try:
-            texture = Gdk.Texture.new_from_filename(text)
+            path = Path(text)
+            if path.is_file():
+                texture = Gdk.Texture.new_from_filename(text)
+            else:
+                payload = readSourceBytes(text)
+                if payload is None:
+                    return
+                from gi.repository import GLib
+
+                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(payload))
         except Exception:
             return
         intrinsic = Size(float(texture.get_width()), float(texture.get_height()))
@@ -1012,6 +1091,13 @@ def _make_view_class() -> Any:
             self.documentWidth: float = 0.0
             self.documentHeight: float = 0.0
 
+        onResize: Any = None
+
+        def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+            Gtk.Widget.do_size_allocate(self, width, height, baseline)
+            if self.onResize is not None:
+                self.onResize(width, height)
+
         def do_snapshot(self, snapshot: Any) -> None:
             if self.node is None:
                 return
@@ -1027,7 +1113,18 @@ def _make_view_class() -> Any:
             thickness = _scrollbarThickness(rootStyle)
             if thickness <= 0:
                 return
-            if self.documentHeight > self.get_height():
+            # overflow: hidden means no scrollbar, like CSS.
+            overflowX = (
+                rootStyle.overflowX
+                if rootStyle.overflowX is not None
+                else (rootStyle.overflow or "auto")
+            )
+            overflowY = (
+                rootStyle.overflowY
+                if rootStyle.overflowY is not None
+                else (rootStyle.overflow or "auto")
+            )
+            if overflowY in {"auto", "scroll"} and self.documentHeight > self.get_height():
                 bar = _scrollbar(
                     Frame(
                         self.get_width() - thickness - 2,
@@ -1041,7 +1138,7 @@ def _make_view_class() -> Any:
                 )
                 if bar is not None:
                     painter._bar(snapshot, bar, rootStyle)
-            if self.documentWidth > self.get_width():
+            if overflowX in {"auto", "scroll"} and self.documentWidth > self.get_width():
                 bar = _scrollbar(
                     Frame(2, self.get_height() - thickness - 2, self.get_width() - 4, thickness),
                     self.documentWidth,
@@ -1341,6 +1438,34 @@ def _selectionRanges(
     return spans
 
 
+def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
+    """Successive trees that mount *element*'s children a few at a time.
+
+    Every yielded tree is a superset of the previous one, so reconciliation
+    reuses the mounted instances and the app can paint between chunks.
+    """
+    if not isinstance(element.type, str) or len(element.children) < 2:
+        yield element
+        return
+    children = element.children
+    step = max(1, -(-len(children) // maxChunks))
+    for count in range(step, len(children), step):
+        yield Element(element.type, element.props, children[:count])
+    yield element
+
+
+def _shellElement(element: Element) -> Element | None:
+    """The app's frame alone: its root host element without children.
+
+    Painting it first gives an instant first image (background, border) that
+    the real tree then hydrates in place, without the developer providing
+    anything.
+    """
+    if not isinstance(element.type, str):
+        return None
+    return Element(element.type, element.props, ())
+
+
 def _textSelectable(node: Any | None) -> TypeGuard[Any]:
     if node is None or getattr(node, "kind", "") != "Text":
         return False
@@ -1412,6 +1537,9 @@ def run(
     size: tuple[int, int] = (800, 600),
     watch: Path | None = None,
     styles: StyleSheet | Callable[[], StyleSheet] | None = None,
+    initial: Element | Callable[[], Element] | None = None,
+    decorated: bool = True,
+    titlebar: Any | None = None,
 ) -> None:
     """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window."""
     import gi
@@ -1450,32 +1578,52 @@ def run(
             return StyleSheet(classes={})
         return styles() if callable(styles) else styles
 
-    def mount() -> None:
+    def mount(first: Element | None = None, reuse: bool = False) -> None:
         previousRoot = state.get("root")
         currentSize = previousRoot.size if isinstance(previousRoot, Root) else Size(width, height)
-        node = backend.createInstance(
-            "View", {"style": Style(width=currentSize.width, height=currentSize.height)}
-        )
-        root = Root(
-            backend,
-            node,
-            size=currentSize,
-            styles=currentStyles(),
-        )
-        # Async components resolve off-thread; idle callbacks are the
-        # thread-safe way back into the GTK main loop.
-        root.post = lambda callback: GLib.idle_add(callback)
-        element = app() if callable(app) else app
+        if reuse and isinstance(previousRoot, Root) and state.get("node") is not None:
+            # Hydration: render into the existing tree so host nodes are
+            # matched and reused instead of recreated.
+            root = previousRoot
+            node = state["node"]
+        else:
+            node = backend.createInstance(
+                "View", {"style": Style(width=currentSize.width, height=currentSize.height)}
+            )
+            root = Root(
+                backend,
+                node,
+                size=currentSize,
+                styles=currentStyles(),
+            )
+            # Async components resolve off-thread; idle callbacks are the
+            # thread-safe way back into the GTK main loop.
+            root.post = lambda callback: GLib.idle_add(callback)
+        element = first if first is not None else (app() if callable(app) else app)
         root.render(element)
         state["node"] = node
         state["root"] = root
 
-    mount()
+    appElement: Element | None = None
+    if initial is not None:
+        initialElement: Element | None = initial() if callable(initial) else initial
+    else:
+        # Ruo paints the app's own frame first; nothing to declare in the app.
+        appElement = app() if callable(app) else app
+        initialElement = _shellElement(appElement)
+    mount(initialElement)
     appGtk = Gtk.Application(application_id="dev.ruo.gsk")
 
     def onActivate(application: Gtk.Application) -> None:
         window = Gtk.ApplicationWindow(application=application, title=title)
         window.set_default_size(width, height)
+        # Default surface color is the GTK theme's, so unpainted areas are not
+        # transparent on Wayland.
+        window.add_css_class("background")
+        if titlebar is not None:
+            window.set_titlebar(titlebar)
+        if not decorated:
+            window.set_decorated(False)
         view = ViewClass()
         view.node = state["node"]
         view.set_hexpand(True)
@@ -1583,6 +1731,7 @@ def run(
                 if callable(handler):
                     handler(False)
             state["focused"] = target
+            view._ruoFocusedNode = target
             if target is not None:
                 target.props["_focused"] = True
                 target.props["_focusVisible"] = visible
@@ -1650,7 +1799,11 @@ def run(
             for item in reversed(hits):
                 handler = item.props.get("onPress")
                 if callable(handler):
-                    handler()
+                    view._ruoPressedNode = item
+                    try:
+                        handler()
+                    finally:
+                        view._ruoPressedNode = None
                     break
                 if item.kind == "Link" and item.props.get("href"):
                     href = str(item.props["href"])
@@ -1844,6 +1997,7 @@ def run(
             if previous is not None and callable(previous.props.get("onHover")):
                 previous.props["onHover"](False)
             state["hovered"] = target
+            view._ruoHoveredNode = target
             if target is not None and callable(target.props.get("onHover")):
                 target.props["onHover"](True)
             view.queue_draw()
@@ -1931,8 +2085,14 @@ def run(
             maxX = 0.0
             maxY = 0.0
             if root is not None:
-                maxX = max(root.contentSize.width - view.get_width(), 0.0)
-                maxY = max(root.contentSize.height - view.get_height(), 0.0)
+                # Only a root that allows scrolling may move: overflow: hidden
+                # keeps the body strictly contained.
+                rootBox = getattr(root, "_rootBox", None)
+                rootStyle = getattr(rootBox, "style", None)
+                if getattr(rootStyle, "overflowX", None) in {"auto", "scroll"}:
+                    maxX = max(root.contentSize.width - view.get_width(), 0.0)
+                if getattr(rootStyle, "overflowY", None) in {"auto", "scroll"}:
+                    maxY = max(root.contentSize.height - view.get_height(), 0.0)
                 view.documentWidth = root.contentSize.width
                 view.documentHeight = root.contentSize.height
             valueX = min(max(state["scrollX"] + deltaX, 0.0), maxX)
@@ -1950,8 +2110,7 @@ def run(
         wheel.connect("scroll", onScroll)
         view.add_controller(wheel)
 
-        def syncSize() -> bool:
-            w, h = view.get_width(), view.get_height()
+        def syncSize(w: int, h: int) -> None:
             root = state["root"]
             node = state["node"]
             if w > 1 and h > 1 and root is not None and node is not None:
@@ -1970,11 +2129,36 @@ def run(
                         state["scrollY"] = maxY
                         view.scrollY = maxY
                     view.queue_draw()
-            return True
 
-        GLib.timeout_add(250, syncSize)
-        window.set_child(view)
+        view.onResize = syncSize
+        if decorated:
+            window.set_child(view)
+        else:
+            # No GTK title bar: a WindowHandle lets the app drag the window
+            # from its own header.
+            handle = Gtk.WindowHandle()
+            handle.set_child(view)
+            window.set_child(handle)
         window.present()
+
+        if initialElement is not None:
+            # The lightweight view is on screen: hydrate the real app in
+            # chunks, in the same root, so matching host nodes are reused and
+            # the loop can paint between them.
+            full = appElement if appElement is not None else (app() if callable(app) else app)
+            chunks = _streamChunks(full)
+
+            def hydrateNext() -> bool:
+                chunk = next(chunks, None)
+                if chunk is None:
+                    return False
+                mount(chunk, reuse=True)
+                view.node = state["node"]
+                view.queue_draw()
+                GLib.idle_add(hydrateNext)
+                return False
+
+            GLib.idle_add(hydrateNext)
 
         if watch is not None:
             mtimes: dict[Path, float] = {}
