@@ -1731,40 +1731,34 @@ def run(
                 view.queue_draw()
             return handled
 
-        def onMotion(controller: Any, x: float, y: float) -> None:
+        def onMotion(_controller: Any, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
             state["pointer"] = (x, y)
             dragging = state.get("dragging")
             if dragging is not None:
-                pressed = False
-                with contextlib.suppress(Exception):
-                    pressed = bool(
-                        controller.get_current_event_state() & Gdk.ModifierType.BUTTON1_MASK
+                # dragging is only set between press and release, so no
+                # button-state query is needed (some backends report none).
+                painter = Painter(view, state["scrollY"], state["scrollX"])
+                if dragging.kind == "TextInput" and dragging.frame is not None:
+                    dragging.props["_caretIndex"] = painter._textInputIndexAt(
+                        dragging,
+                        painter._style(dragging),
+                        dragging.frame,
+                        x + state["scrollX"],
+                        y + state["scrollY"],
                     )
-                if pressed:
-                    painter = Painter(view, state["scrollY"], state["scrollX"])
-                    if dragging.kind == "TextInput" and dragging.frame is not None:
-                        dragging.props["_caretIndex"] = painter._textInputIndexAt(
-                            dragging,
-                            painter._style(dragging),
-                            dragging.frame,
-                            x + state["scrollX"],
-                            y + state["scrollY"],
-                        )
-                    elif _textSelectable(dragging):
-                        anchor = state.get("dragAnchor")
-                        point = (
-                            dragging,
-                            painter._textIndexAt(
-                                dragging, x + state["scrollX"], y + state["scrollY"]
-                            ),
-                        )
-                        if anchor is not None:
-                            applyTextSelection(anchor, point)
-                    view.queue_draw()
-                    return
+                elif _textSelectable(dragging):
+                    anchor = state.get("dragAnchor")
+                    point = (
+                        dragging,
+                        painter._textIndexAt(dragging, x + state["scrollX"], y + state["scrollY"]),
+                    )
+                    if anchor is not None:
+                        applyTextSelection(anchor, point)
+                view.queue_draw()
+                return
             target = None
             cursor = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
