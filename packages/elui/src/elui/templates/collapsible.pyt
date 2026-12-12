@@ -8,11 +8,19 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
+COLLAPSIBLE_VARIANTS = {
+    "default": "",
+    "bordered": "rounded-md border border-border p-3",
+    "ghost": "bg-transparent",
+}
+
+
 def Collapsible(
     trigger: Any = None,
     children: Any = None,
     open: bool = False,
     onOpenChange: Callable[[bool], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled panel toggled by its trigger."""
@@ -24,7 +32,13 @@ def Collapsible(
     if open:
         body.append(<View className="pt-2">{renderChildren(children)}</View>)
     return (
-        <View className={cn("flex flex-col", className)}>
+        <View
+            className={cn(
+                "flex flex-col",
+                COLLAPSIBLE_VARIANTS.get(variant, COLLAPSIBLE_VARIANTS["default"]),
+                className,
+            )}
+        >
             <View onPress={toggle}>{renderChildren(trigger)}</View>
             {body}
         </View>

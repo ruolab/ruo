@@ -36,15 +36,23 @@ def ContextMenu(
     )
 
 
+CONTEXT_MENU_ITEM_VARIANTS = {"default": "", "destructive": "text-destructive"}
+
+
 def ContextMenuItem(
     children: Any,
     onPress: Callable[[], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     return (
         <View
             onPress={onPress}
-            className={cn("flex flex-row items-center gap-2 rounded-sm px-2 py-1.5", className)}
+            className={cn(
+                "flex flex-row items-center gap-2 rounded-sm px-2 py-1.5",
+                CONTEXT_MENU_ITEM_VARIANTS.get(variant, CONTEXT_MENU_ITEM_VARIANTS["default"]),
+                className,
+            )}
         >
             {renderChildren(children)}
         </View>

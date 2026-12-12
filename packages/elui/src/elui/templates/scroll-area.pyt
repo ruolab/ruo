@@ -13,9 +13,19 @@ SCROLL_ORIENTATIONS = {
 }
 
 
+SCROLL_AREA_VARIANTS = {
+    "default": "",
+    "bordered": "rounded-md border border-border",
+    "muted": "rounded-md bg-muted/30",
+}
+
+SCROLL_BAR_VARIANTS = {"default": "bg-border", "subtle": "bg-muted"}
+
+
 def ScrollArea(
     children: Any = None,
     orientation: str = "vertical",
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A bounded scroll container."""
@@ -24,6 +34,7 @@ def ScrollArea(
             className={cn(
                 "flex flex-col",
                 SCROLL_ORIENTATIONS.get(orientation, SCROLL_ORIENTATIONS["vertical"]),
+                SCROLL_AREA_VARIANTS.get(variant, SCROLL_AREA_VARIANTS["default"]),
                 className,
             )}
         >
@@ -32,8 +43,20 @@ def ScrollArea(
     )
 
 
-def ScrollBar(orientation: str = "vertical", className: str = "") -> Element:
+def ScrollBar(
+    orientation: str = "vertical",
+    variant: str = "default",
+    className: str = "",
+) -> Element:
     """A thin visual scrollbar for layouts that draw their own."""
-    base = "rounded-full bg-border"
     shape = "h-full w-1.5" if orientation == "vertical" else "h-1.5 w-full"
-    return <View className={cn(base, shape, className)} />
+    return (
+        <View
+            className={cn(
+                "rounded-full",
+                SCROLL_BAR_VARIANTS.get(variant, SCROLL_BAR_VARIANTS["default"]),
+                shape,
+                className,
+            )}
+        />
+    )

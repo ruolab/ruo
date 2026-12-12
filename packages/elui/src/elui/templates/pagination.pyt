@@ -21,10 +21,18 @@ def Pagination(children: Any, className: str = "") -> Element:
     )
 
 
+PAGINATION_LINK_VARIANTS = {
+    "default": "bg-transparent",
+    "outline": "border border-input bg-transparent",
+    "ghost": "bg-transparent text-muted-foreground",
+}
+
+
 def PaginationLink(
     page: int,
     active: bool = False,
     onPress: Callable[[], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     return (
@@ -32,7 +40,9 @@ def PaginationLink(
             onPress={onPress}
             className={cn(
                 "flex h-9 w-9 items-center justify-center rounded-md text-sm",
-                "border border-input bg-background" if active else "bg-transparent",
+                "border border-input bg-background"
+                if active
+                else PAGINATION_LINK_VARIANTS.get(variant, PAGINATION_LINK_VARIANTS["default"]),
                 className,
             )}
         >

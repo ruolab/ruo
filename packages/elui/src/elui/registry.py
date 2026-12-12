@@ -189,6 +189,7 @@ REGISTRY: dict[str, RegistryItem] = {
             "BreadcrumbPage",
             "BreadcrumbSeparator",
         ),
+        registryDependencies=("utils", "elui/theme", "elui/icon"),
     ),
     "elui/pagination": _component(
         "pagination",
@@ -461,6 +462,7 @@ REGISTRY: dict[str, RegistryItem] = {
             "FormMessage",
             "FormSubmit",
         ),
+        registryDependencies=("utils", "elui/theme", "elui/button"),
     ),
     "elui/date-picker": _component(
         "date-picker",

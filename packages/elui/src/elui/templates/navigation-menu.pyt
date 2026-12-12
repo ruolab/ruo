@@ -9,9 +9,26 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def NavigationMenu(children: Any = None, className: str = "") -> Element:
+NAVIGATION_MENU_VARIANTS = {
+    "default": "",
+    "pills": "rounded-full bg-muted p-1",
+    "underline": "border-b border-border",
+}
+
+
+def NavigationMenu(
+    children: Any = None,
+    variant: str = "default",
+    className: str = "",
+) -> Element:
     return (
-        <View className={cn("flex flex-row items-center", className)}>
+        <View
+            className={cn(
+                "flex flex-row items-center",
+                NAVIGATION_MENU_VARIANTS.get(variant, NAVIGATION_MENU_VARIANTS["default"]),
+                className,
+            )}
+        >
             {renderChildren(children)}
         </View>
     )

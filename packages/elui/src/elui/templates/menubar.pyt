@@ -8,11 +8,21 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-def Menubar(children: Any = None, className: str = "") -> Element:
+MENUBAR_VARIANTS = {
+    "default": "rounded-md border border-border bg-background p-1",
+    "ghost": "bg-transparent p-1",
+    "floating": "rounded-md border border-border bg-background p-1 shadow-md",
+}
+
+MENUBAR_ITEM_VARIANTS = {"default": "", "destructive": "text-destructive"}
+
+
+def Menubar(children: Any = None, variant: str = "default", className: str = "") -> Element:
     return (
         <View
             className={cn(
-                "flex flex-row items-center gap-1 rounded-md border border-border bg-background p-1",
+                "flex flex-row items-center gap-1",
+                MENUBAR_VARIANTS.get(variant, MENUBAR_VARIANTS["default"]),
                 className,
             )}
         >
@@ -54,12 +64,17 @@ def MenubarMenu(
 def MenubarItem(
     children: Any,
     onPress: Callable[[], None] | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     return (
         <View
             onPress={onPress}
-            className={cn("flex flex-row items-center gap-2 rounded-sm px-2 py-1.5", className)}
+            className={cn(
+                "flex flex-row items-center gap-2 rounded-sm px-2 py-1.5",
+                MENUBAR_ITEM_VARIANTS.get(variant, MENUBAR_ITEM_VARIANTS["default"]),
+                className,
+            )}
         >
             {renderChildren(children)}
         </View>
