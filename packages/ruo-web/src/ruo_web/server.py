@@ -16,7 +16,10 @@ from __future__ import annotations
 import json
 import queue
 import subprocess
+import sys
 import threading
+import time
+import traceback
 from collections.abc import Callable, Iterator
 from http import server as httpServer
 from pathlib import Path
@@ -43,6 +46,7 @@ class WebApp:
     ) -> None:
         self.app = app
         self.styles = styles
+        self.size = size
         self.backend = WebBackend()
         # The browser has no window to size: the app fills the viewport, like
         # react-native-web's root view. ``size`` only guides layout estimates.
@@ -58,6 +62,36 @@ class WebApp:
         )
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
         self.lock = threading.Lock()
+
+    def rebuild(self) -> bool:
+        """Render a fresh tree and swap it in only when it fully succeeds.
+
+        The reload is atomic: the browser keeps the previous tree until the
+        complete new one is ready, and a broken module leaves the old app
+        running instead of a half-updated one.
+        """
+        backend = WebBackend()
+        container = backend.createInstance(
+            "Root",
+            {"style": __import__("ruo").style.Style(width="100vw", height="100dvh")},
+        )
+        root = Root(
+            backend,
+            container,
+            size=Size(*self.size),
+            styles=self.styles() if callable(self.styles) else self.styles,
+        )
+        try:
+            element = self.app() if callable(self.app) else self.app
+            root.render(element)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            return False
+        self.backend = backend
+        self.container = container
+        self.root = root
+        self.publish()
+        return True
 
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
@@ -335,12 +369,23 @@ def serve(
     port: int = 8000,
     size: tuple[int, int] = (1280, 800),
     onReady: Callable[[str], None] | None = None,
+    watch: str | Path | None = None,
 ) -> None:
-    """Render *app* and serve it over HTTP until interrupted."""
+    """Render *app* and serve it over HTTP until interrupted.
+
+    With *watch*, the sources under that directory are polled and the app is
+    rebuilt (atomically) after every change.
+    """
     webApp = WebApp(app, styles, size)
     webApp.render()
     httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp))
     url = f"http://{host}:{httpd.server_address[1]}/"
+    stop = threading.Event()
+    if watch is not None:
+        watcher = threading.Thread(
+            target=_watch, args=(webApp, Path(watch), stop), name="ruo-web-watch", daemon=True
+        )
+        watcher.start()
     if onReady is not None:
         onReady(url)
     try:
@@ -348,4 +393,61 @@ def serve(
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         httpd.server_close()
+
+
+def _snapshot(root: Path) -> dict[Path, float]:
+    files = [*root.rglob("*.py"), *root.rglob("*.css")]
+    return {
+        path: path.stat().st_mtime
+        for path in files
+        if "__pycache__" not in path.parts and ".ruo" not in path.parts
+    }
+
+
+def _purgeModules(root: Path) -> None:
+    resolved = root.resolve()
+    for name, module in list(sys.modules.items()):
+        modulePath = getattr(module, "__file__", None)
+        if not modulePath:
+            continue
+        try:
+            path = Path(modulePath).resolve()
+        except OSError:
+            continue
+        if resolved in path.parents or path == resolved:
+            sys.modules.pop(name, None)
+
+
+def _watch(webApp: WebApp, root: Path, stop: threading.Event, interval: float = 0.4) -> None:
+    """Rebuild the app after file changes, atomically.
+
+    A change is only applied once the files stop changing (editors write in
+    several steps), and only if the new tree renders.
+    """
+    mtimes = _snapshot(root)
+    while not stop.wait(interval):
+        current = _snapshot(root)
+        if current == mtimes:
+            continue
+        # Debounce: wait until the writes settle.
+        while not stop.is_set():
+            if stop.wait(0.15):
+                return
+            settled = _snapshot(root)
+            if settled == current:
+                break
+            current = settled
+        changed = sorted(
+            str(path.relative_to(root)) for path in current if mtimes.get(path) != current[path]
+        ) or ["files"]
+        mtimes = current
+        _purgeModules(root)
+        print(f"[ruo] change: {', '.join(changed[:3])} - reloading...", file=sys.stderr, flush=True)
+        started = time.perf_counter()
+        if webApp.rebuild():
+            elapsed = (time.perf_counter() - started) * 1000
+            print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
+        else:
+            print("[ruo] reload failed - keeping the previous app", file=sys.stderr, flush=True)
