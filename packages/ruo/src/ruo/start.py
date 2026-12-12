@@ -145,6 +145,27 @@ def _releaseInstanceFile(root: Path) -> None:
         pass
 
 
+def _runWeb(root: Path, config: AppConfig) -> int:
+    try:
+        from ruo_web.server import serve
+    except ImportError:
+        print("ruo start: the web backend needs ruo-web", file=sys.stderr)
+        return 1
+    if config.app is None and not (root / "app").is_dir():
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
+        return 1
+    _installHook(root)
+    port = int(os.environ.get("PORT", "8000"))
+    serve(
+        _appElement(root, config),
+        styles=config.styles,
+        port=port,
+        size=config.size,
+        onReady=lambda url: print(f"[ruo] web: {url}", file=sys.stderr, flush=True),
+    )
+    return 0
+
+
 def _installHook(root: Path) -> None:
     try:
         hook = importlib.import_module("ruo_lang.import_hook")
@@ -241,6 +262,8 @@ def start(
         interval = config.interval
     if backend in {"gsk", "gtk", "window"}:
         return _runGsk(root, config, reload=reload)
+    if backend == "web":
+        return _runWeb(root, config)
     if backend == "toga":
         return _runToga(root)
     if not (root / "app").is_dir():
