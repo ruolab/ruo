@@ -452,7 +452,7 @@ class Painter:
                 interaction = node.props.get(styleName)
                 if isinstance(interaction, Style):
                     style = mergeStyles(style, interaction)
-        return style
+        return _resolveCurrentColor(style)
 
     # -- painting -----------------------------------------------------------
 
@@ -2470,7 +2470,6 @@ def run(
                 }
 
             mtimes.update(snapshotFiles())
-            print(f"[ruo] watching {watch} (Ctrl+C to stop)", file=sys.stderr, flush=True)
 
             def poll() -> bool:
                 current = snapshotFiles()
