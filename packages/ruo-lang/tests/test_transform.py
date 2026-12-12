@@ -3,47 +3,47 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 
 from ruo_lang import JSXSyntaxError, transform
 
 SINGLE_LINE_CASES = [
-    ("x = <View />", "x = View()"),
+    ("x = <View />", "x = el(View)"),
     (
         'x = <View title="hi" count={n + 1} disabled />',
-        "x = View(title='hi',count=(n + 1),disabled=True,)",
+        "x = el(View, title='hi',count=(n + 1),disabled=True,)",
     ),
-    ("x = <Text>Hello</Text>", "x = Text(children=['Hello',])"),
+    ("x = <Text>Hello</Text>", "x = el(Text, children=['Hello',])"),
     (
         'x = <Text animate={{"opacity": 1}}>x</Text>',
-        """x = Text(animate=({"opacity": 1}),children=['x',])""",
+        """x = el(Text, animate=({"opacity": 1}),children=['x',])""",
     ),
-    ("x = <Text>Hello {name}</Text>", "x = Text(children=['Hello ',(name),])"),
-    ("x = <><A /><B /></>", "x = [A(),B(),]"),
+    ("x = <Text>Hello {name}</Text>", "x = el(Text, children=['Hello ',(name),])"),
+    ("x = <><A /><B /></>", "x = [el(A),el(B),]"),
     ('s = "<View />"', 's = "<View />"'),
     ("# <View />", "# <View />"),
     ("x = a < b", "x = a < b"),
     ("x = a < B", "x = a < B"),
     ("x = (a) < B", "x = (a) < B"),
-    ("x = <View {**props} />", "x = View(**(props),)"),
+    ("x = <View {**props} />", "x = el(View, **(props),)"),
     (
         'x = <View aria-label="close" />',
-        "x = View(**{'aria-label': 'close'},)",
+        "x = el(View, **{'aria-label': 'close'},)",
     ),
     (
         "x = <View>{cond and <Text>hi</Text>}</View>",
-        "x = View(children=[(cond and Text(children=['hi',])),])",
+        "x = el(View, children=[(cond and el(Text, children=['hi',])),])",
     ),
-    ('d = {"a": <View />}', 'd = {"a": View()}'),
-    ("x = <Text>it's fine</Text>", 'x = Text(children=["it\'s fine",])'),
-    ("x = <Text>a &amp; b</Text>", "x = Text(children=['a & b',])"),
-    ('x = <View title="a &amp; b" />', "x = View(title='a & b',)"),
-    ("x = <Text>  spaced  </Text>", "x = Text(children=['  spaced  ',])"),
-    ("x = <Text>\ta\t</Text>", "x = Text(children=[' a ',])"),
-    ("x = <Text>{a}{b}</Text>", "x = Text(children=[(a),(b),])"),
-    ("def f():\n    return <View />", "def f():\n    return View()"),
+    ('d = {"a": <View />}', 'd = {"a": el(View)}'),
+    ("x = <Text>it's fine</Text>", 'x = el(Text, children=["it\'s fine",])'),
+    ("x = <Text>a &amp; b</Text>", "x = el(Text, children=['a & b',])"),
+    ('x = <View title="a &amp; b" />', "x = el(View, title='a & b',)"),
+    ("x = <Text>  spaced  </Text>", "x = el(Text, children=['  spaced  ',])"),
+    ("x = <Text>\ta\t</Text>", "x = el(Text, children=[' a ',])"),
+    ("x = <Text>{a}{b}</Text>", "x = el(Text, children=[(a),(b),])"),
+    ("def f():\n    return <View />", "def f():\n    return el(View)"),
 ]
 
 
@@ -63,8 +63,8 @@ def App():
 
 MULTILINE_EXPECTED = """\
 def App():
-    return View(children=[
-        Text(children=['Hi',]),
+    return el(View, children=[
+        el(Text, children=['Hi',]),
     ])
 """
 
@@ -85,11 +85,11 @@ def test_multiline_text_is_cleaned() -> None:
 
 
 def test_lowercase_tag_is_transformed() -> None:
-    assert transform("x = <view />") == "x = view()"
+    assert transform("x = <view />") == "x = el(view)"
 
 
 def test_lowercase_identifier_tag_is_transformed() -> None:
-    assert transform("x = <icon size={16} />") == "x = icon(size=(16),)"
+    assert transform("x = <icon size={16} />") == "x = el(icon, size=(16),)"
 
 
 @pytest.mark.parametrize(
@@ -117,6 +117,10 @@ class _Node:
         self.props = props
 
 
+def _el(componentType: Callable[..., object], **props: object) -> object:
+    return componentType(**props)
+
+
 def _flatten(value: object) -> list[object]:
     if value is None or isinstance(value, bool):
         return []
@@ -133,7 +137,7 @@ def _block_children(block: str, **namespace: object) -> list[object]:
     source = "result = <View>{\n" + indented + "}</View>"
     result = transform(source)
     compile(result, "<test>", "exec")
-    scope: dict[str, object] = {"View": _Node, "Text": _Node, **namespace}
+    scope: dict[str, object] = {"el": _el, "View": _Node, "Text": _Node, **namespace}
     exec(result, scope)
     view = scope["result"]
     assert isinstance(view, _Node)
@@ -331,7 +335,7 @@ def test_async_for_block() -> None:
         yield "a"
         yield "b"
 
-    scope: dict[str, object] = {"View": _Node, "Text": _Node, "source": source_gen}
+    scope: dict[str, object] = {"el": _el, "View": _Node, "Text": _Node, "source": source_gen}
     exec(result, scope)
     app = scope["App"]
     assert callable(app)
@@ -368,7 +372,7 @@ def test_indented_else_aligns_with_if() -> None:
     )
     result = transform(source)
     compile(result, "<test>", "exec")
-    scope: dict[str, object] = {"View": _Node, "Text": _Node}
+    scope: dict[str, object] = {"el": _el, "View": _Node, "Text": _Node}
     exec(result, scope)
     app = scope["App"]
     assert callable(app)
@@ -391,7 +395,7 @@ def test_block_on_its_own_line() -> None:
     )
     result = transform(source)
     compile(result, "<test>", "exec")
-    scope: dict[str, object] = {"View": _Node, "Text": _Node}
+    scope: dict[str, object] = {"el": _el, "View": _Node, "Text": _Node}
     exec(result, scope)
     app = scope["App"]
     assert callable(app)
@@ -406,7 +410,7 @@ def test_inline_if_block() -> None:
     source = "x = <View>{if ok: <Text>a</Text>}</View>"
     result = transform(source)
     compile(result, "<test>", "exec")
-    scope: dict[str, object] = {"View": _Node, "Text": _Node, "ok": True}
+    scope: dict[str, object] = {"el": _el, "View": _Node, "Text": _Node, "ok": True}
     exec(result, scope)
     view = scope["x"]
     assert isinstance(view, _Node)

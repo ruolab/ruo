@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Component", "Element", "HostComponent", "component", "normalizeChildren"]
+__all__ = ["Component", "Element", "HostComponent", "component", "el", "normalizeChildren"]
 
 Props = Mapping[str, Any]
 
@@ -62,6 +62,19 @@ class HostComponent:
 def component(fn: Callable[..., Any]) -> Component:
     """Decorate a function as a component."""
     return Component(fn)
+
+
+def el(componentType: Any, **props: Any) -> Element:
+    """Build an element without calling *componentType*.
+
+    This is what the JSX transform emits for ``<Tag .../>``: a host component
+    instance becomes its kind, any other value is kept as the element type and
+    is called later by the reconciler (which is what makes hooks work).
+    """
+    children = normalizeChildren(props.pop("children", ()))
+    if isinstance(componentType, HostComponent):
+        return Element(componentType.kind, props, children)
+    return Element(componentType, props, children)
 
 
 def normalizeChildren(value: Any) -> tuple[Element | str, ...]:

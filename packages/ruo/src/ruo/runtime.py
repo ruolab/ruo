@@ -151,7 +151,7 @@ def useContext[T](context: Context[T]) -> T:
 class ComponentInstance:
     """State of a mounted component function."""
 
-    component: Component
+    component: Any
     props: Mapping[str, Any]
     children: tuple[Element | str, ...]
     root: Root
@@ -998,9 +998,18 @@ def _hostProps(
     return props
 
 
-def _sameComponent(old: Component, new: Component) -> bool:
+def _componentId(componentType: Any) -> str:
+    """Stable identity of a component across module reloads."""
+    if isinstance(componentType, Component):
+        return componentType.id
+    module = getattr(componentType, "__module__", "")
+    name = getattr(componentType, "__qualname__", None) or repr(componentType)
+    return f"{module}.{name}"
+
+
+def _sameComponent(old: Any, new: Any) -> bool:
     """Match components across module reloads by their stable identity."""
-    return old is new or old.id == new.id
+    return old is new or _componentId(old) == _componentId(new)
 
 
 def _instanceKey(instance: Instance) -> str | int | None:
@@ -1057,7 +1066,7 @@ def _reconcile(
 
     key = element.key
 
-    if isinstance(element.type, Component):
+    if isinstance(element.type, Component) or callable(element.type):
         if (
             isinstance(instance, ComponentInstance)
             and instance.key == key
@@ -1103,7 +1112,7 @@ def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
 def _mountComponent(
     parentNode: Any, parentKind: str | None, element: Element, root: Root
 ) -> ComponentInstance:
-    if not isinstance(element.type, Component):
+    if not (isinstance(element.type, Component) or callable(element.type)):
         raise TypeError("expected a component")
     instance = ComponentInstance(
         element.type,
@@ -1140,7 +1149,12 @@ def _renderComponent(
         }
         if instance.children:
             props["children"] = instance.children
-        output = instance.component.fn(**props)
+        function = (
+            instance.component.fn
+            if isinstance(instance.component, Component)
+            else instance.component
+        )
+        output = function(**props)
     finally:
         _contextStack.clear()
         _contextStack.update(savedContexts)

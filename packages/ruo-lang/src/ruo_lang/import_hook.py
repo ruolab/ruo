@@ -30,7 +30,13 @@ class JsxLoader(importlib.abc.Loader):
 
     def exec_module(self, module: types.ModuleType) -> None:
         source = importlib.util.decode_source(Path(self.path).read_bytes())
-        code = compile(transform(source, self.path), self.path, "exec", dont_inherit=True)
+        transformed = transform(source, self.path)
+        if transformed != source:
+            # JSX compiles to el(...) calls; provide the helper like a runtime.
+            from ruo.element import el
+
+            module.__dict__["el"] = el
+        code = compile(transformed, self.path, "exec", dont_inherit=True)
         exec(code, module.__dict__)
 
 

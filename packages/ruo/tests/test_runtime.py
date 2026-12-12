@@ -486,3 +486,46 @@ def test_raw_text_only_allowed_in_text_button_and_link() -> None:
     view = container.children[0]
     assert isinstance(view, Node)
     assert [getattr(child, "kind", None) for child in view.children] == ["Button", "Link"]
+
+
+def test_plain_function_is_a_component_without_decorator() -> None:
+    root, container = makeRoot()
+
+    def Greeting(name: str) -> Element:
+        return Text(children=[f"hi {name}"])
+
+    root.render(View(children=[Greeting(name="ruo")]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["hi ruo"]
+
+
+def test_plain_function_component_keeps_hooks() -> None:
+    from ruo.element import el
+
+    root, container = makeRoot()
+
+    def Counter() -> Element:
+        value, _setValue = useState(7)
+        return Text(children=[str(value)])
+
+    # el() defers the call like <Counter/> does, so hooks run in context.
+    root.render(View(children=[el(Counter)]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["7"]
+
+
+def test_el_builds_elements_without_calling_components() -> None:
+    from ruo.element import el
+
+    calls: list[str] = []
+
+    def Lazy() -> Element:
+        calls.append("called")
+        return Text(children=["lazy"])
+
+    element = el(Lazy, label="x")
+    assert calls == []
+    assert element.type is Lazy
+    assert element.props == {"label": "x"}
+
+    host = el(View, children=["text"])
+    assert host.type == "View"
+    assert host.children == ("text",)

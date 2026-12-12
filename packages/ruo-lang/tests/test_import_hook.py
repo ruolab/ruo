@@ -12,6 +12,10 @@ MODULE_SOURCE = """\
 name = "World"
 
 
+def el(component, **props):
+    return component(**props)
+
+
 def View(**props):
     return ("View", props)
 

@@ -479,16 +479,26 @@ class _Transformer:
             return
 
         name = self._tag_name()
+        self._emit("el(")
         self._emit(name)
-        self._emit("(")
         self.last = "("
+        # Attributes are emitted in their own buffer so the separator before
+        # them is only written when there is at least one.
+        saved = self.out
+        self.out = []
+        self_closing = self._attributes()
+        attributes = "".join(self.out)
+        self.out = saved
+        if attributes:
+            self._emit(", ")
+            self._emit(attributes)
 
-        if self._attributes():
+        if self_closing:
             self._emit(")")
             self.last = ")"
             return
 
-        self._emit("children=[")
+        self._emit("children=[" if attributes else ", children=[")
         self._children(closing=name)
         self._emit("])")
         self.last = ")"
