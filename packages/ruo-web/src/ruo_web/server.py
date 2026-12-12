@@ -100,11 +100,14 @@ class WebApp:
 
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
-        # Mirror the engine's root rule: the app root spans the viewport
-        # unless it sets its own size.
+        # Mirror the engine's root rule: the app root fills its parent and
+        # never falls below the viewport (100dvh is the fallback when the
+        # parent has no definite height).
         for child in tree.get("children", []):
             css = child.setdefault("css", {})
+            css.setdefault("width", "100%")
             css.setdefault("min-width", "100vw")
+            css.setdefault("height", "100%")
             css.setdefault("min-height", "100dvh")
             break
         return tree
