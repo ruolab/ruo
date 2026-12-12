@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ruo import element
+from ruo.config import AppConfig, loadConfig
 
 __all__ = [
     "changedFiles",
@@ -59,6 +60,42 @@ def purgeModules(root: Path) -> None:
             continue
         if Path(origin).resolve().is_relative_to(resolved):
             del sys.modules[name]
+
+
+def _appElement(root: Path, config: AppConfig) -> Any:
+    """The element to run: the config's app, or the router over ``app/``."""
+    if config.app is not None:
+        return config.app
+    from ruo.element import el
+    from ruo_router import Router, RouterView, scanApp
+
+    scanned = scanApp(root / "app")
+    router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
+    return el(RouterView, router=router)
+
+
+def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
+    try:
+        from ruo_skia.gsk import run
+    except ImportError:
+        print("ruo start: the GSK backend needs ruo-skia", file=sys.stderr)
+        return 1
+    if config.app is None and not (root / "app").is_dir():
+        print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
+        return 1
+    run(
+        _appElement(root, config),
+        title=config.title,
+        size=config.size,
+        watch=root if reload else None,
+        styles=config.styles,
+        initial=config.initial,
+        decorated=config.decorated,
+        icon=(root / config.icon)
+        if config.icon and not Path(config.icon).is_absolute()
+        else config.icon,
+    )
+    return 0
 
 
 def _installHook(root: Path) -> None:
@@ -142,16 +179,23 @@ def start(
     *,
     once: bool = False,
     reload: bool = True,
-    interval: float = 0.5,
-    backend: str = "headless",
+    interval: float | None = None,
+    backend: str | None = None,
     out: Callable[[str], None] = print,
 ) -> int:
-    """Render the app once, then again after every file change."""
+    """Run the app from ``ruoconfig.py``, reloading after every file change."""
+    config = loadConfig(root)
+    backend = backend or config.backend
+    reload = reload and config.reload
+    if interval is None:
+        interval = config.interval
+    if backend in {"gsk", "gtk", "window"}:
+        return _runGsk(root, config, reload=reload)
+    if backend == "toga":
+        return _runToga(root)
     if not (root / "app").is_dir():
         print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
         return 1
-    if backend == "toga":
-        return _runToga(root)
 
     preview = _Preview(root)
     state = snapshot(root)

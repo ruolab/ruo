@@ -43,7 +43,7 @@ uv run ruo start --backend toga   # native Toga window
 
 - `app/index.py`: the home screen
 - `app/about.py`: a second screen
-- `app/_layout.py`: the layout shared by every screen
+- `app/layout.py`: the layout shared by every screen
 """,
     ".gitignore": """\
 .venv/
@@ -51,7 +51,7 @@ __pycache__/
 *.pyc
 tmp/
 """,
-    "app/_layout.py": """\
+    "app/layout.py": """\
 from ruo import View
 
 
