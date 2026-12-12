@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Root, Style, Text, View
+from ruo import Root, Style, Text, View, component
 from ruo.css import Keyframes
 from ruo_test import HeadlessBackend, Node
 
@@ -125,6 +125,30 @@ def test_animate_works_on_any_host_component_not_only_text() -> None:
     root, container = makeRoot()
     root.render(View(animate={"opacity": 0.5}, children=[Text(children=["x"])]))
     assert renderedStyle(container).opacity == 0.5
+
+
+def test_developer_component_accepts_and_forwards_animate() -> None:
+    @component
+    def Card(
+        animate: dict[str, object] | None = None,
+        initial: dict[str, object] | None = None,
+        children: list[object] | None = None,
+    ) -> object:
+        return View(
+            animate=animate,
+            initial=initial,
+            children=children or [],
+        )
+
+    root, container = makeRoot()
+    root.render(
+        Card(
+            animate={"opacity": 1},
+            initial={"opacity": 0},
+            children=[Text(children=["x"])],
+        )
+    )
+    assert renderedStyle(container).opacity == 1
 
 
 def test_animate_prop_is_not_forwarded_to_the_backend() -> None:

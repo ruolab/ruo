@@ -72,4 +72,21 @@ Comportement :
 - Renderer : les keyframes sont enregistrées avec `defineKeyframes` si le backend l’expose. Skia supporte l’interpolation keyframes pour propriétés comme `opacity`, `color`, `backgroundColor`, `borderColor`, `borderRadius`, `width`, `height` ; la parité exacte dépend du backend. Sans `defineKeyframes`, pas de tween mais la cible finale est rendue.
 - Pas de `motion`, `motion.View`, `m.View`, `AnimatePresence`, `variants`, `whileHover`, `whileTap`, `exit`, `layout`, springs, `x` / `y` / `scale` / `rotate` shorthands Framer, ni animation séquence pour l’instant. `x`, `y`, `scale`, `rotate`, `scaleX`, `scaleY`, `translateX`, `translateY`, `skewX`, `skewY`, `z`, `originX`, `originY`, `pathLength`, `pathOffset`, `pathSpacing`, `drag`, `gestures` : pas implémentés. Utiliser `transform`, si le renderer le supporte, ou ajouter un motion renderer dédié. `animate` mapping vers `x` sera rejeté.
 - `prefers-reduced-motion`, composition avec `style.animation` existante, `initial={False}`, tableaux keyframes `[0, 1, 0.5]`, valeurs par keyframe, `transition` mapping Framer, `motionTransition`, `whileHover`, `whileFocus`, `whileDrag`, `exit`, `layoutId`, `viewport`, `inView`, `inertia`, `spring`, `stagger`, `repeat`, `duration` / `ease` par prop, `delay`, `easing`, `onAnimationComplete`, `onAnimationStart`, `onAnimationIteration`, `onMotionStart`, `onMotionEnd`, `useMotionValue`, `useMotionValueEvent`, `useSpring`, `useTransform`, `useScroll`, `useVelocity`, `useAnimation`, `useAnimationFrame`, `useInView`, `useDragControls`, `drag`, `dragConstraints`, `dragElastic`, `dragMomentum`, `dragSnapToOrigin`, `dragDirectionLock`, `dragPropagation`, `dragControls`, `dragListener`, `dragMotion`, `dragTransition`, `Reorder`, `LayoutGroup`, `LazyMotion`, `domAnimation`, `domMax`, `m`, `motion`, `MotionConfig`, `AnimateSharedLayout`, `FramerMotion` : non inclus.
-- Motion ciblant `Style`, pas seulement `View`. Composants custom : exposer explicitement une prop `animate` et la passer à un composant hôte ; rien n’est injecté automatiquement dans les props d’un composant custom.
+- Motion ciblant `Style`, pas seulement `View`. Composants custom : rien n’est injecté automatiquement ; accepter explicitement `animate` / `initial` et les forwarder à un composant hôte. Fragments : pas de prop `animate`, la mettre sur un hôte interne. Chaîne brute : impossible, l’envelopper dans `Text`. Hôte custom `HostComponent` : rendu conditionnel au backend. Built-ins `View`, `Text`, `Button`, `TextInput`, `Image`, `Link`, `Canvas`, `Scene`, etc. : prop acceptée par le reconciler, animation rendue selon le backend.
+
+```python
+from typing import Any
+
+from ruo import Element, View, component
+
+
+@component
+def Card(
+    animate: dict[str, Any] | None = None,
+    initial: dict[str, Any] | None = None,
+    children: list[Any] | None = None,
+) -> Element:
+    return View(animate=animate, initial=initial, children=children or [])
+```
+
+Puis `<Card animate={{...}}>...</Card>`. Un composant custom qui ne forwarde pas `animate`, ou qui ne l’accepte pas, ne reçoit pas cette motion. Un composant custom peut cibler un seul hôte interne, plusieurs hôtes, ou aucun ; ce n’est pas une animation automatique de tout le sous-arbre. Appliquer `animate` séparément sur plusieurs hôtes anime plusieurs éléments.
