@@ -22,6 +22,7 @@ members = [
     "ruo-test",
     "ruo-toga",
     "ruo-ui",
+    "ruo-web",
     "ruo-workspace",
 ]
 
@@ -976,6 +977,17 @@ provides-extras = ["toga"]
 name = "ruo-ui"
 version = "0.1.0"
 source = { editable = "packages/ruo-ui" }
+dependencies = [
+    { name = "ruo" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
+
+[[package]]
+name = "ruo-web"
+version = "0.1.0"
+source = { editable = "packages/ruo-web" }
 dependencies = [
     { name = "ruo" },
 ]
