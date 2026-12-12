@@ -1640,6 +1640,20 @@ def run(
                     handler()
                     return True
             selectionNode = state.get("selectionNode")
+            if (
+                bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+                and keyval in (Gdk.KEY_a, Gdk.KEY_A)
+                and not (focused is not None and focused.kind == "TextInput")
+                and not _textSelectable(selectionNode)
+            ):
+                # Select-all works without a previous selection, like a browser.
+                node = state.get("node")
+                every = _selectableTexts(node) if node is not None else []
+                if every:
+                    lastText = _renderedText(every[-1])
+                    applyTextSelection((every[0], 0), (every[-1], len(lastText)))
+                    view.queue_draw()
+                    return True
             if _textSelectable(selectionNode):
                 text = _renderedText(selectionNode)
                 length = len(text)
