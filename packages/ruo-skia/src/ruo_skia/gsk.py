@@ -2019,7 +2019,12 @@ def run(
             GLib.timeout_add(400, poll)
 
     appGtk.connect("activate", onActivate)
-    appGtk.run(None)
-    caretTimer = int(state.get("caretTimer", 0))
-    if caretTimer:
-        GLib.source_remove(caretTimer)
+    try:
+        appGtk.run(None)
+    except KeyboardInterrupt:
+        # Ctrl+C: leave the loop quietly instead of a traceback.
+        pass
+    finally:
+        caretTimer = int(state.get("caretTimer", 0))
+        if caretTimer:
+            GLib.source_remove(caretTimer)
