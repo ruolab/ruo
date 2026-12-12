@@ -50,19 +50,28 @@ uv run ruo start --backend toga   # native Toga window
 __pycache__/
 *.pyc
 tmp/
+.ruo/
+""",
+    "ruoconfig.py": """\
+title = "My App"
+size = (390, 844)
+backend = "auto"  # desktop window, or web without a display
 """,
     "app/layout.py": """\
-from ruo import View
+from ruo import View, useRouter
 
 
-def Layout(children, router):
+def Layout(children):
+    useRouter()
     return <View style={{"padding": 16}}>{children}</View>
 """,
     "app/index.py": """\
-from ruo import Text, View
+from ruo import Text, View, useRouter
 
 
-def Screen(router, params):
+def Home(params):
+    router = useRouter()
+
     def openAbout():
         router.push("/about")
 
@@ -79,10 +88,12 @@ def Screen(router, params):
     )
 """,
     "app/about.py": """\
-from ruo import Text, View
+from ruo import Text, View, useRouter
 
 
-def Screen(router, params):
+def About(params):
+    router = useRouter()
+
     def goBack():
         router.back()
 
@@ -99,8 +110,12 @@ def Screen(router, params):
 }
 
 
-def createApp(target: str | Path, *, name: str | None = None) -> Path:
-    """Create a new application at *target* and return its directory."""
+def createApp(target: str | Path, *, name: str | None = None, skipExisting: bool = False) -> Path:
+    """Create a new application at *target* and return its directory.
+
+    With *skipExisting*, files already present are left untouched, so an
+    existing project can be initialized in place.
+    """
     directory = Path(target)
     appName = name or directory.resolve().name
     if not _NAME.match(appName):
@@ -108,10 +123,12 @@ def createApp(target: str | Path, *, name: str | None = None) -> Path:
     if directory.exists():
         if not directory.is_dir():
             raise FileExistsError(f"not a directory: {directory}")
-        if any(directory.iterdir()):
+        if any(directory.iterdir()) and not skipExisting:
             raise FileExistsError(f"directory is not empty: {directory}")
     for relative, template in TEMPLATE.items():
         path = directory / relative
+        if skipExisting and path.exists():
+            continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(template.replace("__APP_NAME__", appName))
     return directory
