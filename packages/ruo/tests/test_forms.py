@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ruo import Button, Root, Text, TextInput, View
+from ruo.element import el
 from ruo.forms import Form, FormState, _requestTarget
 from ruo_test import HeadlessBackend, Node
 
@@ -45,7 +46,7 @@ def test_form_collects_named_fields_and_submits() -> None:
         return "ok"
 
     root, container = makeRoot()
-    root.render(Form(action=action, render=render))
+    root.render(el(Form, action=action, render=render))
 
     email = next(node for node in nodes(container) if node.kind == "TextInput")
     assert callable(email.props["onSubmit"])
@@ -72,7 +73,7 @@ def test_form_surfaces_errors_to_children() -> None:
         return (Button(type="submit", children=[Text(children=["Send"])]),)
 
     root, container = makeRoot()
-    root.render(Form(action=explode, render=render))
+    root.render(el(Form, action=explode, render=render))
 
     button = next(node for node in nodes(container) if node.kind == "Button")
     button.props["onPress"]()
@@ -84,7 +85,8 @@ def test_form_surfaces_errors_to_children() -> None:
 def test_form_static_children_are_wired() -> None:
     root, container = makeRoot()
     root.render(
-        Form(
+        el(
+            Form,
             action=lambda data: data,
             children=View(children=[TextInput(name="name"), Button(type="submit")]),
         )

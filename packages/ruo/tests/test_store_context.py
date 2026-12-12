@@ -1,5 +1,4 @@
 """Tests for stores, context and the performance hooks."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +10,6 @@ from ruo import (
     Root,
     Text,
     View,
-    component,
     createContext,
     createSignal,
     createStore,
@@ -22,6 +20,7 @@ from ruo import (
     useRef,
     useStore,
 )
+from ruo.element import el
 from ruo_test import HeadlessBackend, Node, toDict
 
 
@@ -38,20 +37,18 @@ def test_store_only_re_renders_components_whose_slice_changed() -> None:
     store = createStore({"count": 0, "label": "a"})
     renders = {"count": 0, "label": 0}
 
-    @component
     def Count() -> Element:
         renders["count"] += 1
         value = useStore(store, lambda state: state["count"])
         return Text(children=[f"count: {value}"])
 
-    @component
     def Label() -> Element:
         renders["label"] += 1
         value = useStore(store, lambda state: state["label"])
         return Text(children=[f"label: {value}"])
 
     root, container = makeRoot()
-    root.render(View(children=[Count(), Label()]))
+    root.render(View(children=[el(Count), el(Label)]))
     assert renders == {"count": 1, "label": 1}
 
     store.patch(count=1)
@@ -66,7 +63,6 @@ def test_store_equality_prevents_re_render() -> None:
     store = createStore({"items": [1, 2]})
     renders = 0
 
-    @component
     def Items() -> Element:
         nonlocal renders
         renders += 1
@@ -74,7 +70,7 @@ def test_store_equality_prevents_re_render() -> None:
         return Text(children=[",".join(str(item) for item in items)])
 
     root, _ = makeRoot()
-    root.render(Items())
+    root.render(el(Items))
     store.set({"items": [1, 2]})
     assert renders == 1
 
@@ -106,7 +102,6 @@ def test_store_unsubscribes_on_unmount() -> None:
     store = createStore({"count": 0})
     renders = 0
 
-    @component
     def Count() -> Element:
         nonlocal renders
         renders += 1
@@ -114,7 +109,7 @@ def test_store_unsubscribes_on_unmount() -> None:
         return Text(children=["count"])
 
     root, _ = makeRoot()
-    root.render(Count())
+    root.render(el(Count))
     assert len(store._subscriptions) == 1
 
     root.render(Text(children=["gone"]))
@@ -130,31 +125,28 @@ def test_store_unsubscribes_on_unmount() -> None:
 def test_use_context_falls_back_to_default() -> None:
     theme = createContext("light")
 
-    @component
     def Consumer() -> Element:
         return Text(children=[useContext(theme)])
 
     root, container = makeRoot()
-    root.render(Consumer())
+    root.render(el(Consumer))
     assert toDict(container)["children"][0]["children"] == ["light"]
 
 
 def test_provider_exposes_value_to_its_subtree() -> None:
     theme = createContext("light")
 
-    @component
     def Consumer() -> Element:
         return Text(children=[useContext(theme)])
 
     root, container = makeRoot()
-    root.render(theme.provider(value="dark", children=[Consumer()]))
+    root.render(theme.provider(value="dark", children=[el(Consumer)]))
     assert toDict(container)["children"][0]["children"] == ["dark"]
 
 
 def test_nested_providers_override() -> None:
     theme = createContext("light")
 
-    @component
     def Consumer() -> Element:
         return Text(children=[useContext(theme)])
 
@@ -163,8 +155,8 @@ def test_nested_providers_override() -> None:
         theme.provider(
             value="dark",
             children=[
-                Consumer(),
-                theme.provider(value="solar", children=[Consumer()]),
+                el(Consumer),
+                theme.provider(value="solar", children=[el(Consumer)]),
             ],
         )
     )
@@ -176,16 +168,14 @@ def test_context_value_change_re_renders_consumers() -> None:
     theme = createContext("light")
     current = createSignal("light")
 
-    @component
     def Consumer() -> Element:
         return Text(children=[useContext(theme)])
 
-    @component
     def App() -> Element:
-        return theme.provider(value=current.value, children=[Consumer()])
+        return theme.provider(value=current.value, children=[el(Consumer)])
 
     root, container = makeRoot()
-    root.render(App())
+    root.render(el(App))
     assert toDict(container)["children"][0]["children"] == ["light"]
 
     current.set("dark")
@@ -196,13 +186,12 @@ def test_context_survives_a_targeted_re_render() -> None:
     theme = createContext("light")
     count = createStore({"value": 0})
 
-    @component
     def Consumer() -> Element:
         value = useStore(count, lambda state: state["value"])
         return Text(children=[f"{useContext(theme)}:{value}"])
 
     root, container = makeRoot()
-    root.render(theme.provider(value="dark", children=[Consumer()]))
+    root.render(theme.provider(value="dark", children=[el(Consumer)]))
 
     count.patch(value=3)
     assert toDict(container)["children"][0]["children"] == ["dark:3"]
@@ -211,14 +200,13 @@ def test_context_survives_a_targeted_re_render() -> None:
 def test_context_does_not_leak_between_roots() -> None:
     theme = createContext("light")
 
-    @component
     def Consumer() -> Element:
         return Text(children=[useContext(theme)])
 
     first, firstContainer = makeRoot()
     second, secondContainer = makeRoot()
-    first.render(theme.provider(value="dark", children=[Consumer()]))
-    second.render(Consumer())
+    first.render(theme.provider(value="dark", children=[el(Consumer)]))
+    second.render(el(Consumer))
 
     assert toDict(firstContainer)["children"][0]["children"] == ["dark"]
     assert toDict(secondContainer)["children"][0]["children"] == ["light"]
@@ -231,7 +219,6 @@ def test_use_memo_recomputes_only_when_deps_change() -> None:
     source = createSignal(1)
     computes = 0
 
-    @component
     def Doubled() -> Element:
         nonlocal computes
 
@@ -243,7 +230,7 @@ def test_use_memo_recomputes_only_when_deps_change() -> None:
         return Text(children=[str(useMemo(factory, [source.value]))])
 
     root, container = makeRoot()
-    root.render(Doubled())
+    root.render(el(Doubled))
     assert computes == 1
 
     source.set(2)
@@ -255,7 +242,6 @@ def test_use_memo_without_deps_runs_every_render() -> None:
     source = createSignal(0)
     computes = 0
 
-    @component
     def Value() -> Element:
         nonlocal computes
 
@@ -268,7 +254,7 @@ def test_use_memo_without_deps_runs_every_render() -> None:
         return Text(children=[str(source.value)])
 
     root, _ = makeRoot()
-    root.render(Value())
+    root.render(el(Value))
     source.set(1)
     assert computes == 2
 
@@ -278,7 +264,6 @@ def test_use_callback_keeps_identity_until_deps_change() -> None:
     other = createSignal(0)
     callbacks: list[object] = []
 
-    @component
     def Handler() -> Element:
         def callback() -> None:
             pass
@@ -287,7 +272,7 @@ def test_use_callback_keeps_identity_until_deps_change() -> None:
         return Text(children=[f"{source.value}:{other.value}"])
 
     root, _ = makeRoot()
-    root.render(Handler())
+    root.render(el(Handler))
     other.set(1)
     assert callbacks[0] is callbacks[1]
 
@@ -299,7 +284,6 @@ def test_use_ref_keeps_identity_and_mutations() -> None:
     source = createSignal(0)
     refs: list[object] = []
 
-    @component
     def Counter() -> Element:
         ref = useRef(0)
         refs.append(ref)
@@ -307,7 +291,7 @@ def test_use_ref_keeps_identity_and_mutations() -> None:
         return Text(children=[str(source.value)])
 
     root, _ = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     source.set(1)
 
     assert refs[0] is refs[1]

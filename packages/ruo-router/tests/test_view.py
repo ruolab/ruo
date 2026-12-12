@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ruo import Root
+from ruo.element import el
 from ruo.layout import Size
 from ruo_router import Router, RouterView, scanRoutes
 from ruo_test import HeadlessBackend, Node, TextNode
@@ -62,7 +63,7 @@ def makeApp(tmp_path: Path) -> tuple[Router, Root, Node]:
     backend = HeadlessBackend()
     container = backend.createRoot()
     root = Root(backend, container, size=Size(200, 100))
-    root.render(RouterView(router=router))
+    root.render(el(RouterView, router=router))
     return router, root, container
 
 

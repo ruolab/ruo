@@ -1,5 +1,4 @@
 """Tests for the reconciler, hooks and root scheduler."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -18,6 +17,7 @@ from ruo import (
     useSignal,
     useState,
 )
+from ruo.element import el
 from ruo.style import Style, StyleSheet
 from ruo_test import HeadlessBackend, Node, toDict
 
@@ -93,7 +93,7 @@ def test_state_re_renders() -> None:
         return Text(children=[f"count: {count}"])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     assert toDict(container)["children"][0]["children"] == ["count: 0"]
 
     setter[0](1)
@@ -119,7 +119,7 @@ def test_state_update_only_re_renders_the_owner() -> None:
         return Text(children=[f"b: {value}"])
 
     root, _ = makeRoot()
-    root.render(View(children=[A(), B()]))
+    root.render(View(children=[el(A), el(B)]))
     assert renders == {"a": 1, "b": 1}
 
     setters["a"](1)
@@ -143,7 +143,7 @@ def test_batch_coalesces_updates_into_one_render() -> None:
         return Text(children=[f"{first}-{second}"])
 
     root, container = makeRoot()
-    root.render(Pair())
+    root.render(el(Pair))
     assert renders == 1
 
     with root.batch():
@@ -164,7 +164,7 @@ def test_setter_after_unmount_is_ignored() -> None:
         return Text(children=[str(value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     root.render(Text(children=["gone"]))
 
     setter[0](1)
@@ -186,7 +186,7 @@ def test_signal_only_re_renders_its_readers() -> None:
         return Text(children=["other"])
 
     root, container = makeRoot()
-    root.render(View(children=[Reader(), Other()]))
+    root.render(View(children=[el(Reader), el(Other)]))
     assert renders == {"reader": 1, "other": 1}
 
     count.set(1)
@@ -209,7 +209,7 @@ def test_use_signal_persists_across_renders() -> None:
         return Text(children=[str(count.value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     signal[0].set(1)
 
     assert signal[0] is signal[1]
@@ -238,7 +238,7 @@ def test_effect_runs_after_commit_and_cleans_up() -> None:
         return Text(children=[str(count)])
 
     root, _ = makeRoot()
-    root.render(App())
+    root.render(el(App))
     assert events == [("effect", 0)]
 
     setter[0](1)
@@ -299,7 +299,7 @@ def test_inheritance_crosses_component_boundaries() -> None:
         return Text(children=["hi"])
 
     root, container = makeRoot()
-    root.render(View(style=Style(color="#ABCDEF"), children=[Label()]))
+    root.render(View(style=Style(color="#ABCDEF"), children=[el(Label)]))
 
     page = container.children[0]
     assert isinstance(page, Node)
@@ -321,7 +321,7 @@ def test_host_scheduler_defers_updates_until_flush() -> None:
         return Text(children=[str(value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     scheduled: list[int] = []
     root.onUpdate = lambda: scheduled.append(1)
 
@@ -405,7 +405,7 @@ def test_async_component_resolves_through_post() -> None:
     posted: list[Callable[[], None]] = []
     root.post = posted.append
 
-    root.render(View(children=[Slow(fallback=Text(children=["loading"]))]))
+    root.render(View(children=[el(Slow, fallback=Text(children=["loading"]))]))
     # Pending: the declared fallback is mounted as the skeleton.
     assert toDict(container)["children"][0]["children"][0]["children"] == ["loading"]
     deadline = time.time() + 5
@@ -424,7 +424,7 @@ def test_async_component_resolves_inline_without_post() -> None:
         return Text(children=["now"])
 
     root, container = makeRoot()
-    root.render(View(children=[Immediate()]))
+    root.render(View(children=[el(Immediate)]))
     assert toDict(container)["children"][0]["children"][0]["children"] == ["now"]
 
 

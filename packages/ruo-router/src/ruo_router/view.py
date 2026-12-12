@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import cast
 
-from ruo import Element, Text, component, useEffect, useState
+from ruo import Element, Text, useEffect, useState
 from ruo_router.router import Router
 
 __all__ = ["RouterView", "usePathname"]
@@ -22,7 +22,6 @@ def usePathname(router: Router) -> str:
     return cast(str, pathname)
 
 
-@component
 def RouterView(router: Router) -> Element:
     """Render the screen matched by the active route, wrapped in its layouts."""
     pathname = usePathname(router)

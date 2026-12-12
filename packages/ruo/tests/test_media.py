@@ -86,15 +86,12 @@ def test_custom_media_renderer_plugins_and_sources() -> None:
         ],
     )
     try:
-        rendered = Media(src="report.docx")
-        renderedOutput = (
-            rendered.type.fn(**rendered.props) if hasattr(rendered.type, "fn") else None
-        )
+        renderedOutput = Media(src="report.docx")
         assert renderedOutput is not None
         assert renderedOutput.type == "Text"
         assert renderedOutput.children[0] == "office:report.docx"
 
-        renderedSources = Media(
+        renderedSourcesOutput = Media(
             sources=[
                 {
                     "src": "slides.pptx",
@@ -104,19 +101,11 @@ def test_custom_media_renderer_plugins_and_sources() -> None:
                 }
             ],
         )
-        renderedSourcesOutput = (
-            renderedSources.type.fn(**renderedSources.props)
-            if hasattr(renderedSources.type, "fn")
-            else None
-        )
         assert renderedSourcesOutput is not None
         assert renderedSourcesOutput.type == "Text"
         assert renderedSourcesOutput.children[0] == "office:slides.pptx"
 
-        iptvRendered = Media(src="channels.m3u", renderer="office")
-        iptvOutput = (
-            iptvRendered.type.fn(**iptvRendered.props) if hasattr(iptvRendered.type, "fn") else None
-        )
+        iptvOutput = Media(src="channels.m3u", renderer="office")
         assert iptvOutput is not None
         assert iptvOutput.type == "Text"
     finally:

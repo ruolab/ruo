@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ruo.element import Element, HostComponent, component
+from ruo.element import Element, HostComponent
 from ruo.style import Style, mergeStyles
 
 __all__ = ["Checkbox", "Radio", "Switch"]
@@ -54,7 +54,6 @@ def _withLabel(box: Element, label: str | None, toggle: Callable[[], None]) -> E
     )
 
 
-@component
 def Checkbox(
     checked: bool = False,
     onChange: Callable[[bool], None] | None = None,
@@ -82,7 +81,6 @@ def Checkbox(
     return _withLabel(box, label, toggle)
 
 
-@component
 def Radio(
     checked: bool = False,
     onChange: Callable[[bool], None] | None = None,
@@ -123,7 +121,6 @@ def Radio(
     return _withLabel(box, label, toggle)
 
 
-@component
 def Switch(
     checked: bool = False,
     onChange: Callable[[bool], None] | None = None,

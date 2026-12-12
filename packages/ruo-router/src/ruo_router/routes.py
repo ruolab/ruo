@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from importlib.abc import Loader
 from pathlib import Path
 from types import ModuleType
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from ruo.element import Component
 
@@ -49,8 +49,8 @@ class Route:
     """A screen discovered from a file."""
 
     segments: tuple[Segment, ...]
-    component: Component
-    layouts: tuple[Component, ...] = ()
+    component: Component | Callable[..., Any]
+    layouts: tuple[Component | Callable[..., Any], ...] = ()
 
     @property
     def pattern(self) -> str:

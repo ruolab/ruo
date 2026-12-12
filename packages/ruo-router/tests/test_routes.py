@@ -72,7 +72,7 @@ def test_layouts_chain_from_outer_to_inner(tmp_path: Path) -> None:
     )
     routes = scanRoutes(app)
     assert len(routes) == 1
-    names = [layout.fn.__name__ for layout in routes[0].layouts]
+    names = [getattr(getattr(layout, "fn", layout), "__name__", "") for layout in routes[0].layouts]
     assert names == ["Layout", "Layout"]
 
 

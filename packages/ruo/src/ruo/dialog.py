@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import Callable
 from typing import Any, Literal
 
-from ruo.element import Element, component, normalizeChildren
+from ruo.element import Element, normalizeChildren
 from ruo.style import Style
 
 __all__ = ["Dialog", "Sheet"]
@@ -96,7 +96,6 @@ def _surface(
     return Element("View", {"style": overlay, "_backdrop": backdrop}, (panel,))
 
 
-@component
 def Dialog(
     open: bool = False,
     onClose: Callable[[], None] | None = None,
@@ -108,7 +107,6 @@ def Dialog(
     return _surface(open, onClose, title, children, backdrop, _PANEL)
 
 
-@component
 def Sheet(
     open: bool = False,
     onClose: Callable[[], None] | None = None,

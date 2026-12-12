@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ruo.element import Element, component, normalizeChildren
+from ruo.element import Element, normalizeChildren
 from ruo.runtime import useState
 
 __all__ = ["Form", "FormState", "Label"]
@@ -73,7 +73,6 @@ def _request(action: str, method: str, data: Mapping[str, str]) -> Any:
         return payload
 
 
-@component
 def Form(
     action: Callable[[Mapping[str, str]], Any] | str | None = None,
     method: str = "POST",
@@ -144,7 +143,6 @@ def _labelChildren(children: Any) -> Any:
     return children
 
 
-@component
 def Label(
     children: Any,
     className: str | None = None,

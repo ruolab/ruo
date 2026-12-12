@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ruo.element import Element, HostComponent, component
+from ruo.element import Element, HostComponent
 
 __all__ = [
     "Audio",
@@ -168,7 +168,6 @@ def resolveRuoview(url: str, base: str | Path | None = None) -> Path:
     return target
 
 
-@component
 def Media(
     src: str = "",
     *,

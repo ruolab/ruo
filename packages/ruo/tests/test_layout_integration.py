@@ -1,5 +1,4 @@
 """Tests that the reconciler lays out the mounted tree."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Image, Link, Root, Text, TextInput, View, component, useState
+from ruo import Button, Element, Image, Link, Root, Text, TextInput, View, useState
+from ruo.element import el
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -135,7 +135,6 @@ def test_paint_only_update_skips_layout() -> None:
     root, container, backend = makeCountingRoot()
     setter: list[Callable[[bool], None]] = []
 
-    @component
     def Card() -> Element:
         hovered, setHovered = useState(False)
         setter.append(setHovered)
@@ -147,7 +146,7 @@ def test_paint_only_update_skips_layout() -> None:
             )
         )
 
-    root.render(Card())
+    root.render(el(Card))
     backend.calls.clear()
 
     setter[0](True)
@@ -162,13 +161,12 @@ def test_layout_change_still_reflows() -> None:
     root, container, _backend = makeCountingRoot()
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Card() -> Element:
         width, setWidth = useState(50)
         setter.append(setWidth)
         return View(style=Style(width=width, height=20))
 
-    root.render(Card())
+    root.render(el(Card))
     setter[0](80)
 
     view = container.children[0]
@@ -196,13 +194,12 @@ def test_unchanged_text_is_not_remeasured_after_a_change() -> None:
     root, _container, backend = makeCountingRoot()
     setter: list[Callable[[str], None]] = []
 
-    @component
     def Labels() -> Element:
         value, setValue = useState("b")
         setter.append(setValue)
         return View(children=[Text(children=["a"]), Text(children=[value])])
 
-    root.render(Labels())
+    root.render(el(Labels))
     backend.calls.clear()
 
     setter[0]("c")
@@ -240,23 +237,21 @@ def test_incremental_layout_matches_a_fresh_layout(
 
     monkeypatch.setattr(runtimeModule, "layoutSubtree", counting)
 
-    @component
     def Card(label: str) -> Element:
         return View(style=Style(width=100, height=40), children=[Text(children=[label])])
 
     setter: list[Callable[[str], None]] = []
 
-    @component
     def App() -> Element:
         value, setValue = useState("a")
         setter.append(setValue)
         return View(
             style=Style(width=200, height=100, gap=10),
-            children=[Card(label=value), Card(label="stable")],
+            children=[el(Card, label=value), el(Card, label="stable")],
         )
 
     root, container = makeRoot()
-    root.render(App())
+    root.render(el(App))
     calls.clear()
 
     setter[0]("longer")
@@ -266,7 +261,7 @@ def test_incremental_layout_matches_a_fresh_layout(
     freshRoot.render(
         View(
             style=Style(width=200, height=100, gap=10),
-            children=[Card(label="longer"), Card(label="stable")],
+            children=[el(Card, label="longer"), el(Card, label="stable")],
         )
     )
     assert treeFrames(container) == treeFrames(freshContainer)
@@ -318,7 +313,6 @@ def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
             ],
         )
 
-    @component
     def App() -> Element:
         label, setLabel = useState("a")
         wide, setWide = useState(False)
@@ -327,7 +321,7 @@ def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
         return page(label, wide)
 
     root, container = makeRoot()
-    root.render(App())
+    root.render(el(App))
 
     updates: list[tuple[str, Any]] = [
         ("label", "un texte bien plus long"),

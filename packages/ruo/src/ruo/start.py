@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ruo import element
+
 __all__ = [
     "changedFiles",
     "purgeModules",
@@ -101,7 +103,7 @@ class _Preview:
     def render(self) -> Any:
         purgeModules(self.root)
         self.router.routes = self.routerModule.scanRoutes(self.root / "app")
-        self.mounted.render(self.routerModule.RouterView(router=self.router))
+        self.mounted.render(element.el(self.routerModule.RouterView, router=self.router))
         return self.testModule.toDict(self.container)
 
 
@@ -110,7 +112,7 @@ def _runToga(root: Path) -> int:
     routerModule = _routerModule()
     router = routerModule.Router(routerModule.scanRoutes(root / "app"))
     try:
-        importlib.import_module("ruo_toga").run(routerModule.RouterView(router=router))
+        importlib.import_module("ruo_toga").run(element.el(routerModule.RouterView, router=router))
     except Exception:
         print(traceback.format_exc())
         return 1

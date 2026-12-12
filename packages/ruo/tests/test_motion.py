@@ -6,8 +6,9 @@ from typing import Any
 
 import pytest
 
-from ruo import Root, Style, Text, View, component
+from ruo import Root, Style, Text, View
 from ruo.css import Keyframes
+from ruo.element import el
 from ruo_test import HeadlessBackend, Node
 
 
@@ -113,8 +114,8 @@ def test_animate_names_change_only_when_targets_change() -> None:
 
 def test_animate_rejects_unknown_keys_and_bad_values() -> None:
     root, _ = makeRoot()
-    with pytest.raises(ValueError, match="unsupported animate key 'x'"):
-        root.render(Text(children=["x"], animate={"x": 1}))
+    with pytest.raises(ValueError, match="unsupported animate key 'definitely-not-a-style'"):
+        root.render(Text(children=["x"], animate={"definitely-not-a-style": 1}))
     with pytest.raises(ValueError, match="must be a string or number"):
         root.render(Text(children=["x"], animate={"opacity": None}))
     with pytest.raises(ValueError, match="animate must be a mapping"):
@@ -128,7 +129,6 @@ def test_animate_works_on_any_host_component_not_only_text() -> None:
 
 
 def test_developer_component_accepts_and_forwards_animate() -> None:
-    @component
     def Card(
         animate: dict[str, object] | None = None,
         initial: dict[str, object] | None = None,
@@ -142,7 +142,8 @@ def test_developer_component_accepts_and_forwards_animate() -> None:
 
     root, container = makeRoot()
     root.render(
-        Card(
+        el(
+            Card,
             animate={"opacity": 1},
             initial={"opacity": 0},
             children=[Text(children=["x"])],
