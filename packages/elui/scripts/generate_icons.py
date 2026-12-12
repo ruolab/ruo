@@ -78,6 +78,10 @@ def loadIcons(directory: Path, icons: dict[str, list[IconNode]]) -> None:
         icons.setdefault(path.stem, parseIcon(path))
 
 
+def _pascal(name: str) -> str:
+    return "".join(part.capitalize() for part in name.split("-"))
+
+
 def _attribute(name: str, value: object) -> str:
     if isinstance(value, str):
         return f"{json.dumps(name)}: {json.dumps(value)}"
@@ -131,18 +135,6 @@ def renderTemplate(icons: dict[str, list[IconNode]]) -> str:
         '    return "".join(part.capitalize() for part in name.split("-"))',
         "",
         "",
-        "# PascalCase component name -> kebab-case icon name. Colliding names",
-        "# (arrow-down-0-1 / arrow-down-01) get a numeric suffix on later ones.",
-        "_NAMES: dict[str, str] = {}",
-        "for _iconName in sorted(ICON_NODES):",
-        "    _key = _pascal(_iconName)",
-        "    _index = 2",
-        "    while _key in _NAMES:",
-        '        _key = f"{_pascal(_iconName)}_{_index}"',
-        "        _index += 1",
-        "    _NAMES[_key] = _iconName",
-        "",
-        "",
         "def _draw(name: str, size: int, color: str | None, strokeWidth: float) -> Element:",
         "    return (",
         "        <Svg",
@@ -178,17 +170,21 @@ def renderTemplate(icons: dict[str, list[IconNode]]) -> str:
         "    return tuple(sorted(ICON_NODES))",
         "",
         "",
-        "def __getattr__(name: str) -> Any:",
-        '    """Expose every icon as a PascalCase component: ``User``, ``ArrowDown01``."""',
-        "    icon = _NAMES.get(name)",
-        "    if icon is None:",
-        '        raise AttributeError(f"module {__name__!r} has no icon {name!r}")',
-        "    return _make(icon)",
-        "",
-        "",
-        '__all__ = ["iconNames", *sorted(_NAMES)]',
-        "",
+        "# One component per icon: User, Search, ArrowDown01...",
+        "# Colliding Pascal names (arrow-down-0-1 / arrow-down-01) get a numeric suffix.",
+        '__all__ = ["iconNames"]',
     ]
+    used: set[str] = set()
+    for name in sorted(icons):
+        key = _pascal(name)
+        index = 2
+        while key in used:
+            key = f"{_pascal(name)}_{index}"
+            index += 1
+        used.add(key)
+        lines.append(f'{key} = _make("{name}")')
+        lines.append(f'__all__.append("{key}")')
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -200,6 +196,8 @@ def main() -> None:
     args = parser.parse_args()
 
     icons: dict[str, list[IconNode]] = {}
+    if not args.lucide.is_dir() or not args.heroicons.is_dir():
+        raise SystemExit("icon sources not found; pass the extracted Lucide/Heroicons directories")
     loadIcons(args.lucide, icons)
     lucideCount = len(icons)
     loadIcons(args.heroicons, icons)
