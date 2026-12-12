@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import json
 import queue
+import subprocess
 import threading
 from collections.abc import Callable, Iterator
 from http import server as httpServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -102,6 +104,7 @@ _HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ruo</title>
 <style>
+  /* @font-face */
   html, body { margin: 0; height: 100%; font-family: "Adwaita Sans", system-ui, sans-serif; }
   #app { height: 100%; }
   [data-ruo-press] { cursor: pointer; }
@@ -193,6 +196,54 @@ connect();
 """
 
 
+_FONT_FILES: dict[str, Path] = {}
+_FONTS_READY = False
+
+
+def _fontFiles() -> dict[str, Path]:
+    """Font files served to the browser (fontconfig lookup, Linux).
+
+    The native renderer shapes text with Adwaita Sans; serving the same file
+    keeps line breaks and sizes identical in the browser.
+    """
+    global _FONTS_READY
+    if _FONTS_READY:
+        return _FONT_FILES
+    _FONTS_READY = True
+    for weight, query in (("regular", "Adwaita Sans"), ("bold", "Adwaita Sans:weight=bold")):
+        try:
+            result = subprocess.run(
+                ["fc-match", query, "-f", "%{file}"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            break
+        path = Path(result.stdout.strip())
+        if result.returncode == 0 and path.is_file():
+            _FONT_FILES[weight] = path
+    return _FONT_FILES
+
+
+def _fontFaceCss() -> str:
+    """@font-face rules for the fonts that exist on this machine."""
+    fonts = _fontFiles()
+    regular = fonts.get("regular")
+    bold = fonts.get("bold")
+    rules: list[str] = []
+    if regular is not None:
+        rules.append(
+            '@font-face { font-family: "Adwaita Sans"; '
+            'src: url("/font/regular"); font-weight: 100 900; }'
+        )
+    if bold is not None and bold != regular:
+        rules.append(
+            '@font-face { font-family: "Adwaita Sans"; src: url("/font/bold"); font-weight: bold; }'
+        )
+    return "\n  ".join(rules)
+
+
 def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
     class Handler(httpServer.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -225,7 +276,19 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
                 finally:
                     webApp.unsubscribe(channel)
                 return
-            body = _HTML.encode()
+            if path.startswith("/font/"):
+                font = _fontFiles().get(path.rsplit("/", 1)[-1])
+                if font is None:
+                    self.send_error(404)
+                    return
+                data = font.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "font/ttf")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            body = _HTML.replace("/* @font-face */", _fontFaceCss()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
