@@ -44,8 +44,11 @@ class WebApp:
         self.app = app
         self.styles = styles
         self.backend = WebBackend()
+        # The browser has no window to size: the app fills the viewport, like
+        # react-native-web's root view. ``size`` only guides layout estimates.
         self.container = self.backend.createInstance(
-            "View", {"style": __import__("ruo").style.Style(width=size[0], height=size[1])}
+            "Root",
+            {"style": __import__("ruo").style.Style(width="100vw", height="100dvh")},
         )
         self.root = Root(
             self.backend,
@@ -57,7 +60,15 @@ class WebApp:
         self.lock = threading.Lock()
 
     def currentTree(self) -> dict[str, Any]:
-        return serialize(self.container)
+        tree = serialize(self.container)
+        # Mirror the engine's root rule: the app root spans the viewport
+        # unless it sets its own size.
+        for child in tree.get("children", []):
+            css = child.setdefault("css", {})
+            css.setdefault("min-width", "100vw")
+            css.setdefault("min-height", "100dvh")
+            break
+        return tree
 
     def render(self) -> dict[str, Any]:
         element = self.app() if callable(self.app) else self.app
@@ -106,7 +117,6 @@ _HTML = """<!doctype html>
 <style>
   /* @font-face */
   html, body { margin: 0; height: 100%; font-family: "Adwaita Sans", system-ui, sans-serif; }
-  #app { height: 100%; }
   [data-ruo-press] { cursor: pointer; }
   [data-ruo-text] { display: inline; }
   /* Native controls must not add their own chrome (react-native-web resets). */
@@ -118,10 +128,7 @@ _HTML = """<!doctype html>
 </style>
 </head>
 <body>
-<div id="app"></div>
 <script>
-const app = document.getElementById("app");
-
 function css(decl) {
   return Object.entries(decl || {}).map(([k, v]) => `${k}:${v}`).join(";");
 }
@@ -178,7 +185,9 @@ function renderNode(node) {
 }
 
 function renderTree(tree) {
-  app.replaceChildren(renderNode(tree));
+  // The root node is the app itself: it maps to <body>, no extra wrapper.
+  const nodes = tree.kind === "Root" ? tree.children : [tree];
+  document.body.replaceChildren(...nodes.map(renderNode));
 }
 
 function connect() {
