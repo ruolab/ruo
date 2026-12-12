@@ -12,7 +12,6 @@ import math
 import os
 import queue
 import re
-import socket
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -1635,18 +1634,6 @@ def _selectionRanges(
     return spans
 
 
-def _lanAddress() -> str:
-    """The local network address, for phones on the same network."""
-    with contextlib.suppress(OSError):
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            probe.connect(("192.0.2.1", 9))  # no packet is sent
-            return str(probe.getsockname()[0])
-        finally:
-            probe.close()
-    return "127.0.0.1"
-
-
 def _printQr(url: str) -> None:
     """Print a QR code for *url* when segno is installed."""
     try:
@@ -1948,10 +1935,7 @@ def run(
         """Expo-style command menu: key hints, printed once and on demand."""
         rows = [
             ("w", "open web"),
-            ("a", "open on Android (phone browser)"),
-            ("i", "open on iOS (phone browser)"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
-            ("c", "close the desktop window"),
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
             ("t", "devtools"),
@@ -1979,15 +1963,8 @@ def run(
             window = state.get("window")
             if window is not None:
                 window.present()
-        elif key == "c":
-            window = state.get("window")
-            if window is not None:
-                window.close()
-                log("desktop window closed - ruo start keeps running")
         elif key == "t":
             toggleDevtools()
-        elif key in ("a", "i"):
-            openMobile(key)
         elif key == "s":
             state["selectMode"] = not state.get("selectMode", False)
             log(f"select mode {'on' if state['selectMode'] else 'off'}")
@@ -2008,9 +1985,7 @@ def run(
             if app is not None:
                 app.quit()
 
-    def openWeb(
-        host: str = "127.0.0.1", stateKey: str = "webUrl", qr: bool = False, label: str = ""
-    ) -> None:
+    def openWeb(host: str = "127.0.0.1", stateKey: str = "webUrl", qr: bool = True) -> None:
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
         if state.get(stateKey):
             log(f"web: {state[stateKey]}")
@@ -2025,8 +2000,6 @@ def run(
         def announce(url: str) -> None:
             state[stateKey] = url
             log(f"web: {url}")
-            if label:
-                log(f"{label}: open {url.replace('0.0.0.0', _lanAddress())} in the phone browser")
             if qr:
                 _printQr(url)
 
@@ -2046,11 +2019,6 @@ def run(
                 log(f"web error: {error}")
 
         threading.Thread(target=work, name="ruo-web", daemon=True).start()
-
-    def openMobile(platform: str) -> None:
-        """Serve for a phone browser: every interface, with the LAN URL."""
-        label = "Android" if platform == "a" else "iOS"
-        openWeb("0.0.0.0", stateKey=f"mobileUrl{label}", qr=True, label=label)
 
     def reloadApp() -> None:
         """Reload with a loading state, like Expo's splash during a rebundle."""
