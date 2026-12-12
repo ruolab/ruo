@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Any
 
+from ruo.element import Component
 from ruo_router.routes import Match, Route, matchRoute
 
 __all__ = ["Router", "normalizePath"]
@@ -19,8 +21,17 @@ def normalizePath(pathname: str) -> str:
 class Router:
     """Navigation stack shared by an application."""
 
-    def __init__(self, routes: Sequence[Route], initial: str = "/") -> None:
+    def __init__(
+        self,
+        routes: Sequence[Route],
+        initial: str = "/",
+        notFound: Component | Callable[..., Any] | None = None,
+        errors: Component | Callable[..., Any] | None = None,
+    ) -> None:
         self.routes = tuple(routes)
+        # Screens for unmatched paths and for errors that escape a route.
+        self.notFound = notFound
+        self.errors = errors
         self._stack: list[str] = [normalizePath(initial)]
         self._listeners: list[Callable[[str], None]] = []
 
