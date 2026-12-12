@@ -102,4 +102,49 @@ REGISTRY: dict[str, RegistryItem] = {
         "Loading placeholder.",
         ("Skeleton",),
     ),
+    "elui/kbd": _component(
+        "kbd",
+        "Keyboard key + key group.",
+        ("Kbd", "KbdGroup"),
+    ),
+    "elui/spinner": _component(
+        "spinner",
+        "Loading spinner built on the loader icon.",
+        ("Spinner",),
+        registryDependencies=("utils", "elui/theme", "elui/icon"),
+    ),
+    "elui/progress": _component(
+        "progress",
+        "Progress bar with a 0-100 value.",
+        ("Progress",),
+    ),
+    "elui/empty": _component(
+        "empty",
+        "Empty state + header + media + title + description + content.",
+        (
+            "Empty",
+            "EmptyHeader",
+            "EmptyMedia",
+            "EmptyTitle",
+            "EmptyDescription",
+            "EmptyContent",
+        ),
+    ),
+    "elui/field": _component(
+        "field",
+        "Form field + label + description + error.",
+        ("Field", "FieldLabel", "FieldDescription", "FieldError"),
+        registryDependencies=("utils", "elui/theme", "elui/label"),
+    ),
+    "elui/input-group": _component(
+        "input-group",
+        "Input grouped with addons and buttons.",
+        ("InputGroup", "InputGroupAddon", "InputGroupInput"),
+        registryDependencies=("utils", "elui/theme", "elui/input"),
+    ),
+    "elui/toggle": _component(
+        "toggle",
+        "Two-state toggle button.",
+        ("Toggle",),
+    ),
 }

@@ -71,6 +71,13 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/avatar` | `Avatar`, `AvatarImage`, `AvatarFallback` |
 | `elui/separator` | `Separator` |
 | `elui/skeleton` | `Skeleton` |
+| `elui/kbd` | `Kbd`, `KbdGroup` |
+| `elui/spinner` | `Spinner` |
+| `elui/progress` | `Progress` |
+| `elui/empty` | `Empty`, `EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`, `EmptyContent` |
+| `elui/field` | `Field`, `FieldLabel`, `FieldDescription`, `FieldError` |
+| `elui/input-group` | `InputGroup`, `InputGroupAddon`, `InputGroupInput` |
+| `elui/toggle` | `Toggle` |
 
 ## Utilisation
 
