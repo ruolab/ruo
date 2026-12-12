@@ -1526,6 +1526,18 @@ def run(
             """Select the text between two points, across every Text between them."""
             node = state.get("node")
             nodes = _selectableTexts(node) if node is not None else []
+            spans = (
+                _selectionRanges(nodes, start, end) if start is not None and end is not None else []
+            )
+            if (
+                start is not None
+                and end is not None
+                and not spans
+                and (start[0] is not end[0] or start[1] != end[1])
+            ):
+                # An endpoint vanished in a re-render: keep the last good
+                # selection rather than dropping it.
+                return
             for item in nodes:
                 item.props["_selectionAnchor"] = 0
                 item.props["_selectionFocus"] = 0
@@ -1534,7 +1546,6 @@ def run(
             state["selectionEnd"] = end
             if start is None or end is None:
                 return
-            spans = _selectionRanges(nodes, start, end)
             for item, lower, upper in spans:
                 item.props["_selectionAnchor"] = lower
                 item.props["_selectionFocus"] = upper
