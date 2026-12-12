@@ -19,12 +19,11 @@ def test_template_transforms_and_compiles(path: Path) -> None:
     compile(code, str(path), "exec")
 
 
-def test_icon_template_keeps_its_icon_set() -> None:
+def test_icon_template_defines_one_component_per_icon() -> None:
     source = (TEMPLATES / "icon.pyt").read_text(encoding="utf-8")
-    assert "ICON_NODES" in source
+    assert source.count(") -> Element:") >= 2725
     assert '"house"' in source, "Lucide icons"
-    assert '"search"' in source
     assert '"academic-cap"' in source, "Heroicons-only icons"
     assert "strokeWidth: float = 1.5" in source, "Heroicons outline style"
     assert "def iconNames()" in source
-    assert source.count('": [') >= 2700
+    assert "<SvgPath d=" in source

@@ -24,13 +24,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PRIMITIVES: dict[str, str] = {
-    "path": "Path",
-    "circle": "Circle",
-    "rect": "Rect",
-    "line": "Line",
-    "polyline": "Polyline",
-    "polygon": "Polygon",
-    "ellipse": "Ellipse",
+    "path": "SvgPath",
+    "circle": "SvgCircle",
+    "rect": "SvgRect",
+    "line": "SvgLine",
+    "polyline": "SvgPolyline",
+    "polygon": "SvgPolygon",
+    "ellipse": "SvgEllipse",
 }
 
 # Presentation attributes are applied by the Icon root, not per node.
@@ -88,10 +88,45 @@ def _attribute(name: str, value: object) -> str:
     return f"{json.dumps(name)}: {value!r}"
 
 
+def _jsxName(name: str) -> str:
+    """``fill-rule`` -> ``fillRule`` (JSX prop)."""
+    first, *rest = name.split("-")
+    return first + "".join(part.capitalize() for part in rest)
+
+
+def _jsxAttribute(name: str, value: object) -> str:
+    key = _jsxName(name)
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'{key}="{escaped}"'
+    return f"{key}={{{value}}}"
+
+
+def _componentNames(icons: dict[str, list[IconNode]]) -> dict[str, str]:
+    """Map each icon to its PascalCase component name (collisions get a suffix)."""
+    used = {"Element", "Svg", "iconNames"}
+    names: dict[str, str] = {}
+    for name in sorted(icons):
+        key = _pascal(name)
+        index = 2
+        while key in used:
+            key = f"{_pascal(name)}_{index}"
+            index += 1
+        used.add(key)
+        names[name] = key
+    return names
+
+
+def _chunks(values: list[str], size: int = 6) -> list[str]:
+    return [", ".join(values[index : index + size]) for index in range(0, len(values), size)]
+
+
 def renderTemplate(icons: dict[str, list[IconNode]]) -> str:
-    """Render the JSX icon template with every icon."""
+    """Render the JSX icon template with one explicit function per icon."""
+    names = _componentNames(icons)
+    allNames = [names[name] for name in sorted(icons)]
     lines = [
-        '"""Icon primitives, lucide/heroicons-style.',
+        '"""Icon components, lucide/heroicons-style.',
         "",
         "Icon geometry comes from Lucide (ISC) and Heroicons (MIT);",
         "see THIRD_PARTY_NOTICES.md. Stroke defaults follow Heroicons outline.",
@@ -104,86 +139,69 @@ def renderTemplate(icons: dict[str, list[IconNode]]) -> str:
         "",
         "from __future__ import annotations",
         "",
-        "from typing import Any",
-        "",
         "from ruo import Element",
         "from ruo.svg import (",
-        "    Circle as _Circle,",
-        "    Ellipse as _Ellipse,",
-        "    Line as _Line,",
-        "    Path as _Path,",
-        "    Polygon as _Polygon,",
-        "    Polyline as _Polyline,",
-        "    Rect as _Rect,",
+        "    Circle as SvgCircle,",
+        "    Ellipse as SvgEllipse,",
+        "    Line as SvgLine,",
+        "    Path as SvgPath,",
+        "    Polygon as SvgPolygon,",
+        "    Polyline as SvgPolyline,",
+        "    Rect as SvgRect,",
         "    Svg,",
         ")",
         "",
         "",
-        "ICON_NODES: dict[str, list[tuple[Any, dict[str, Any]]]] = {",
+        "__all__ = [",
+        '    "iconNames",',
     ]
-    for name in sorted(icons):
-        lines.append(f'    "{name}": [')
-        for tag, attrs in icons[name]:
-            rendered = ", ".join(_attribute(key, value) for key, value in attrs.items())
-            lines.append(f"        (_{PRIMITIVES[tag]}, {{{rendered}}}),")
-        lines.append("    ],")
+    for chunk in _chunks([f'"{name}"' for name in allNames]):
+        lines.append(f"    {chunk},")
     lines += [
-        "}",
+        "]",
         "",
         "",
-        "def _pascal(name: str) -> str:",
-        '    return "".join(part.capitalize() for part in name.split("-"))',
-        "",
-        "",
-        "def _draw(name: str, size: int, color: str | None, strokeWidth: float) -> Element:",
-        "    return (",
-        "        <Svg",
-        "            width={size}",
-        "            height={size}",
-        '            viewBox="0 0 24 24"',
-        '            fill="none"',
-        '            stroke={color or "currentColor"}',
-        "            strokeWidth={strokeWidth}",
-        '            strokeLinecap="round"',
-        '            strokeLinejoin="round"',
-        "        >",
-        "            {[primitive(**attrs) for primitive, attrs in ICON_NODES[name]]}",
-        "        </Svg>",
-        "    )",
-        "",
-        "",
-        "def _make(name: str) -> Any:",
-        "    def Icon(",
-        "        size: int = 24,",
-        "        color: str | None = None,",
-        "        strokeWidth: float = 1.5,",
-        "    ) -> Element:",
-        "        return _draw(name, size, color, strokeWidth)",
-        "",
-        "    Icon.__name__ = _pascal(name)",
-        "    Icon.__qualname__ = _pascal(name)",
-        "    return Icon",
+        "_NAMES = (",
+    ]
+    for chunk in _chunks([f'"{name}"' for name in sorted(icons)]):
+        lines.append(f"    {chunk},")
+    lines += [
+        ")",
         "",
         "",
         "def iconNames() -> tuple[str, ...]:",
         '    """Return every icon name (kebab-case)."""',
-        "    return tuple(sorted(ICON_NODES))",
-        "",
-        "",
-        "# One component per icon: User, Search, ArrowDown01...",
-        "# Colliding Pascal names (arrow-down-0-1 / arrow-down-01) get a numeric suffix.",
-        '__all__ = ["iconNames"]',
+        "    return _NAMES",
     ]
-    used: set[str] = set()
     for name in sorted(icons):
-        key = _pascal(name)
-        index = 2
-        while key in used:
-            key = f"{_pascal(name)}_{index}"
-            index += 1
-        used.add(key)
-        lines.append(f'{key} = _make("{name}")')
-        lines.append(f'__all__.append("{key}")')
+        lines += [
+            "",
+            "",
+            f"def {names[name]}(",
+            "    size: int = 24,",
+            "    color: str | None = None,",
+            "    strokeWidth: float = 1.5,",
+            ") -> Element:",
+            f'    """Render the ``{name}`` icon."""',
+            "    return (",
+            "        <Svg",
+            "            width={size}",
+            "            height={size}",
+            '            viewBox="0 0 24 24"',
+            '            fill="none"',
+            '            stroke={color or "currentColor"}',
+            "            strokeWidth={strokeWidth}",
+            '            strokeLinecap="round"',
+            '            strokeLinejoin="round"',
+            "        >",
+        ]
+        for tag, attrs in icons[name]:
+            rendered = " ".join(_jsxAttribute(key, value) for key, value in attrs.items())
+            lines.append(f"            <{PRIMITIVES[tag]} {rendered} />")
+        lines += [
+            "        </Svg>",
+            "    )",
+        ]
     lines.append("")
     return "\n".join(lines)
 
