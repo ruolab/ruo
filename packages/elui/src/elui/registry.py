@@ -15,6 +15,14 @@ __all__ = ["REGISTRY", "TEMPLATES"]
 
 TEMPLATES = Path(__file__).parent / "templates"
 
+_ICON_TEMPLATES = TEMPLATES / "icons"
+
+#: One JSX module per icon family (``icons/user.py`` holds ``User``, ``Users``...).
+ICON_FILES: tuple[RegistryFile, ...] = tuple(
+    RegistryFile(str(path), f"component/ui/icons/{path.stem}.py")
+    for path in sorted(_ICON_TEMPLATES.glob("*.pyt"))
+)
+
 
 def _file(source: str, target: str) -> RegistryFile:
     return RegistryFile(str(TEMPLATES / source), target)
@@ -45,9 +53,10 @@ REGISTRY: dict[str, RegistryItem] = {
     ),
     "elui/icon": RegistryItem(
         "elui/icon",
-        "Icon primitive with 2725 lucide/heroicons-style icons.",
-        (_file("icon.pyt", "component/ui/icon.py"),),
-        exports=("iconNames",),
+        "Icon components grouped by family, with Heroicons variants.",
+        ICON_FILES,
+        exports=("*",),
+        module="icons",
     ),
     "elui/button": _component(
         "button",

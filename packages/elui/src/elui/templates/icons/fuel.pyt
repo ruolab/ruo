@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgPath
+
+__all__ = ["Fuel"]
+
+
+def Fuel(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"Fuel has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgPath d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0v-6.998a2 2 0 0 0-.59-1.42L18 5" />
+            <SvgPath d="M14 21V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16" />
+            <SvgPath d="M2 21h13" />
+            <SvgPath d="M3 9h11" />
+    </Svg>
+    )

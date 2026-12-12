@@ -76,6 +76,9 @@ class RegistryItem:
     dependencies: tuple[str, ...] = ()
     devDependencies: tuple[str, ...] = ()
     exports: tuple[str, ...] = ()
+    #: Module re-exported through ``component/ui/__init__.py`` (defaults to the
+    #: stem of the first target file).
+    module: str = ""
 
 
 def _component(name: str, *, target: str | None = None) -> RegistryFile:
@@ -233,7 +236,7 @@ def _exportInfo(name: str, item: RegistryItem) -> tuple[str, tuple[str, ...]] | 
     if exportInfo is not None:
         return exportInfo
     if item.exports and item.files:
-        return Path(item.files[0].target).stem, item.exports
+        return item.module or Path(item.files[0].target).stem, item.exports
     return None
 
 
@@ -371,12 +374,12 @@ def addComponent(
                 continue
             content = _renderedSource(registryFile.source)
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
             if target.suffix == ".py":
                 _ensurePackage(target.parent, result.added)
                 # `utils/` + `component/` root package files.
                 if target.parent.name == "ui":
                     _ensurePackage(target.parent.parent, result.added)
-            target.write_text(content, encoding="utf-8")
             manifest.setdefault(item.name, {})[registryFile.target] = _hashContent(content)
             manifestDirty = True
             result.added.append(target)

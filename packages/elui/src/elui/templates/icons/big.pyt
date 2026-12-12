@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgPath
+
+__all__ = ["BigWave"]
+
+
+def BigWave(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"BigWave has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgPath d="M2 14c.6.5 1.2 1 2.5 1 .633 0 1.106-.128 1.5-.32" />
+            <SvgPath d="M2 20c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+            <SvgPath d="M2 7.383C4.583 5.313 6.397 3 10 3c1.984 0 3.63 1.083 3.946 2.504.06.27-.17.496-.446.496a1 1 0 1 0 0 9c3 0 3-2 6-2 1.3 0 1.9.5 2.5 1" />
+    </Svg>
+    )

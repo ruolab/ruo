@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgPath
+
+__all__ = ["Space"]
+
+
+def Space(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"Space has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgPath d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1" />
+    </Svg>
+    )

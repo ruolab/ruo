@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgPath
+
+__all__ = ["Tombstone"]
+
+
+def Tombstone(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"Tombstone has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgPath d="M11 10h2" />
+            <SvgPath d="M19 21V10a7 7 0 0 0-14 0v11" />
+            <SvgPath d="M2 21h20" />
+            <SvgPath d="M9 14h6" />
+    </Svg>
+    )

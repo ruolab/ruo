@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgCircle, SvgPath
+
+__all__ = ["Tablets"]
+
+
+def Tablets(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"Tablets has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgCircle cx={7} cy={7} r={5} />
+            <SvgCircle cx={17} cy={17} r={5} />
+            <SvgPath d="M12 17h10" />
+            <SvgPath d="m3.46 10.54 7.08-7.08" />
+    </Svg>
+    )

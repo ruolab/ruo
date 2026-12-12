@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ruo import Element
+from ruo.svg import Svg, SvgPath
+
+__all__ = ["Tornado"]
+
+
+def Tornado(
+    size: int = 24,
+    variant: str = "outline",
+    color: str | None = None,
+    strokeWidth: float = 1.5,
+    className: str = "",
+    **props: Any,
+) -> Element:
+    if variant != "outline":
+        raise ValueError(
+            f"Tornado has no {variant!r} variant; available: outline"
+        )
+    return (
+        <Svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={color or "currentColor"}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            extraProps={props}
+            style={{"cornerShape": "squircle"}}
+        >
+            <SvgPath d="M21 4H3" />
+            <SvgPath d="M18 8H6" />
+            <SvgPath d="M19 12H9" />
+            <SvgPath d="M16 16h-6" />
+            <SvgPath d="M11 20H9" />
+    </Svg>
+    )

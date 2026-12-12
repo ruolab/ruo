@@ -61,7 +61,7 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | Élément | Contenu |
 | --- | --- |
 | `elui/theme` | Jetons du thème ELUI (clair + sombre) dans `style.css` |
-| `elui/icon` | 2 725 icônes sur grille 24 × 24, une par composant (`<House />`, `<User />`...) |
+| `elui/icon` | 2 725 icônes par famille (`icons/user.py` : `User`, `Users`...), variantes Heroicons, motion Ruo |
 | `elui/button` | `Button`, `buttonVariants` |
 | `elui/badge` | `Badge`, `badgeVariants` |
 | `elui/card` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction` |
@@ -90,7 +90,7 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 ```python
 from ruo import Text, View
 from component.ui import Button, Card, CardTitle
-from component.ui.icon import Plus
+from component.ui.icons import AcademicCap, Plus
 
 def Home():
     return (
@@ -101,10 +101,27 @@ def Home():
                     <Plus size={16} />
                     <Text>Nouveau</Text>
                 </Button>
+                <AcademicCap variant="solid" />
             </Card>
         </View>
     )
 ```
+
+Les icônes acceptent `size`, `variant`, `color`, `strokeWidth`, `className`, les props SVG
+(`fill`, `aria-label`...) et les props de motion Ruo, transmises à l'hôte `Image` :
+
+```jsx
+<Heart
+    initial={{"scale": 0.8, "opacity": 0}}
+    animate={{"scale": 1, "opacity": 1}}
+    whileHover={{"scale": 1.1}}
+    transition={{"duration": 0.2}}
+/>
+```
+
+Variantes disponibles selon la géométrie source : `outline` pour toutes les icônes, plus `solid`,
+`mini` et `micro` pour celles fournies par Heroicons (les autres lèvent une `ValueError` explicite
+plutôt que de casser le dessin).
 
 Les utilitaires Tailwind utilisés par les composants sont générés par `utils/tailwind.py` :
 ajoutez `tailwindCss()` à la feuille de styles de votre application, comme dans

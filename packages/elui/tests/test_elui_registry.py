@@ -75,8 +75,9 @@ def test_add_update_remove_button(tmp_path: Path) -> None:
 
 def test_cli_add_and_remove_icon(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["add", "elui/icon", "--cwd", str(tmp_path)]) == 0
-    icon = tmp_path / "component" / "ui" / "icon.py"
+    icon = tmp_path / "component" / "ui" / "icons" / "user.py"
     assert icon.is_file()
+    assert (tmp_path / "component" / "ui" / "icons" / "__init__.py").is_file()
     assert "Added" in capsys.readouterr().out
 
     assert main(["update", "elui/icon", "--cwd", str(tmp_path)]) == 0
@@ -88,4 +89,5 @@ def test_cli_add_and_remove_icon(tmp_path: Path, capsys: pytest.CaptureFixture[s
 
 def test_templates_directory_is_shipped() -> None:
     assert TEMPLATES.is_dir()
-    assert (TEMPLATES / "icon.pyt").is_file()
+    assert (TEMPLATES / "icons" / "__init__.pyt").is_file()
+    assert (TEMPLATES / "icons" / "user.pyt").is_file()
