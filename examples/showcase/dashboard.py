@@ -7,20 +7,67 @@ navigation, grid layout, absolute positioning, progress bars and filtering.
 from ruo import Text, TextInput, View, component, useState
 from ruo.svg import bell, chart, dollar, folder, gear, home, layers, plus, search, users
 
-BG = "#09090B"
-CARD = "#0B0B0D"
-MUTED_SURFACE = "#18181B"
-MUTED_SURFACE_2 = "#1F1F23"
-BORDER = "#27272A"
-BORDER_STRONG = "#3F3F46"
-TEXT = "#FAFAFA"
-MUTED = "#A1A1AA"
-FAINT = "#71717A"
-ACCENT = "#FAFAFA"
-ACCENT_TEXT = "#09090B"
-GREEN = "#4ADE80"
-RED = "#F87171"
-AMBER = "#FBBF24"
+LIGHT_THEME = {
+    "radius": 10.4,
+    "background": "#FFFFFF",
+    "foreground": "#09090B",
+    "card": "#FFFFFF",
+    "card-foreground": "#09090B",
+    "popover": "#FFFFFF",
+    "popover-foreground": "#09090B",
+    "primary": "#002DF5",
+    "primary-foreground": "#FFF7ED",
+    "secondary": "#F4F4F5",
+    "secondary-foreground": "#18181B",
+    "muted": "#F4F4F5",
+    "muted-foreground": "#71717B",
+    "accent": "#F4F4F5",
+    "accent-foreground": "#18181B",
+    "destructive": "#FF3D47",
+    "border": "#E4E4E7",
+    "input": "#E4E4E7",
+    "ring": "#FF8904",
+    "chart-1": "#FFB86A",
+    "chart-2": "#FF6900",
+    "chart-3": "#F54900",
+    "chart-4": "#CA3500",
+    "chart-5": "#9F2D00",
+    "sidebar": "#FAFAFA",
+    "sidebar-foreground": "#09090B",
+    "sidebar-primary": "#F54900",
+    "sidebar-primary-foreground": "#FFF7ED",
+    "sidebar-accent": "#F4F4F5",
+    "sidebar-accent-foreground": "#18181B",
+    "sidebar-border": "#E4E4E7",
+    "sidebar-ring": "#FF8904",
+}
+
+BG = LIGHT_THEME["background"]
+CARD = LIGHT_THEME["card"]
+MUTED_SURFACE = LIGHT_THEME["secondary"]
+MUTED_SURFACE_2 = LIGHT_THEME["accent"]
+BORDER = LIGHT_THEME["border"]
+BORDER_STRONG = LIGHT_THEME["input"]
+TEXT = LIGHT_THEME["foreground"]
+MUTED = LIGHT_THEME["muted-foreground"]
+FAINT = LIGHT_THEME["muted-foreground"]
+ACCENT = LIGHT_THEME["primary"]
+ACCENT_TEXT = LIGHT_THEME["primary-foreground"]
+ACCENT_HOVER = LIGHT_THEME["chart-4"]
+SIDEBAR = LIGHT_THEME["sidebar"]
+SIDEBAR_FOREGROUND = LIGHT_THEME["sidebar-foreground"]
+SIDEBAR_PRIMARY = LIGHT_THEME["sidebar-primary"]
+SIDEBAR_PRIMARY_FOREGROUND = LIGHT_THEME["sidebar-primary-foreground"]
+SIDEBAR_ACCENT = LIGHT_THEME["sidebar-accent"]
+SIDEBAR_ACCENT_FOREGROUND = LIGHT_THEME["sidebar-accent-foreground"]
+SIDEBAR_BORDER = LIGHT_THEME["sidebar-border"]
+GREEN = "#15803D"
+RED = LIGHT_THEME["destructive"]
+AMBER = "#A16207"
+GREEN_BACKGROUND = "#DCFCE7"
+RED_BACKGROUND = "#FEE2E2"
+AMBER_BACKGROUND = "#FEF3C7"
+RADIUS = LIGHT_THEME["radius"]
 
 NAV = [
     (home, "Dashboard"),
@@ -57,12 +104,10 @@ CUSTOMERS = [
 ]
 
 
-@component
 def Icon(name, size=16, color=MUTED):
     return <name size={size} color={color} />
 
 
-@component
 def Avatar(initials, size=34):
     return (
         <View
@@ -83,8 +128,7 @@ def Avatar(initials, size=34):
     )
 
 
-@component
-def Badge(label, color=GREEN, background="#14291C"):
+def Badge(label, color=GREEN, background=GREEN_BACKGROUND):
     return (
         <View
             style={{
@@ -99,7 +143,6 @@ def Badge(label, color=GREEN, background="#14291C"):
     )
 
 
-@component
 def Progress(value, color=ACCENT):
     return (
         <View
@@ -122,10 +165,10 @@ def Progress(value, color=ACCENT):
     )
 
 
-@component
 def NavItem(icon, label, active=False, onPress=None):
     hovered, setHovered = useState(False)
-    background = MUTED_SURFACE if active else (MUTED_SURFACE_2 if hovered else "transparent")
+    background = SIDEBAR_PRIMARY if active else (SIDEBAR_ACCENT if hovered else "transparent")
+    color = SIDEBAR_PRIMARY_FOREGROUND if active else (SIDEBAR_ACCENT_FOREGROUND if hovered else MUTED)
     return (
         <View
             onPress={onPress}
@@ -142,12 +185,12 @@ def NavItem(icon, label, active=False, onPress=None):
                 "backgroundColor": background,
             }}
         >
-            <Icon name={icon} size={16} color={TEXT if active else MUTED} />
+            <Icon name={icon} size={16} color={color} />
             <Text
                 style={{
                     "fontSize": 14,
                     "fontWeight": "bold" if active else "normal",
-                    "color": TEXT if active else MUTED,
+                    "color": color,
                 }}
             >
                 {label}
@@ -156,15 +199,14 @@ def NavItem(icon, label, active=False, onPress=None):
     )
 
 
-@component
 def Sidebar(activePage, onNavigate):
     return (
         <View
             style={{
                 "width": 248,
-                "backgroundColor": BG,
+                "backgroundColor": SIDEBAR,
                 "borderRightWidth": 1,
-                "borderColor": BORDER,
+                "borderColor": SIDEBAR_BORDER,
                 "paddingVertical": 14,
                 "flexShrink": 0,
             }}
@@ -184,15 +226,15 @@ def Sidebar(activePage, onNavigate):
                         "width": 34,
                         "height": 34,
                         "borderRadius": 9,
-                        "backgroundColor": ACCENT,
+                        "backgroundColor": SIDEBAR_PRIMARY,
                         "alignItems": "center",
                         "justifyContent": "center",
                     }}
                 >
-                    <layers size={16} color={ACCENT_TEXT} />
+                    <layers size={16} color={SIDEBAR_PRIMARY_FOREGROUND} />
                 </View>
                 <View style={{"gap": 1}}>
-                    <Text style={{"fontSize": 14, "fontWeight": "bold", "color": TEXT}}>
+                    <Text style={{"fontSize": 14, "fontWeight": "bold", "color": SIDEBAR_FOREGROUND}}>
                         Acme Inc
                     </Text>
                     <Text style={{"fontSize": 12, "color": MUTED}}>Enterprise</Text>
@@ -248,11 +290,10 @@ def Sidebar(activePage, onNavigate):
     )
 
 
-@component
 def Button(label, icon=None, primary=False, onPress=None):
     hovered, setHovered = useState(False)
     if primary:
-        background = "#E4E4E7" if hovered else ACCENT
+        background = ACCENT_HOVER if hovered else ACCENT
     else:
         background = MUTED_SURFACE if hovered else CARD
     return (
@@ -285,7 +326,6 @@ def Button(label, icon=None, primary=False, onPress=None):
     )
 
 
-@component
 def Tab(label, active=False, badge=None, onPress=None):
     hovered, setHovered = useState(False)
     background = MUTED_SURFACE_2 if active else (MUTED_SURFACE if hovered else "transparent")
@@ -318,11 +358,11 @@ def Tab(label, active=False, badge=None, onPress=None):
                         "minWidth": 18,
                         "paddingHorizontal": 5,
                         "borderRadius": 999,
-                        "backgroundColor": RED,
+                        "backgroundColor": RED_BACKGROUND,
                         "alignItems": "center",
                     }}
                 >
-                    <Text style={{"fontSize": 10, "fontWeight": "bold", "color": "#450A0A"}}>
+                    <Text style={{"fontSize": 10, "fontWeight": "bold", "color": RED}}>
                         {badge}
                     </Text>
                 </View>
@@ -331,7 +371,6 @@ def Tab(label, active=False, badge=None, onPress=None):
     )
 
 
-@component
 def StatCard(icon, label, value, delta, note, up=True):
     return (
         <View
@@ -339,7 +378,7 @@ def StatCard(icon, label, value, delta, note, up=True):
                 "flex": 1,
                 "minWidth": 0,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 20,
@@ -357,7 +396,7 @@ def StatCard(icon, label, value, delta, note, up=True):
                 <Badge
                     label={delta}
                     color={GREEN if up else RED}
-                    background={"#14291C" if up else "#2A1616"}
+                    background={GREEN_BACKGROUND if up else RED_BACKGROUND}
                 />
                 <Text style={{"fontSize": 12, "color": FAINT}}>{note}</Text>
             </View>
@@ -365,7 +404,6 @@ def StatCard(icon, label, value, delta, note, up=True):
     )
 
 
-@component
 def Bar(value, peak, active=False):
     height = max(int(value / peak * 220), 6)
     return (
@@ -377,14 +415,13 @@ def Bar(value, peak, active=False):
                     "height": height,
                     "borderTopLeftRadius": 5,
                     "borderTopRightRadius": 5,
-                    "backgroundColor": TEXT if active else "#3F3F46",
+                    "backgroundColor": TEXT if active else MUTED_SURFACE_2,
                 }}
             />
         </View>
     )
 
 
-@component
 def RevenueChart(title="Overview", description="Monthly revenue for this year."):
     peak = max(REVENUE)
     return (
@@ -393,7 +430,7 @@ def RevenueChart(title="Overview", description="Monthly revenue for this year.")
                 "flex": 2,
                 "minWidth": 0,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 20,
@@ -421,7 +458,6 @@ def RevenueChart(title="Overview", description="Monthly revenue for this year.")
     )
 
 
-@component
 def SaleRow(initials, name, email, amount):
     hovered, setHovered = useState(False)
     return (
@@ -449,7 +485,6 @@ def SaleRow(initials, name, email, amount):
     )
 
 
-@component
 def SalesCard(query):
     needle = query.strip().lower()
     visible = [sale for sale in SALES if not needle or needle in f"{sale[1]} {sale[2]}".lower()]
@@ -459,7 +494,7 @@ def SalesCard(query):
                 "flex": 1,
                 "minWidth": 0,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 20,
@@ -484,7 +519,6 @@ def SalesCard(query):
     )
 
 
-@component
 def SearchField(query, onQueryChange, focused, onFocus):
     hovered, setHovered = useState(False)
     border = ACCENT if focused else (BORDER_STRONG if hovered else BORDER)
@@ -526,7 +560,6 @@ def SearchField(query, onQueryChange, focused, onFocus):
     )
 
 
-@component
 def IconButton(icon, badge=0, onPress=None):
     hovered, setHovered = useState(False)
     return (
@@ -562,7 +595,6 @@ def IconButton(icon, badge=0, onPress=None):
     )
 
 
-@component
 def Header(title, subtitle, query, onQueryChange, searchFocused, onSearchFocus, onBell, onDownload):
     return (
         <View style={{"marginBottom": 16}}>
@@ -597,7 +629,6 @@ def Header(title, subtitle, query, onQueryChange, searchFocused, onSearchFocus, 
     )
 
 
-@component
 def CardHeader(title, description, action=None):
     return (
         <View style={{"flexDirection": "row", "alignItems": "flex-start", "marginBottom": 16, "gap": 12}}>
@@ -610,7 +641,6 @@ def CardHeader(title, description, action=None):
     )
 
 
-@component
 def PageCard():
     return (
         <View
@@ -618,7 +648,7 @@ def PageCard():
                 "flex": 1,
                 "minWidth": 0,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 20,
@@ -656,7 +686,7 @@ def PageCard():
                         <Badge
                             label={status}
                             color={GREEN if status == "Done" else AMBER}
-                            background={"#14291C" if status == "Done" else "#2A2110"}
+                            background={GREEN_BACKGROUND if status == "Done" else AMBER_BACKGROUND}
                         />
                     </View>
                 </View>
@@ -666,7 +696,6 @@ def PageCard():
     )
 
 
-@component
 def CustomersPage(query):
     needle = query.strip().lower()
     visible = [row for row in CUSTOMERS if not needle or needle in f"{row[1]} {row[2]}".lower()]
@@ -676,7 +705,7 @@ def CustomersPage(query):
                 "flex": 1,
                 "minWidth": 0,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 20,
@@ -703,13 +732,12 @@ def CustomersPage(query):
     )
 
 
-@component
 def MiniCard(label, value, delta, up=True):
     return (
         <View
             style={{
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 16,
@@ -718,12 +746,11 @@ def MiniCard(label, value, delta, up=True):
         >
             <Text style={{"fontSize": 13, "color": MUTED}}>{label}</Text>
             <Text style={{"fontSize": 24, "fontWeight": "bold", "color": TEXT}}>{value}</Text>
-            <Badge label={delta} color={GREEN if up else RED} background={"#14291C" if up else "#2A1616"} />
+            <Badge label={delta} color={GREEN if up else RED} background={GREEN_BACKGROUND if up else RED_BACKGROUND} />
         </View>
     )
 
 
-@component
 def AnalyticsPage():
     return (
         <View style={{"flex": 1, "gap": 16, "minWidth": 0}}>
@@ -746,7 +773,6 @@ def AnalyticsPage():
     )
 
 
-@component
 def FormField(label, value, placeholder, onChange):
     return (
         <View style={{"gap": 6}}>
@@ -779,7 +805,6 @@ def FormField(label, value, placeholder, onChange):
     )
 
 
-@component
 def ToggleRow(title, description, on):
     return (
         <View
@@ -819,7 +844,6 @@ def ToggleRow(title, description, on):
     )
 
 
-@component
 def SettingsPage():
     name, setName = useState("Espoir Loemba")
     email, setEmail = useState("m@example.com")
@@ -831,7 +855,7 @@ def SettingsPage():
             <View
                 style={{
                     "backgroundColor": CARD,
-                    "borderRadius": 12,
+                    "borderRadius": RADIUS,
                     "borderWidth": 1,
                     "borderColor": BORDER,
                     "padding": 20,
@@ -845,7 +869,7 @@ def SettingsPage():
             <View
                 style={{
                     "backgroundColor": CARD,
-                    "borderRadius": 12,
+                    "borderRadius": RADIUS,
                     "borderWidth": 1,
                     "borderColor": BORDER,
                     "padding": 20,
@@ -870,7 +894,6 @@ def SettingsPage():
     )
 
 
-@component
 def NotificationsPanel():
     return (
         <View
@@ -878,7 +901,7 @@ def NotificationsPanel():
                 "flex": 1,
                 "minHeight": 320,
                 "backgroundColor": CARD,
-                "borderRadius": 12,
+                "borderRadius": RADIUS,
                 "borderWidth": 1,
                 "borderColor": BORDER,
                 "padding": 24,
@@ -907,7 +930,6 @@ def NotificationsPanel():
     )
 
 
-@component
 def Dashboard():
     activePage, setActivePage = useState("Dashboard")
     tab, setTab = useState("Overview")

@@ -2723,6 +2723,7 @@ class Transform:
     y: float = 0.0
     percentX: bool = False
     percentY: bool = False
+    axis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -3493,7 +3494,77 @@ def _easing(name: str, t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
+def _lerp(start: float, end: float, ratio: float) -> float:
+    return start + (end - start) * ratio
+
+
+def _renderInterpolatedTransforms(
+    start: list[Transform], end: list[Transform], ratio: float
+) -> str:
+    remaining = list(end)
+    output: list[str] = []
+    for left in start:
+        matchIndex = next(
+            (
+                index
+                for index, right in enumerate(remaining)
+                if right.kind == left.kind
+                and (left.kind not in ("translate", "scale") or right.axis == left.axis)
+            ),
+            None,
+        )
+        if matchIndex is None:
+            return ""
+        right = remaining.pop(matchIndex)
+        kind = left.kind
+        if kind == "translate":
+            if left.percentX != right.percentX or left.percentY != right.percentY:
+                return ""
+            xUnit = "%" if left.percentX else "px"
+            yUnit = "%" if left.percentY else "px"
+            if left.axis == "x":
+                output.append(f"translateX({_lerp(left.x, right.x, ratio):g}{xUnit})")
+            elif left.axis == "y":
+                output.append(f"translateY({_lerp(left.y, right.y, ratio):g}{yUnit})")
+            else:
+                output.append(
+                    f"translate("
+                    f"{_lerp(left.x, right.x, ratio):g}{xUnit} "
+                    f"{_lerp(left.y, right.y, ratio):g}{yUnit})"
+                )
+        elif kind == "scale":
+            if left.axis == "x":
+                output.append(f"scaleX({_lerp(left.x, right.x, ratio):g})")
+            elif left.axis == "y":
+                output.append(f"scaleY({_lerp(left.y, right.y, ratio):g})")
+            else:
+                output.append(
+                    f"scaleX({_lerp(left.x, right.x, ratio):g}) "
+                    f"scaleY({_lerp(left.y, right.y, ratio):g})"
+                )
+        elif kind in ("rotate", "skewX", "skewY"):
+            output.append(f"{kind}({_lerp(left.x, right.x, ratio):g}deg)")
+        else:
+            return ""
+    if remaining:
+        return ""
+    return " ".join(output)
+
+
+def _interpolateTransform(start: str, end: str, ratio: float) -> str | None:
+    first = _parseTransforms(start)
+    second = _parseTransforms(end)
+    if not first or len(first) != len(second):
+        return None
+    rendered = _renderInterpolatedTransforms(first, second, ratio)
+    return rendered or None
+
+
 def _interpolatedValue(start: str, end: str, ratio: float) -> str:
+    if "(" in start and "(" in end:
+        transformed = _interpolateTransform(start, end, ratio)
+        if transformed is not None:
+            return transformed
     first = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", start.lower())
     second = re.fullmatch(r"\s*(-?[\d.]+)\s*([a-z%]*)\s*", end.lower())
     if first and second and first.group(2) == second.group(2):
@@ -3686,23 +3757,26 @@ def _parseTransforms(value: Any) -> list[Transform]:
             first = translated[0] if translated else (0.0, False)
             second = translated[1] if len(translated) > 1 else (0.0, False)
             if kind == "translatex":
-                transforms.append(Transform("translate", first[0], 0.0, first[1], False))
+                transforms.append(Transform("translate", first[0], 0.0, first[1], False, "x"))
             elif kind == "translatey":
-                transforms.append(Transform("translate", 0.0, first[0], False, first[1]))
+                transforms.append(Transform("translate", 0.0, first[0], False, first[1], "y"))
             else:
-                transforms.append(Transform("translate", first[0], second[0], first[1], second[1]))
+                transforms.append(
+                    Transform("translate", first[0], second[0], first[1], second[1], "xy")
+                )
         elif kind in ("scale", "scalex", "scaley"):
             scaleFirst = numbers[0] if numbers else 1.0
             if kind == "scalex":
-                transforms.append(Transform("scale", scaleFirst, 1.0))
+                transforms.append(Transform("scale", scaleFirst, 1.0, axis="x"))
             elif kind == "scaley":
-                transforms.append(Transform("scale", 1.0, scaleFirst))
+                transforms.append(Transform("scale", 1.0, scaleFirst, axis="y"))
             else:
                 transforms.append(
                     Transform(
                         "scale",
                         scaleFirst,
                         numbers[1] if len(numbers) > 1 else scaleFirst,
+                        axis="xy",
                     )
                 )
         elif kind == "rotate":
