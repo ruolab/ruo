@@ -7,9 +7,11 @@ renders HTML-like CSS widgets, and text is shaped by Pango.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import math
 import os
+import signal
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -1536,15 +1538,26 @@ def _installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
     try:
         fd = sys.stdin.fileno()
         saved = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
     except (termios.error, OSError):
         return lambda: None
     stop = threading.Event()
+    restored = False
+
+    def restore() -> None:
+        """Put the terminal back in its original mode (idempotent)."""
+        nonlocal restored
+        if restored:
+            return
+        restored = True
+        stop.set()
+        with contextlib.suppress(Exception):
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
     def loop() -> None:
         import select
 
         try:
-            tty.setcbreak(fd)
             while not stop.is_set():
                 ready, _w, _x = select.select([fd], [], [], 0.25)
                 if not ready:
@@ -1556,11 +1569,26 @@ def _installKeyCommands(handle: Callable[[str], None]) -> Callable[[], None]:
         except OSError:
             pass
         finally:
-            with contextlib.suppress(Exception):
-                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            restore()
 
     threading.Thread(target=loop, name="ruo-keys", daemon=True).start()
-    return stop.set
+    # Ctrl+C, window close or SIGTERM (from a relaunch) must never leave the
+    # user's terminal in cbreak mode.
+    atexit.register(restore)
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def onTerminate(signum: int, frame: Any) -> None:
+        restore()
+        if previous is signal.SIG_IGN:
+            return
+        if callable(previous):
+            previous(signum, frame)
+            return
+        raise SystemExit(128 + signum)
+
+    with contextlib.suppress(ValueError, OSError):
+        signal.signal(signal.SIGTERM, onTerminate)
+    return restore
 
 
 def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
