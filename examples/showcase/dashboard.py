@@ -4,7 +4,7 @@ Showcases: components with state, hover/focus, text inputs, tabs, page
 navigation, grid layout, absolute positioning, progress bars and filtering.
 """
 
-from ruo import Text, TextInput, View, useState, Style
+from ruo import Text, Input, View, useState, Style
 from ruo.svg import bell, chart, dollar, folder, gear, home, layers, plus, search, users
 
 LIGHT_THEME = {
@@ -543,7 +543,7 @@ def SearchField(query, onQueryChange, focused, onFocus):
             }}
         >
             <search size={15} color={MUTED} />
-            <TextInput
+            <Input
                 value={query}
                 placeholder="Search..."
                 onChange={onQueryChange}
@@ -790,7 +790,7 @@ def FormField(label, value, placeholder, onChange):
                     "backgroundColor": BG,
                 }}
             >
-                <TextInput
+                <Input
                     value={value}
                     placeholder={placeholder}
                     onChange={onChange}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import skia
 
@@ -285,6 +287,35 @@ def test_scroll_timeline_drives_animation_progress() -> None:
     assert backend.hasAnimations() is False
 
 
+def test_named_scroll_timeline_is_wired_from_the_stylesheet() -> None:
+    from ruo import Root, View
+    from ruo.css import stylesheetFromCss
+    from ruo.layout import Size
+
+    sheet = stylesheetFromCss(
+        """
+        @scroll-timeline --progress { source: selector(#scroller); orientation: block; }
+        @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+        .animated { animation: fade 1s linear; animation-timeline: --progress; }
+        """
+    )
+    backend = SkiaBackend()
+    containerNode = backend.createInstance("View", {"style": Style(width=100, height=100)})
+    root = Root(backend, containerNode, size=Size(100, 100), styles=sheet)
+    root.render(
+        View(
+            id="scroller",
+            style=Style(width=100, height=100, overflowY="scroll"),
+            children=[View(className="animated", style=Style(width=100, height=300))],
+        )
+    )
+    scroller = containerNode.children[0]
+    animated = scroller.children[0]
+    assert animated.props["style"].animationTimeline == "scroll(y:scroller)"
+    scroller.scrollY = 100
+    assert backend._style(animated).opacity == pytest.approx(0.5)
+
+
 def test_offset_path_and_distance_transform() -> None:
     from ruo_skia import _offsetTransform
 
@@ -310,6 +341,102 @@ def test_offset_path_and_distance_transform() -> None:
     assert circle is not None
     assert circle[0] == pytest.approx(40)
     assert circle[1] == pytest.approx(50)
+
+
+def test_render_pdf_honours_page_size_and_margins() -> None:
+    from ruo import Root, Text, View
+    from ruo.css import resolvePageStyle, stylesheetFromCss
+    from ruo.layout import Size
+    from ruo_skia import _pageMargins, _pageSize
+
+    sheet = stylesheetFromCss("@page { size: A4 landscape; margin: 10mm; }")
+    page = resolvePageStyle(sheet)
+    width, height = _pageSize(page.get("size"), 200, 100)
+    assert (round(width), round(height)) == (842, 595)
+    top, right, bottom, left = _pageMargins(page.get("margin"))
+    assert round(left) == round(right) == round(top) == round(bottom)
+
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {"style": Style(width=200, height=100)})
+    root = Root(backend, rootNode, size=Size(200, 100))
+    root.render(
+        View(
+            style=Style(width=200, height=100, backgroundColor="#FFFFFF"),
+            children=[Text(children=["PDF"], style=Style(fontSize=20))],
+        )
+    )
+    pdf = backend.renderPdf(rootNode, 200, 100, page)
+    assert pdf.startswith(b"%PDF")
+    assert len(pdf) > 500
+
+
+def _textNode(backend: SkiaBackend, text: str, **props: Any) -> Any:
+    node = backend.createInstance(
+        "Text", {"style": Style(width=200, height=40, fontSize=10), **props}
+    )
+    node.frame = Frame(0, 0, 200, 40)
+    child = backend.createText(text)
+    backend.appendChild(node, child)
+    return node
+
+
+def test_text_index_at_maps_points_to_characters() -> None:
+    backend = SkiaBackend()
+    node = _textNode(backend, "hello world")
+    font = backend._font(Style(fontSize=10))
+    x = font.measureText("he")
+    assert backend._textIndexAt(node, x + 0.5, 5) == 2
+    assert backend._textIndexAt(node, 0, 5) == 0
+
+
+def test_text_selection_highlight_is_painted() -> None:
+    backend = SkiaBackend()
+
+    def render(selected: bool) -> bytes:
+        node = _textNode(backend, "hello world")
+        if selected:
+            node.props["_selectionAnchor"] = 0
+            node.props["_selectionFocus"] = 5
+        surface = skia.Surface(200, 40)
+        canvas = surface.getCanvas()
+        canvas.clear(skia.ColorWHITE)
+        backend._drawNode(canvas, node)
+        return bytes(surface.makeImageSnapshot().encodeToData())
+
+    assert render(False) != render(True)
+
+
+def test_unicode_range_parsing_and_per_character_fonts() -> None:
+    from pathlib import Path
+
+    from ruo.css import stylesheetFromCss
+    from ruo_skia import _unicodeRanges
+
+    assert _unicodeRanges("U+0000-00FF, U+4??") == ((0, 0xFF), (0x400, 0x4FF))
+    assert _unicodeRanges(None) == ((0, 0x10FFFF),)
+
+    fontDirectory = Path("/usr/share/fonts/truetype/liberation")
+    serif = fontDirectory / "LiberationSerif-Regular.ttf"
+    sans = fontDirectory / "LiberationSans-Regular.ttf"
+    if not serif.is_file() or not sans.is_file():
+        return
+    sheet = stylesheetFromCss(
+        f"""
+        @font-face {{ font-family: "Probe"; src: url({serif}); unicode-range: U+0000-007F; }}
+        @font-face {{ font-family: "Probe"; src: url({sans}); unicode-range: U+0080-FFFF; }}
+        """
+    )
+    backend = SkiaBackend()
+    for face in sheet.fontFaces:
+        descriptors = face.descriptors
+        backend.defineFontFace(
+            str(descriptors["font-family"]), str(descriptors["src"]), descriptors
+        )
+    latin = backend._fontForChar(Style(fontFamily="Probe"), "A")
+    accented = backend._fontForChar(Style(fontFamily="Probe"), "é")
+    assert latin.getTypeface().getFamilyName() != accented.getTypeface().getFamilyName()
+    fallback = backend._fontForChar(Style(fontFamily="Probe"), "\u2603")
+    assert fallback is not None
 
 
 def test_border_image_shorthand_is_parsed() -> None:

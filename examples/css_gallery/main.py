@@ -7,7 +7,7 @@ Run it with:
 
 from __future__ import annotations
 
-from ruo import Element, Text, TextInput, View, useState
+from ruo import Element, Text, Input, View, useState
 from ruo.element import el
 from ruo.style import Style
 from ruo_skia import run
@@ -70,12 +70,12 @@ def AnimatedButton(label: str) -> Element:
     )
 
 
-def TextInputDemo() -> Element:
+def InputDemo() -> Element:
     value, setValue = useState("")
     return View(
         style=Style(gap=6),
         children=[
-            TextInput(
+            Input(
                 placeholder="type here (caret, accents, arrows...)",
                 value=value,
                 onChange=setValue,
@@ -391,7 +391,7 @@ def Gallery() -> Element:
                 style=SECTION,
                 children=[
                     Text(children=["Input & transitions"], style=TITLE),
-                    View(style=CARD, children=[el(TextInputDemo)]),
+                    View(style=CARD, children=[el(InputDemo)]),
                     View(
                         style=ROW,
                         children=[el(Chip, label="hover me"), el(AnimatedButton, label="press me")],

@@ -6,14 +6,23 @@ import hashlib
 import itertools
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ruo.css import STYLE_ALIASES, STYLE_FIELDS, Keyframe, Keyframes
 from ruo.element import Element
 from ruo.style import Style, replaceStyle
 
-__all__ = ["MotionConfig", "expandAnimate", "m", "motion", "motionComponent"]
+__all__ = [
+    "AnimationControls",
+    "LazyMotion",
+    "MotionConfig",
+    "MotionValue",
+    "expandAnimate",
+    "m",
+    "motion",
+    "motionComponent",
+]
 
 GeneratedKeyframes = list[tuple[str, Keyframes]]
 Scalar = str | int | float
@@ -378,6 +387,11 @@ def _springSeries(
     return output
 
 
+def springSeries(start: float, end: float, config: Mapping[str, Any] | None = None) -> list[float]:
+    """Sample a spring from *start* to *end* for imperative motion values."""
+    return _springSeries(start, end, config or {})
+
+
 def _springKeyframes(
     prop: str, start: float, end: float, transition: Mapping[str, Any]
 ) -> Keyframes:
@@ -486,6 +500,9 @@ def expandAnimate(
     configTransition = result.pop("_motionConfigTransition", None)
     configReduced = result.pop("_motionConfigReduced", None)
     rawAnimate = result.pop("animate", None)
+    if isinstance(rawAnimate, AnimationControls):
+        rawAnimate = rawAnimate.current
+    rawExit = result.pop("exit", None)
     rawInitial = result.pop("initial", None)
     rawVariants = result.pop("variants", None)
     transition = _motionTransition(result)
@@ -494,7 +511,9 @@ def expandAnimate(
     if configReduced is not None:
         reducedMotion = bool(configReduced)
     if rawAnimate is None:
-        return result, []
+        if rawExit is None:
+            return result, []
+        rawAnimate = {}
 
     variants = rawVariants if isinstance(rawVariants, Mapping) else {}
     variantTransition: dict[str, Any] = {}
@@ -506,7 +525,7 @@ def expandAnimate(
         transition = {**variantTransition, **transition}
     if not isinstance(rawAnimate, Mapping):
         raise ValueError("animate must be a mapping, variant name, or list of variant names")
-    if rawAnimate == {}:
+    if rawAnimate == {} and rawExit is None:
         return result, []
 
     initialMapping: Mapping[str, Any] = {}
@@ -651,6 +670,15 @@ def expandAnimate(
         if interaction:
             result[propName] = replaceStyle(baseStyle, **interaction)
 
+    exitGenerated: GeneratedKeyframes = []
+    if not reducedMotion and keyframesSupported and rawExit is not None:
+        exitStyle, exitGenerated = _exitExpansion(
+            rawExit, outputStyle, baseStyle, variants, transition, currentStyle
+        )
+        if exitStyle is not None:
+            result["_exitStyle"] = exitStyle
+            result["_exitDuration"] = _duration(transition)
+
     if reducedMotion or not keyframesSupported or not targets:
         return result, []
 
@@ -723,6 +751,7 @@ def expandAnimate(
             result["style"] = {**outputStyle, "animation": animationValue}
         else:
             result["style"] = {**outputStyle, "animation": animationValue}
+    generated.extend(exitGenerated)
     return result, generated
 
 
@@ -745,6 +774,90 @@ m = motion
 def motionComponent(component: Any) -> Any:
     """Return *component*; custom components must accept and forward motion props."""
     return component
+
+
+class MotionValue[T]:
+    """A subscribable value that does not re-render on its own."""
+
+    __slots__ = ("_destroyed", "_listeners", "_value")
+
+    def __init__(self, value: T) -> None:
+        self._value = value
+        self._listeners: list[Callable[[T], None]] = []
+        self._destroyed = False
+
+    @property
+    def value(self) -> T:
+        return self._value
+
+    def get(self) -> T:
+        return self._value
+
+    def set(self, value: T) -> None:
+        if self._destroyed or value == self._value:
+            return
+        self._value = value
+        for listener in list(self._listeners):
+            listener(value)
+
+    def update(self, updater: Callable[[T], T]) -> None:
+        self.set(updater(self._value))
+
+    def subscribe(self, listener: Callable[[T], None]) -> Callable[[], None]:
+        if self._destroyed:
+            return lambda: None
+        self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def on(self, event: str, listener: Callable[[T], None]) -> Callable[[], None]:
+        return self.subscribe(listener) if event == "change" else (lambda: None)
+
+    def destroy(self) -> None:
+        self._listeners.clear()
+        self._destroyed = True
+
+    def __repr__(self) -> str:
+        return f"MotionValue({self._value!r})"
+
+
+class AnimationControls:
+    """Imperative controller for ``animate={controls}``."""
+
+    def __init__(self) -> None:
+        self.current: Mapping[str, Any] | str = {}
+        self._listeners: list[Callable[[], None]] = []
+
+    def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def start(self, definition: Mapping[str, Any] | str) -> None:
+        self.current = definition
+        for listener in list(self._listeners):
+            listener()
+
+    def set(self, definition: Mapping[str, Any] | str) -> None:
+        self.start(definition)
+
+    def stop(self) -> None:
+        self.current = {}
+        for listener in list(self._listeners):
+            listener()
+
+
+def LazyMotion(children: Any = (), **_props: Any) -> Any:
+    """Compatibility wrapper: motion features are always available here."""
+    return children
 
 
 def _withMotionConfig(value: Any, transition: Any, reducedMotion: Any) -> Any:
@@ -775,3 +888,32 @@ def MotionConfig(
         dict(transition) if isinstance(transition, Mapping) else transition,
         reducedMotion,
     )
+
+
+def _exitExpansion(
+    rawExit: Any,
+    outputStyle: Any,
+    baseStyle: Style,
+    variants: Mapping[str, Any],
+    transition: Mapping[str, Any],
+    currentStyle: Style | None,
+) -> tuple[Style | None, GeneratedKeyframes]:
+    """Style and keyframes of an ``exit`` prop, starting from the current look."""
+    if isinstance(rawExit, str) or (
+        _isKeyframeArray(rawExit) and all(isinstance(item, str) for item in rawExit)
+    ):
+        mapping, _ = _resolveVariant(rawExit, variants)
+    elif isinstance(rawExit, Mapping):
+        mapping = dict(rawExit)
+    else:
+        raise ValueError("exit must be a mapping or a variant name")
+    if not mapping:
+        return None, []
+    exitProps, exitKeyframes = expandAnimate(
+        {"animate": mapping, "style": outputStyle, "transition": dict(transition)},
+        currentStyle=currentStyle or baseStyle,
+        mounted=False,
+        keyframesSupported=True,
+    )
+    style = exitProps.get("style")
+    return (style if isinstance(style, Style) else None), exitKeyframes

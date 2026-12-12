@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Element, Image, Root, Style, TextInput, View, component
+from ruo import Element, Image, Input, Root, Style, View, component
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
@@ -45,6 +45,7 @@ from ruo_skia import (
     _stickyOffset,
     _svgIntrinsicSize,
     _textLines,
+    _textSelectable,
     _tiledStops,
     _topScope,
     _transformMatrix,
@@ -59,6 +60,8 @@ from ruo_skia.gsk import (
     _byteToChar,
     _charToByte,
     _clipboardText,
+    _colorSchemeOf,
+    _defaultTextColor,
     _editInput,
     _ensureDesktopEntry,
     _focusOrder,
@@ -79,7 +82,6 @@ from ruo_skia.gsk import (
     _selectionRects,
     _shellElement,
     _streamChunks,
-    _textSelectable,
     _wordRange,
 )
 
@@ -740,7 +742,7 @@ def test_focus_helpers() -> None:
     backend = SkiaBackend()
     root = backend.createInstance("View", {})
     panel = backend.createInstance("View", {"_focusScope": True})
-    field = backend.createInstance("TextInput", {})
+    field = backend.createInstance("Input", {})
     button = backend.createInstance("Button", {"onPress": lambda: None})
     hidden = backend.createInstance(
         "Button", {"onPress": lambda: None, "style": Style(display="none")}
@@ -758,7 +760,7 @@ def test_focus_helpers() -> None:
 def test_focus_order_honors_tab_index() -> None:
     backend = SkiaBackend()
     root = backend.createInstance("View", {})
-    field = backend.createInstance("TextInput", {})
+    field = backend.createInstance("Input", {})
     second = backend.createInstance("View", {"tabIndex": 2, "onPress": lambda: None})
     first = backend.createInstance("View", {"tabIndex": 1, "onPress": lambda: None})
     disabled = backend.createInstance("View", {"onPress": lambda: None, "disabled": True})
@@ -772,10 +774,10 @@ def test_focus_order_honors_tab_index() -> None:
 
 def test_text_input_types_and_masking() -> None:
     backend = SkiaBackend()
-    text = backend.createInstance("TextInput", {})
-    password = backend.createInstance("TextInput", {"type": "password"})
-    multiline = backend.createInstance("TextInput", {"type": "multiline"})
-    unknown = backend.createInstance("TextInput", {"type": "wat"})
+    text = backend.createInstance("Input", {})
+    password = backend.createInstance("Input", {"type": "password"})
+    multiline = backend.createInstance("Input", {"type": "multiline"})
+    unknown = backend.createInstance("Input", {"type": "wat"})
 
     assert _inputType(text) == "text"
     assert _inputType(unknown) == "text"
@@ -1234,7 +1236,7 @@ def test_corner_shape_changes_skia_png_output() -> None:
     assert png("round") == png("round")
 
 
-def _renderTextInput(
+def _renderInput(
     anchor: int,
     caret: int,
     value: str = "abcdef",
@@ -1247,7 +1249,7 @@ def _renderTextInput(
         View(
             style=Style(width=200, height=60, backgroundColor="#111111", padding=10),
             children=[
-                TextInput(
+                Input(
                     value=value,
                     style=Style(
                         width=width,
@@ -1272,21 +1274,19 @@ def _renderTextInput(
 
 
 def test_text_input_selection_changes_pixels() -> None:
-    assert _renderTextInput(3, 3) != _renderTextInput(0, 3)
+    assert _renderInput(3, 3) != _renderInput(0, 3)
 
 
 def test_text_input_scrolls_to_keep_caret_visible() -> None:
     value = "a very long value that does not fit in the input"
-    assert _renderTextInput(0, 0, value, width=80) != _renderTextInput(
-        0, len(value), value, width=80
-    )
+    assert _renderInput(0, 0, value, width=80) != _renderInput(0, len(value), value, width=80)
 
 
 def test_text_input_index_at_cairo_coordinates() -> None:
     import cairo
 
     backend = SkiaBackend()
-    node = backend.createInstance("TextInput", {"value": "abcdef"})
+    node = backend.createInstance("Input", {"value": "abcdef"})
     ctx = backend._measureContext()
     assert ctx is not None
     style = Style(fontSize=14)
@@ -1502,7 +1502,7 @@ def test_text_lines_white_space_variants() -> None:
 def test_edit_input_behaves_like_an_html_field() -> None:
     backend = SkiaBackend()
     changes: list[str] = []
-    node = backend.createInstance("TextInput", {"value": "hello", "onChange": changes.append})
+    node = backend.createInstance("Input", {"value": "hello", "onChange": changes.append})
 
     def edit(
         keyval: int, shift: bool = False, shortcut: bool = False, text: str = "", **kwargs: Any
@@ -1698,3 +1698,23 @@ def test_desktop_entry_is_written_for_development_icons(
     assert "Name=Dashboard" in content
     # Idempotent: an unchanged entry is left alone.
     assert _ensureDesktopEntry("dev.ruo.gsk", icon, "Dashboard") == path
+
+
+def test_default_text_color_follows_the_background() -> None:
+    assert _defaultTextColor("#FFFFFF") == "#09090B"
+    assert _defaultTextColor("white") == "#09090B"
+    assert _defaultTextColor("#09090B") == "#FAFAFA"
+    assert _defaultTextColor(None) == "#FAFAFA"
+    assert _defaultTextColor("not-a-color") == "#FAFAFA"
+
+
+def test_color_scheme_is_found_in_the_tree() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    child = backend.createInstance("View", {"style": Style(colorScheme="dark")})
+    nested = backend.createInstance("View", {})
+    backend.appendChild(root, nested)
+    backend.appendChild(nested, child)
+
+    assert _colorSchemeOf(root) == "dark"
+    assert _colorSchemeOf(backend.createInstance("View", {})) is None

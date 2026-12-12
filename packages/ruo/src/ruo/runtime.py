@@ -8,6 +8,7 @@ import functools
 import inspect
 import operator
 import re
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -28,7 +29,12 @@ from ruo.css import (
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
-from ruo.motion import expandAnimate
+from ruo.motion import (
+    AnimationControls,
+    MotionValue,
+    expandAnimate,
+    springSeries,
+)
 from ruo.style import (
     DEFAULT_THEME,
     FIT_CONTENT,
@@ -40,24 +46,33 @@ from ruo.style import (
 )
 
 __all__ = [
+    "AnimatePresence",
     "Context",
+    "LayoutGroup",
     "Ref",
+    "Reorder",
     "Root",
+    "ScrollValues",
     "Signal",
     "Store",
     "createContext",
     "createSignal",
     "createStore",
     "shallowEqual",
+    "useAnimation",
     "useCallback",
     "useContext",
     "useEffect",
     "useMemo",
+    "useMotionValue",
     "useReducedMotion",
     "useRef",
+    "useScroll",
     "useSignal",
+    "useSpring",
     "useState",
     "useStore",
+    "useTransform",
 ]
 
 _MAX_PASSES = 50
@@ -169,8 +184,11 @@ class ComponentInstance:
     hookIndex: int = 0
     mounted: list[Instance] = field(default_factory=list)
     contexts: dict[Context[Any], Any] = field(default_factory=dict)
-    parent: ComponentInstance | None = None
+    # Weak: instances are owned top-down through ``mounted``, so the upward
+    # link must not create a cycle.
+    _parent: weakref.ReferenceType[ComponentInstance] | None = None
     matchNode: MatchNode | None = None
+    motionProps: dict[str, Any] = field(default_factory=dict)
     suspensePendingIds: set[int] = field(default_factory=set)
     suspenseBoundaries: list[ComponentInstance] = field(default_factory=list)
     suspenseFallbackMounted: list[Instance] = field(default_factory=list)
@@ -183,6 +201,14 @@ class ComponentInstance:
     alive: bool = True
     generation: int = 0
 
+    @property
+    def parent(self) -> ComponentInstance | None:
+        return self._parent() if self._parent is not None else None
+
+    @parent.setter
+    def parent(self, value: ComponentInstance | None) -> None:
+        self._parent = weakref.ref(value) if value is not None else None
+
 
 @dataclass
 class HostInstance:
@@ -194,6 +220,7 @@ class HostInstance:
     parent: Any
     key: str | int | None
     mounted: list[Instance] = field(default_factory=list)
+    exiting: bool = False
 
 
 @dataclass
@@ -291,7 +318,53 @@ class _StoreHook:
     subscription: _StoreSubscription
 
 
-_Hook = _StateHook | _EffectHook | _SignalHook | _MemoHook | _RefHook | _StoreHook
+@dataclass
+class _MotionValueHook:
+    value: MotionValue[Any]
+
+
+@dataclass
+class _DerivedMotionHook:
+    inputs: tuple[MotionValue[Any], ...]
+    transformer: Callable[..., Any]
+    output: MotionValue[Any]
+    unsubscribe: Callable[[], None]
+
+
+@dataclass
+class _AnimationHook:
+    controls: AnimationControls
+    unsubscribe: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class ScrollValues:
+    """Document scroll offsets and their 0..1 progress, as motion values."""
+
+    scrollX: MotionValue[float]
+    scrollY: MotionValue[float]
+    scrollXProgress: MotionValue[float]
+    scrollYProgress: MotionValue[float]
+
+
+@dataclass
+class _ScrollHook:
+    values: ScrollValues
+    unsubscribe: Callable[[], None]
+
+
+_Hook = (
+    _StateHook
+    | _EffectHook
+    | _SignalHook
+    | _MemoHook
+    | _RefHook
+    | _StoreHook
+    | _MotionValueHook
+    | _DerivedMotionHook
+    | _AnimationHook
+    | _ScrollHook
+)
 
 
 def createStore[T](state: T) -> Store[T]:
@@ -378,6 +451,9 @@ def useState(initial: Any) -> tuple[Any, Callable[[Any], None]]:
 
 
 def _setState(instance: ComponentInstance, index: int, value: Any) -> None:
+    if not instance.alive or index >= len(instance.hooks):
+        # The component was unmounted: its state no longer exists.
+        return
     hook = instance.hooks[index]
     if not isinstance(hook, _StateHook):
         raise RuntimeError("hook order changed between renders")
@@ -504,6 +580,186 @@ def useStore[T, S](
     subscription.equal = cast(Callable[[Any, Any], bool], equals)
     subscription.selected = selected
     return selected
+
+
+def _motionInputs(value: Any) -> tuple[MotionValue[Any], ...]:
+    if isinstance(value, MotionValue):
+        return (value,)
+    if isinstance(value, (list, tuple)) and all(isinstance(item, MotionValue) for item in value):
+        return tuple(value)
+    raise TypeError("expected a MotionValue or a list of MotionValues")
+
+
+def _subscribeInputs(
+    inputs: tuple[MotionValue[Any], ...],
+    transformer: Callable[..., Any],
+    output: MotionValue[Any],
+) -> Callable[[], None]:
+    def apply(*_args: Any) -> None:
+        output.set(transformer(*[item.get() for item in inputs]))
+
+    unsubscribes = [item.subscribe(apply) for item in inputs]
+
+    def unsubscribe() -> None:
+        for item in unsubscribes:
+            item()
+
+    return unsubscribe
+
+
+def useMotionValue[T](initial: T) -> MotionValue[T]:
+    """Return a persistent motion value."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        instance.hooks.append(_MotionValueHook(MotionValue(initial)))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _MotionValueHook):
+        raise RuntimeError("hook order changed between renders")
+    return cast(MotionValue[T], hook.value)
+
+
+def useTransform[T, S](
+    value: MotionValue[T] | tuple[MotionValue[Any], ...] | list[MotionValue[Any]],
+    transformer: Callable[..., S],
+) -> MotionValue[S]:
+    """Derive a motion value from one or several motion values."""
+    inputs = _motionInputs(value)
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        output = MotionValue(transformer(*[item.get() for item in inputs]))
+        newHook = _DerivedMotionHook(
+            inputs, transformer, output, _subscribeInputs(inputs, transformer, output)
+        )
+        instance.hooks.append(newHook)
+        return output
+    hook = instance.hooks[index]
+    if not isinstance(hook, _DerivedMotionHook):
+        raise RuntimeError("hook order changed between renders")
+    if hook.inputs != inputs or hook.transformer is not transformer:
+        hook.unsubscribe()
+        hook.inputs = inputs
+        hook.transformer = transformer
+        hook.unsubscribe = _subscribeInputs(inputs, transformer, hook.output)
+        hook.output.set(transformer(*[item.get() for item in inputs]))
+    return cast(MotionValue[S], hook.output)
+
+
+def useSpring(value: MotionValue[Any], config: Mapping[str, Any] | None = None) -> MotionValue[Any]:
+    """Follow *value* with a sampled spring, re-rendering the component."""
+    source = _motionInputs(value)[0]
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        output: MotionValue[Any] = MotionValue(source.get())
+
+        def onSourceChange(_newValue: Any) -> None:
+            start = float(output.get())
+            series = springSeries(start, float(source.get()), config or {})
+            steps = iter(series[1:])
+
+            def tick() -> None:
+                if not instance.alive:
+                    return
+                try:
+                    nextValue = next(steps)
+                except StopIteration:
+                    return
+                output.set(nextValue)
+                if instance.root.post is not None:
+                    instance.root.post(tick)
+
+            if instance.root.post is not None:
+                instance.root.post(tick)
+            else:
+                with instance.root.batch():
+                    for nextValue in steps:
+                        output.set(nextValue)
+
+        output.subscribe(
+            lambda _value: instance.root.scheduleUpdate(instance) if instance.alive else None
+        )
+        instance.hooks.append(
+            _DerivedMotionHook((source,), onSourceChange, output, source.subscribe(onSourceChange))
+        )
+        return output
+    hook = instance.hooks[index]
+    if not isinstance(hook, _DerivedMotionHook):
+        raise RuntimeError("hook order changed between renders")
+    if hook.inputs != (source,):
+        hook.unsubscribe()
+        hook.inputs = (source,)
+        hook.unsubscribe = source.subscribe(hook.transformer)
+    return hook.output
+
+
+def useScroll() -> ScrollValues:
+    """Document scroll offsets and progress, kept up to date by the backend."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+
+    def progress(value: float, maximum: float) -> float:
+        return min(max(value / maximum, 0.0), 1.0) if maximum > 0 else 0.0
+
+    def maximumX() -> float:
+        return max(instance.root.contentSize.width - instance.root.size.width, 0.0)
+
+    def maximumY() -> float:
+        return max(instance.root.contentSize.height - instance.root.size.height, 0.0)
+
+    if index == len(instance.hooks):
+        scrollX = MotionValue(instance.root.scrollX)
+        scrollY = MotionValue(instance.root.scrollY)
+        progressX = MotionValue(progress(instance.root.scrollX, maximumX()))
+        progressY = MotionValue(progress(instance.root.scrollY, maximumY()))
+
+        def onScroll(x: float, y: float) -> None:
+            scrollX.set(x)
+            scrollY.set(y)
+            progressX.set(progress(x, maximumX()))
+            progressY.set(progress(y, maximumY()))
+
+        def rerender(_value: float) -> None:
+            if instance.alive:
+                instance.root.scheduleUpdate(instance)
+
+        unsubscribeScroll = instance.root.subscribeScroll(onScroll)
+        unsubscribeX = scrollX.subscribe(rerender)
+        unsubscribeY = scrollY.subscribe(rerender)
+
+        def unsubscribe() -> None:
+            unsubscribeScroll()
+            unsubscribeX()
+            unsubscribeY()
+
+        values = ScrollValues(scrollX, scrollY, progressX, progressY)
+        instance.hooks.append(_ScrollHook(values, unsubscribe))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _ScrollHook):
+        raise RuntimeError("hook order changed between renders")
+    return hook.values
+
+
+def useAnimation() -> AnimationControls:
+    """Return controls whose ``start`` re-renders the component."""
+    instance = _requireComponent()
+    index = instance.hookIndex
+    instance.hookIndex += 1
+    if index == len(instance.hooks):
+        controls = AnimationControls()
+        unsubscribe = controls.subscribe(
+            lambda: instance.root.scheduleUpdate(instance) if instance.alive else None
+        )
+        instance.hooks.append(_AnimationHook(controls, unsubscribe))
+    hook = instance.hooks[index]
+    if not isinstance(hook, _AnimationHook):
+        raise RuntimeError("hook order changed between renders")
+    return hook.controls
 
 
 # -- error boundary ---------------------------------------------------------
@@ -662,6 +918,24 @@ def _renderSuspense(children: Any = (), **_props: Any) -> Any:
 
 Suspense = Component(_renderSuspense)
 SuspenseList = Suspense
+
+
+def _renderPassThrough(children: Any = (), **_props: Any) -> Any:
+    return children
+
+
+AnimatePresence = Component(_renderPassThrough)
+LayoutGroup = Component(_renderPassThrough)
+
+
+class _ReorderNamespace:
+    """Compatibility namespace; drag reordering is not implemented."""
+
+    Group = Component(_renderPassThrough)
+    Item = Component(_renderPassThrough)
+
+
+Reorder = _ReorderNamespace()
 
 
 def _isSuspenseComponent(componentType: Any) -> bool:
@@ -885,12 +1159,54 @@ class Root:
         # backend's event loop (e.g. GLib.idle_add). Used by async components.
         self.post: Callable[[Callable[[], None]], None] | None = None
         self._updateScheduled = False
+        self.scrollX = 0.0
+        self.scrollY = 0.0
+        self._scrollListeners: list[Callable[[float, float], None]] = []
+        self._timers: list[Any] = []
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
         self.size = size
         if self._element is not None:
             self.scheduleUpdate()
+
+    def after(self, delay: float, callback: Callable[[], None]) -> None:
+        """Run *callback* after *delay* seconds on the UI thread when possible."""
+        if delay <= 0:
+            callback()
+            return
+        import threading
+
+        def run() -> None:
+            if self.post is not None:
+                self.post(callback)
+            else:
+                callback()
+
+        timer = threading.Timer(delay, run)
+        timer.daemon = True
+        self._timers = [item for item in self._timers if item.is_alive()]
+        self._timers.append(timer)
+        timer.start()
+
+    def setScroll(self, x: float, y: float) -> None:
+        """Record the document scroll offset reported by a backend."""
+        if x == self.scrollX and y == self.scrollY:
+            return
+        self.scrollX = x
+        self.scrollY = y
+        for listener in list(self._scrollListeners):
+            listener(x, y)
+
+    def subscribeScroll(self, listener: Callable[[float, float], None]) -> Callable[[], None]:
+        """Call *listener* with ``(x, y)`` whenever the document scrolls."""
+        self._scrollListeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._scrollListeners:
+                self._scrollListeners.remove(listener)
+
+        return unsubscribe
 
     def render(self, element: Element | str) -> None:
         """Mount or update the root element."""
@@ -1126,6 +1442,47 @@ class Root:
 # -- reconciliation ---------------------------------------------------------
 
 
+_MOTION_PROP_NAMES = (
+    "animate",
+    "initial",
+    "transition",
+    "motionTransition",
+    "variants",
+    "whileHover",
+    "whileTap",
+    "whileFocus",
+    "whileDrag",
+    "exit",
+)
+
+
+def _acceptedMotionProps(function: Callable[..., Any]) -> set[str]:
+    """Motion props the component explicitly declares (or all with ``**kwargs``)."""
+    try:
+        params = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return set(_MOTION_PROP_NAMES)
+    if any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()):
+        return set(_MOTION_PROP_NAMES)
+    return {name for name in _MOTION_PROP_NAMES if name in params}
+
+
+def _withDefaultMotion(value: Any, motionProps: Mapping[str, Any]) -> Any:
+    """Apply motion props to a component's output unless it already set them."""
+    if isinstance(value, Element):
+        merged = dict(value.props)
+        for name, propValue in motionProps.items():
+            merged.setdefault(name, propValue)
+        if merged == dict(value.props):
+            return value
+        cloned = Element(value.type, merged, value.children)
+        object.__setattr__(cloned, "key", value.key)
+        return cloned
+    if isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
+        return [_withDefaultMotion(item, motionProps) for item in value]
+    return value
+
+
 def _applyAnimate(
     element: Element,
     root: Root,
@@ -1134,7 +1491,11 @@ def _applyAnimate(
     mounted: bool,
 ) -> Element:
     """Expand the opt-in ``animate`` prop and register generated keyframes."""
-    if element.props.get("animate") is None and "initial" not in element.props:
+    if (
+        element.props.get("animate") is None
+        and "initial" not in element.props
+        and "exit" not in element.props
+    ):
         return element
     defineKeyframes = getattr(root.host, "defineKeyframes", None)
     currentStyle: Style | None = None
@@ -1796,6 +2157,53 @@ def _hostProps(
     elif parentStyle is not None:
         props["style"] = _inheritStyle(Style(), parentStyle)
 
+    finalStyle = props.get("style")
+    if (
+        styles is not None
+        and isinstance(finalStyle, Style)
+        and isinstance(finalStyle.positionTryFallbacks, str)
+    ):
+        fallbackNames = re.findall(r"--[\w-]+", finalStyle.positionTryFallbacks)
+        resolvedFallbacks = tuple(
+            candidate
+            for name in fallbackNames
+            if name in styles.positionTries
+            and (candidate := styleFromMapping(dict(styles.positionTries[name].declarations)))
+            is not None
+        )
+        if resolvedFallbacks:
+            props["style"] = replaceStyle(finalStyle, positionTryStyles=resolvedFallbacks)
+
+    finalStyle = props.get("style")
+    if (
+        styles is not None
+        and isinstance(finalStyle, Style)
+        and isinstance(finalStyle.animationTimeline, str)
+        and finalStyle.animationTimeline.strip().startswith("--")
+    ):
+        timelineName = finalStyle.animationTimeline.strip()
+        timeline = styles.scrollTimelines.get(timelineName) or styles.viewTimelines.get(
+            timelineName
+        )
+        if timeline is not None:
+            descriptors = timeline.descriptors
+            orientation = str(descriptors.get("orientation", "block")).lower()
+            axis = "x" if orientation in ("inline", "horizontal", "x") else "y"
+            source = str(descriptors.get("source", ""))
+            sourceMatch = re.search(r"selector\(\s*#([\w-]+)\s*\)", source)
+            suffix = f":{sourceMatch.group(1)}" if sourceMatch else ""
+            function = "view" if timeline.kind == "view" else "scroll"
+            changes: dict[str, Any] = {"animationTimeline": f"{function}({axis}{suffix})"}
+            offsets = descriptors.get("scroll-offsets") or descriptors.get("range")
+            if isinstance(offsets, str) and not (
+                finalStyle.animationRangeStart or finalStyle.animationRangeEnd
+            ):
+                parts = offsets.split()
+                if parts:
+                    changes["animationRangeStart"] = parts[0]
+                    changes["animationRangeEnd"] = parts[1] if len(parts) > 1 else "100%"
+            props["style"] = replaceStyle(finalStyle, **changes)
+
     if startingStyle is not None and startingStyle is not emptyStyle():
         inheritedStarting = _inheritStyle(startingStyle, parentStyle)
         if inheritedStarting != props.get("style"):
@@ -1874,10 +2282,33 @@ def _unmount(instance: Instance, root: Root) -> None:
                 hook.cleanup = None
             elif isinstance(hook, _StoreHook):
                 hook.store._unsubscribe(hook.subscription)
+            elif isinstance(hook, _MotionValueHook):
+                hook.value.destroy()
+            elif isinstance(hook, _DerivedMotionHook):
+                hook.unsubscribe()
+                hook.output.destroy()
+            elif isinstance(hook, (_AnimationHook, _ScrollHook)):
+                hook.unsubscribe()
+        # Drop the hook state so the component's closures can be collected.
+        instance.hooks = []
         return
     if isinstance(instance, HostInstance):
-        for child in instance.mounted:
+        exitStyle = instance.props.get("_exitStyle")
+        if isinstance(exitStyle, Style) and not instance.exiting:
+            # Keep the node mounted for its exit animation, then remove it.
+            instance.exiting = True
+            updated = {**instance.props, "style": exitStyle}
+            root.host.updateInstance(instance.node, updated, instance.props)
+            instance.props = updated
+            rawDuration = updated.get("_exitDuration", 0.2)
+            duration = (
+                max(float(rawDuration), 0.0) if isinstance(rawDuration, (int, float)) else 0.2
+            )
+            root.after(duration, lambda: _unmount(instance, root))
+            return
+        for child in list(instance.mounted):
             _unmount(child, root)
+        instance.mounted = []
     _removeChildSafe(root, instance.parent, instance.node)
 
 
@@ -2032,9 +2463,9 @@ def _mountComponent(
         parentNode,
         parentKind,
         element.key,
-        parent=_currentOwner,
         matchNode=matchNode,
     )
+    instance.parent = _currentOwner
     _renderComponent(instance, _contextStack)
     return instance
 
@@ -2074,6 +2505,18 @@ def _renderComponent(
             if isinstance(instance.component, Component)
             else instance.component
         )
+        motionProps = {name: props[name] for name in _MOTION_PROP_NAMES if name in props}
+        instance.motionProps = motionProps
+        if motionProps:
+            accepted = _acceptedMotionProps(function)
+            if accepted != set(motionProps):
+                # The component does not declare these props: the runtime
+                # applies them to its output instead of raising TypeError.
+                props = {
+                    name: value
+                    for name, value in props.items()
+                    if name not in motionProps or name in accepted
+                }
         output = function(**props)
         _applyComponentOutput(instance, output)
         if not _isSuspenseComponent(instance.component):
@@ -2113,6 +2556,8 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
         if _isSuspenseComponent(instance.component):
             _applySuspenseOutput(instance, output)
             return
+        if instance.motionProps and not inspect.isawaitable(output):
+            output = _withDefaultMotion(output, instance.motionProps)
         if inspect.isawaitable(output):
             if _findSuspenseBoundaries(instance):
                 _registerSuspensePending(instance)
@@ -2489,7 +2934,7 @@ def _collect(
         if item.kind == "Text" and all(isinstance(child, TextInstance) for child in item.mounted):
             text = "".join(child.text for child in item.mounted if isinstance(child, TextInstance))
             children = []
-        elif item.kind == "TextInput":
+        elif item.kind == "Input":
             text = str(item.props.get("value") or item.props.get("placeholder") or "")
         hostBox = reuse(item, style, text, children)
         nodes[id(hostBox)] = item.node

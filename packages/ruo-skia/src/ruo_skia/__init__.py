@@ -14,10 +14,11 @@ import os
 import re
 import time
 import unicodedata
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from ruo import DEFAULT_THEME, Element, Root, Style, StyleSheet, Theme, mergeStyles
 from ruo.css import styleFromMapping
@@ -322,9 +323,18 @@ class _Node:
     children: list[Any] = field(default_factory=list)
     frame: Frame = field(default_factory=lambda: Frame(0, 0, 0, 0))
     text: str = ""
-    parent: _Node | None = None
+    # Weak, so a tree has no parent/child cycle and is freed by refcount.
+    _parent: weakref.ReferenceType[_Node] | None = None
     scrollX: float = 0.0
     scrollY: float = 0.0
+
+    @property
+    def parent(self) -> _Node | None:
+        return self._parent() if self._parent is not None else None
+
+    @parent.setter
+    def parent(self, value: _Node | None) -> None:
+        self._parent = weakref.ref(value) if value is not None else None
 
 
 @dataclass
@@ -351,7 +361,7 @@ class _SvgCanvas:
         return getattr(self.target, name)
 
 
-_FONT_CACHE: dict[tuple[str, int, float], Any] = {}
+_FONT_CACHE: dict[tuple[Any, ...], Any] = {}
 _TYPEFACE_CACHE: dict[tuple[str, int], Any] = {}
 
 
@@ -390,7 +400,8 @@ class SkiaBackend:
         # (fontconfig), and every instance would otherwise pay it again.
         self._fontCache = _FONT_CACHE
         self._typefaceCache = _TYPEFACE_CACHE
-        self._fontFaces: dict[str, str] = {}
+        # family -> [(font file, unicode ranges)] for @font-face unicode-range.
+        self._fontFaces: dict[str, list[tuple[str, tuple[tuple[int, int], ...]]]] = {}
         self._hoveredNode: Any = None
         self._pressedNode: Any = None
         self._focusedNode: Any = None
@@ -627,6 +638,41 @@ class SkiaBackend:
                 raise RuntimeError("failed to encode Skia image")
             return bytes(data)
         return self._renderPngCairo(node, width, height, scale)
+
+    def renderPdf(
+        self,
+        node: _Node,
+        width: int,
+        height: int,
+        page: Mapping[str, str] | None = None,
+    ) -> bytes:
+        """Render the tree to PDF bytes, honouring ``@page`` size and margins."""
+        if skia is None:
+            raise RuntimeError("PDF rendering requires skia-python")
+        page = page or {}
+        pageWidth, pageHeight = _pageSize(page.get("size"), width, height)
+        top, right, bottom, left = _pageMargins(page.get("margin"))
+        contentWidth = max(pageWidth - left - right, 1.0)
+        contentHeight = max(pageHeight - top - bottom, 1.0)
+        self._scale = 1.0
+        self._lastViewport = (contentWidth, contentHeight)
+        self._paintScroll = (0.0, 0.0)
+
+        stream = skia.DynamicMemoryWStream()
+        document = skia.PDF.MakeDocument(stream)
+        canvas = document.beginPage(pageWidth, pageHeight)
+        canvas.clear(skia.ColorWHITE)
+        canvas.save()
+        canvas.translate(left, top)
+        canvas.clipRect(skia.Rect.MakeWH(contentWidth, contentHeight))
+        self._drawNode(canvas, node)
+        canvas.restore()
+        document.endPage()
+        document.close()
+        stream.flush()
+        output = bytearray(stream.bytesWritten())
+        stream.copyTo(output)
+        return bytes(output)
 
     def renderSvg(self, node: _Node, width: int, height: int) -> bytes:
         """Render the tree to vector SVG bytes at CSS-pixel dimensions."""
@@ -1060,8 +1106,11 @@ class SkiaBackend:
         self._keyframes[name] = keyframes
 
     def defineFontFace(self, family: str, src: str, descriptors: Any = None) -> None:
-        """Register a local ``@font-face`` font file for Skia and Pango."""
-        del descriptors
+        """Register a local ``@font-face`` font file, honouring ``unicode-range``.
+
+        ``font-display`` has no loading behavior to control here: local files
+        are registered synchronously, so it is accepted and inert.
+        """
         match = re.search(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", src)
         if match is None:
             return
@@ -1070,7 +1119,10 @@ class SkiaBackend:
             return
         resolved = str(path.resolve())
         familyName = family.strip().strip("'\"")
-        self._fontFaces[familyName] = resolved
+        rawRange = descriptors.get("unicode-range") if isinstance(descriptors, Mapping) else None
+        ranges = _unicodeRanges(rawRange)
+        faces = self._fontFaces.setdefault(familyName, [])
+        faces.append((resolved, ranges))
         self._typefaceCache.clear()
         self._fontCache.clear()
         with contextlib.suppress(Exception):
@@ -1574,8 +1626,8 @@ class SkiaBackend:
             self._drawText(canvas, node, style, frame)
         elif node.kind == "Image":
             self._drawImage(canvas, node, style, frame, rrect, shapePath)
-        elif node.kind == "TextInput":
-            self._drawTextInput(canvas, node, style, frame)
+        elif node.kind == "Input":
+            self._drawInput(canvas, node, style, frame)
 
         for child in _stacked(node.children, self._style):
             if child.kind == "#text":
@@ -1971,7 +2023,8 @@ class SkiaBackend:
         else:
             fontStyle = skia.FontStyle(skWeight, 5, skia.FontStyle.kUpright_Slant)
             typeface = None
-            fontFile = self._fontFaces.get(family)
+            faces = self._fontFaces.get(family)
+            fontFile = faces[0][0] if faces else None
             if fontFile is not None:
                 with contextlib.suppress(Exception):
                     typeface = skia.Typeface.MakeFromFile(fontFile)
@@ -1989,6 +2042,77 @@ class SkiaBackend:
         font = skia.Font(typeface, size)
         self._fontCache[key] = font
         return font
+
+    def _fontForChar(self, style: Style, char: str) -> Any:
+        """Font of the first @font-face whose unicode-range covers *char*."""
+        assert skia is not None
+        family = self._family(style)
+        faces = self._fontFaces.get(family)
+        if not faces:
+            return self._font(style)
+        code = ord(char)
+        faceIndex = next(
+            (
+                index
+                for index, (_path, ranges) in enumerate(faces)
+                if any(start <= code <= end for start, end in ranges)
+            ),
+            None,
+        )
+        if faceIndex is None:
+            return self._font(style)
+        size = _fontSize(style)
+        weight = style.fontWeight
+        skWeight = skia.FontStyle.kNormal_Weight
+        if isinstance(weight, (int, float)):
+            skWeight = int(weight)
+        elif isinstance(weight, str) and weight.lower() in {"bold", "semibold", "700", "600"}:
+            skWeight = 700
+        key = (family, skWeight, size, faceIndex)
+        cached = self._fontCache.get(key)
+        if cached is not None:
+            return cached
+        typeface = None
+        with contextlib.suppress(Exception):
+            typeface = skia.Typeface.MakeFromFile(faces[faceIndex][0])
+        if typeface is None:
+            return self._font(style)
+        font = skia.Font(typeface, size)
+        self._fontCache[key] = font
+        return font
+
+    def _drawStringRuns(
+        self,
+        canvas: Any,
+        line: str,
+        x: float,
+        y: float,
+        style: Style,
+        paint: Any,
+    ) -> None:
+        """Draw *line* splitting it by @font-face unicode-range coverage."""
+        faces = self._fontFaces.get(self._family(style))
+        if not faces:
+            canvas.drawString(line, x, y, self._font(style), paint)
+            return
+        runs: list[tuple[str, Any]] = []
+        current = ""
+        currentFont = None
+        for char in line:
+            font = self._fontForChar(style, char)
+            if currentFont is None or font is currentFont:
+                current += char
+                currentFont = font
+                continue
+            runs.append((current, currentFont))
+            current = char
+            currentFont = font
+        if current:
+            runs.append((current, currentFont))
+        cursor = x
+        for run, font in runs:
+            canvas.drawString(run, cursor, y, font, paint)
+            cursor += font.measureText(run)
 
     def _snap(self, value: float) -> float:
         """Snap to a device pixel so text and hairlines stay crisp."""
@@ -2067,15 +2191,7 @@ class SkiaBackend:
         self, canvas: Any, node: _Node, style: Style, frame: Frame, plain: bool = False
     ) -> None:
         assert skia is not None
-        text = (
-            str(node.text or "")
-            if node.kind == "#text"
-            else "".join(
-                child.text
-                for child in node.children
-                if isinstance(child, _Node) and child.kind == "#text"
-            )
-        )
+        text = _nodeText(node)
         if not text:
             return
         font = self._font(style)
@@ -2097,7 +2213,27 @@ class SkiaBackend:
         align = (style.textAlign or "start").strip().lower()
         firstLineStyle = node.props.get("_firstLineStyle")
         firstLetterStyle = node.props.get("_firstLetterStyle")
+        userSelect = (style.userSelect or "auto").strip().lower()
+        anchor = int(node.props.get("_selectionAnchor", 0))
+        focus = int(node.props.get("_selectionFocus", anchor))
+        selectionPaint = None
+        if not plain and userSelect != "none" and anchor != focus:
+            selectionStyle = node.props.get("_selectionStyle")
+            selectionColor = (
+                selectionStyle.backgroundColor
+                if isinstance(selectionStyle, Style) and selectionStyle.backgroundColor
+                else None
+            )
+            selectionPaint = skia.Paint(
+                AntiAlias=True,
+                Color=self._skColor(selectionColor or "#7C5CFF", 1.0 if selectionColor else 0.35),
+            )
+        lowerSelection, upperSelection = min(anchor, focus), max(anchor, focus)
+        characterIndex = 0
         for index, line in enumerate(lines):
+            lineStart = characterIndex
+            lineEnd = characterIndex + len(line)
+            characterIndex = lineEnd
             if not line:
                 continue
             lineStyle = (
@@ -2117,6 +2253,22 @@ class SkiaBackend:
                 offset = maxWidth - lineWidth
             drawX = self._snap(x + offset)
             drawY = y + index * lineHeight
+            if selectionPaint is not None:
+                start = max(lowerSelection, lineStart) - lineStart
+                end = min(upperSelection, lineEnd) - lineStart
+                if start < end:
+                    selectionX1 = drawX + lineFont.measureText(line[:start])
+                    selectionX2 = drawX + lineFont.measureText(line[:end])
+                    top = drawY + metrics.fAscent
+                    canvas.drawRect(
+                        skia.Rect.MakeLTRB(
+                            selectionX1,
+                            top,
+                            selectionX2,
+                            top - metrics.fAscent + metrics.fDescent,
+                        ),
+                        selectionPaint,
+                    )
             if index == 0 and isinstance(firstLetterStyle, Style) and line:
                 letterStyle = mergeStyles(lineStyle, firstLetterStyle)
                 letterFont = self._font(letterStyle)
@@ -2127,15 +2279,45 @@ class SkiaBackend:
                 canvas.drawString(line[0], drawX, drawY, letterFont, letterPaint)
                 rest = line[1:]
                 if rest:
-                    canvas.drawString(
+                    self._drawStringRuns(
+                        canvas,
                         rest,
                         drawX + letterFont.measureText(line[0]),
                         drawY,
-                        lineFont,
+                        lineStyle,
                         linePaint,
                     )
             else:
-                canvas.drawString(line, drawX, drawY, lineFont, linePaint)
+                self._drawStringRuns(canvas, line, drawX, drawY, lineStyle, linePaint)
+
+    def _textIndexAt(self, node: _Node, pointX: float, pointY: float) -> int:
+        """Character index under a point in a rendered Text node."""
+        text = _nodeText(node)
+        if not text or node.frame is None:
+            return 0
+        style = self._style(node)
+        font = self._font(style)
+        x0, y0, maxWidth, _height = self._contentBox(style, node.frame)
+        rawLineHeight = style.lineHeight
+        lineHeight = (
+            float(rawLineHeight)
+            if isinstance(rawLineHeight, (int, float))
+            else _fontSize(style) * 1.4
+        )
+        lines = _textLines(text, maxWidth, font.measureText, style)
+        if not lines:
+            return 0
+        lineIndex = int((pointY - y0) // lineHeight) if lineHeight > 0 else 0
+        lineIndex = max(0, min(lineIndex, len(lines) - 1))
+        line = lines[lineIndex]
+        offset = pointX - x0
+        best = 0
+        for index in range(1, len(line) + 1):
+            if font.measureText(line[:index]) <= offset:
+                best = index
+            else:
+                break
+        return sum(len(previous) for previous in lines[:lineIndex]) + best
 
     def _drawImage(
         self,
@@ -2168,7 +2350,7 @@ class SkiaBackend:
         canvas.drawImageRect(image, dst)
         canvas.restore()
 
-    def _drawTextInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
+    def _drawInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
         assert skia is not None
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
@@ -2792,8 +2974,8 @@ class SkiaBackend:
             self._drawTextCairo(ctx, node, style, frame, 1.0)
         elif node.kind == "Image":
             self._drawImageCairo(ctx, node, frame)
-        elif node.kind == "TextInput":
-            self._drawTextInputCairo(ctx, node, style, frame, 1.0)
+        elif node.kind == "Input":
+            self._drawInputCairo(ctx, node, style, frame, 1.0)
         elif node.kind in ("Video", "Audio", "Embed"):
             self._drawMediaCairo(ctx, node, style, frame, 1.0)
 
@@ -3039,7 +3221,7 @@ class SkiaBackend:
             return None
         return None
 
-    def _drawTextInputCairo(
+    def _drawInputCairo(
         self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
     ) -> None:
         value = str(node.props.get("value") or "")
@@ -3185,7 +3367,7 @@ class SkiaBackend:
         x: float,
         shift: float | None = None,
     ) -> int:
-        """Character index under *x* in a single-line TextInput, for mouse selection."""
+        """Character index under *x* in a single-line Input, for mouse selection."""
         value = str(node.props.get("value") or "")
         typeName = str(node.props.get("type") or "text").strip().lower()
         display = "\u2022" * len(value) if typeName == "password" else value
@@ -4344,16 +4526,22 @@ def _timelineProgress(node: _Node, spec: AnimationSpec) -> float | None:
         return None
     isView = timeline.startswith("view")
     axis = "x" if ("inline" in timeline or re.search(r"\bx\b", timeline)) else "y"
+    sourceMatch = re.search(r":([\w-]+)\s*\)", timeline)
+    sourceId = sourceMatch.group(1) if sourceMatch else None
     container = node.parent
     while container is not None:
-        content = _contentExtent(container)
-        if (
-            container.scrollX
-            or container.scrollY
-            or (axis == "y" and content.height > container.frame.height + 0.5)
-            or (axis == "x" and content.width > container.frame.width + 0.5)
-        ):
-            break
+        if sourceId is not None:
+            if str(container.props.get("id")) == sourceId:
+                break
+        else:
+            content = _contentExtent(container)
+            if (
+                container.scrollX
+                or container.scrollY
+                or (axis == "y" and content.height > container.frame.height + 0.5)
+                or (axis == "x" and content.width > container.frame.width + 0.5)
+            ):
+                break
         container = container.parent
     if container is None:
         return None
@@ -4677,6 +4865,74 @@ _CORNER_SHAPE_KEYWORDS: dict[str, float] = {
 }
 
 
+_PAGE_SIZES_MM: dict[str, tuple[float, float]] = {
+    "a3": (297.0, 420.0),
+    "a4": (210.0, 297.0),
+    "a5": (148.0, 210.0),
+    "b4": (250.0, 353.0),
+    "b5": (176.0, 250.0),
+    "letter": (215.9, 279.4),
+    "legal": (215.9, 355.6),
+    "ledger": (279.4, 431.8),
+    "tabloid": (279.4, 431.8),
+}
+
+
+def _pageLength(token: Any) -> float | None:
+    """CSS length in PDF points (1pt = 1/72in)."""
+    match = re.fullmatch(r"\s*(-?[\d.]+)\s*(px|pt|mm|cm|in|pc|q)?\s*", str(token).strip().lower())
+    if match is None:
+        return None
+    value = float(match.group(1))
+    unit = match.group(2) or "px"
+    factors = {
+        "px": 0.75,
+        "pt": 1.0,
+        "mm": 72 / 25.4,
+        "cm": 72 / 2.54,
+        "in": 72.0,
+        "pc": 12.0,
+        "q": 72 / 101.6,
+    }
+    return value * factors[unit]
+
+
+def _pageSize(value: Any, width: float, height: float) -> tuple[float, float]:
+    if not value:
+        return float(width), float(height)
+    text = str(value).strip().lower()
+    orientation = "landscape" if "landscape" in text else "portrait" if "portrait" in text else None
+    for name, (millimetresX, millimetresY) in _PAGE_SIZES_MM.items():
+        if re.search(rf"\b{name}\b", text):
+            pageWidth = millimetresX * 72 / 25.4
+            pageHeight = millimetresY * 72 / 25.4
+            if orientation == "landscape":
+                pageWidth, pageHeight = max(pageWidth, pageHeight), min(pageWidth, pageHeight)
+            elif orientation == "portrait":
+                pageWidth, pageHeight = min(pageWidth, pageHeight), max(pageWidth, pageHeight)
+            return pageWidth, pageHeight
+    lengths = [length for token in _splitTokens(text) if (length := _pageLength(token)) is not None]
+    if len(lengths) >= 2:
+        return lengths[0], lengths[1]
+    if len(lengths) == 1:
+        return lengths[0], lengths[0]
+    return float(width), float(height)
+
+
+def _pageMargins(value: Any) -> tuple[float, float, float, float]:
+    """(top, right, bottom, left) margins in points."""
+    if not value:
+        return 0.0, 0.0, 0.0, 0.0
+    lengths = [_pageLength(token) or 0.0 for token in _splitTokens(str(value))[:4]]
+    if not lengths:
+        return 0.0, 0.0, 0.0, 0.0
+    top = lengths[0]
+    right = lengths[1] if len(lengths) > 1 else top
+    bottom = lengths[2] if len(lengths) > 2 else top
+    left = lengths[3] if len(lengths) > 3 else right
+    return top, right, bottom, left
+
+
 def _cornerShapeExponent(token: str) -> float | None:
     """CSS corner-shape keyword or superellipse() function to its exponent."""
     text = token.strip().lower()
@@ -4774,6 +5030,49 @@ def _cornerPoints(
     if reverse:
         points.reverse()
     return points
+
+
+def _textSelectable(node: Any | None) -> TypeGuard[Any]:
+    if node is None or getattr(node, "kind", "") != "Text":
+        return False
+    style = node.props.get("style")
+    if not isinstance(style, Style):
+        return True
+    return (style.userSelect or "auto").strip().lower() != "none"
+
+
+def _unicodeRanges(value: Any) -> tuple[tuple[int, int], ...]:
+    """Parse a CSS ``unicode-range`` descriptor into inclusive codepoint ranges."""
+    if not isinstance(value, str) or not value.strip():
+        return ((0, 0x10FFFF),)
+    ranges: list[tuple[int, int]] = []
+    for token in value.split(","):
+        text = token.strip().upper()
+        if not text.startswith("U+"):
+            continue
+        body = text[2:].replace("-", "")
+        if "?" in body:
+            low = int(body.replace("?", "0"), 16)
+            high = int(body.replace("?", "F"), 16)
+            ranges.append((low, high))
+            continue
+        if "-" in text[2:]:
+            start, _, end = text[2:].partition("-")
+            with contextlib.suppress(ValueError):
+                ranges.append((int(start, 16), int(end, 16)))
+            continue
+        with contextlib.suppress(ValueError):
+            code = int(body, 16)
+            ranges.append((code, code))
+    return tuple(ranges) or ((0, 0x10FFFF),)
+
+
+def _nodeText(node: _Node) -> str:
+    if node.kind == "#text":
+        return str(node.text or "")
+    return "".join(
+        child.text for child in node.children if isinstance(child, _Node) and child.kind == "#text"
+    )
 
 
 def _radiusLength(value: Any, fallback: float = 0.0) -> float:
@@ -6288,7 +6587,7 @@ def _focusables(node: _Node) -> list[_Node]:
         style = item.props.get("style")
         if isinstance(style, Style) and (style.display == "none" or style.visibility == "hidden"):
             return
-        if item.kind == "TextInput" or callable(item.props.get("onPress")):
+        if item.kind == "Input" or callable(item.props.get("onPress")):
             found.append(item)
         children = [child for child in item.children if isinstance(child, _Node)]
         children.sort(key=_zIndex)
@@ -6481,6 +6780,9 @@ def run(
             state["scroll"] = value
             state["scrollX"] = valueX
             backend.setScroll(value, valueX)
+            root = state["root"]
+            if root is not None:
+                root.setScroll(valueX, value)
             pointer = state.get("pointer")
             if pointer is not None:
                 updateHoverAt(*pointer)
@@ -6564,7 +6866,7 @@ def run(
                 backend.invalidate(target)
                 if callable(target.props.get("onFocus")):
                     target.props["onFocus"](True)
-                if target.kind == "TextInput":
+                if target.kind == "Input":
                     startCaret(target)
             backend._focusedNode = target
             state["focused"] = target
@@ -6602,7 +6904,7 @@ def run(
             # focus text input if clicked
             focused = None
             for item in reversed(hits):
-                if item.kind == "TextInput":
+                if item.kind == "Input":
                     focused = item
                     break
             focusNode(focused)
@@ -6643,7 +6945,7 @@ def run(
                 if callable(handler):
                     dispatch(handler)
                     return True
-            if not isinstance(focused, _Node) or focused.kind != "TextInput":
+            if not isinstance(focused, _Node) or focused.kind != "Input":
                 page = max(state["h"] * 0.9, 1)
                 if keyval == Gdk.KEY_Page_Down:
                     setScroll(state["scroll"] + page)
@@ -6721,7 +7023,7 @@ def run(
             target = None
             pointer = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scroll"])):
-                if item.kind == "TextInput":
+                if item.kind == "Input":
                     target, pointer = item, "text"
                     break
                 if callable(item.props.get("onPress")) or item.kind == "Button":
@@ -6786,10 +7088,21 @@ def run(
             if node is None:
                 return
             target = None
+            textTarget = None
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scroll"])):
-                if item.kind == "TextInput":
+                if item.kind == "Input":
                     target = item
                     break
+                if textTarget is None and _textSelectable(item):
+                    textTarget = item
+            if target is None and textTarget is not None and textTarget.frame is not None:
+                index = backend._textIndexAt(textTarget, x + state["scrollX"], y + state["scroll"])
+                textTarget.props["_selectionAnchor"] = index
+                textTarget.props["_selectionFocus"] = index
+                dragging["node"] = textTarget
+                backend.invalidate(textTarget)
+                requestRedraw()
+                return
             if target is None or target.frame is None:
                 dragging["node"] = None
                 return
@@ -6814,14 +7127,24 @@ def run(
             backend.invalidate(target)
             requestRedraw()
 
-        def onDragUpdate(gesture: Any, offsetX: float, _offsetY: float) -> None:
+        def onDragUpdate(gesture: Any, offsetX: float, offsetY: float) -> None:
             target = dragging["node"]
             if target is None or target.frame is None:
+                return
+            _ok, startX, startY = gesture.get_start_point()
+            if _textSelectable(target):
+                index = backend._textIndexAt(
+                    target,
+                    startX + offsetX + state["scrollX"],
+                    startY + offsetY + state["scroll"],
+                )
+                target.props["_selectionFocus"] = index
+                backend.invalidate(target)
+                requestRedraw()
                 return
             measure = backend._measureContext()
             if measure is None:
                 return
-            _ok, startX, _startY = gesture.get_start_point()
             index = backend._textInputIndexAtCairo(
                 measure,
                 target,

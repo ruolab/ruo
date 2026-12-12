@@ -158,9 +158,17 @@ class Style:
     gridTemplateRows: str | None = None
     gridAutoFlow: Literal["row", "column"] | None = None
     boxSizing: Literal["border-box", "content-box"] | None = None
+    # Anchor positioning: @position-try fallbacks resolved by the runtime.
+    positionTryFallbacks: str | None = None
+    positionTryOrder: str | None = None
+    positionTryStyles: tuple[Style, ...] | None = None
+    positionAnchor: str | None = None
+    anchorName: str | None = None
 
     # paint and text (forwarded to the backend)
     backgroundColor: str | None = None
+    # Hint for the UI (and the window decorations): "light", "dark" or both.
+    colorScheme: Literal["normal", "light", "dark", "light dark", "dark light"] | None = None
     backgroundImage: str | None = None
     color: str | None = None
     borderRadius: LengthInput = None
@@ -386,6 +394,11 @@ class Theme:
             return self.spacing[text]
         if text in self.radii:
             return self.radii[text]
+        try:
+            # CSS allows a unitless zero (and any bare number) as a length.
+            return float(text)
+        except ValueError:
+            pass
         # Unknown/advanced CSS values (calc, clamp, env, var, container units...) are
         # preserved as unsupported by layout instead of crashing.
         return None

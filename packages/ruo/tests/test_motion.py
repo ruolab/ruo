@@ -311,6 +311,44 @@ def test_developer_component_accepts_and_forwards_animate() -> None:
     assert renderedStyle(container).opacity == 1
 
 
+def test_motion_props_apply_to_custom_component_output_by_default() -> None:
+    @component
+    def Card(children: list[object] | None = None) -> Element:
+        return View(children=children or [])
+
+    root, container = makeRoot()
+    root.render(
+        View(
+            children=[
+                Card(
+                    animate={"opacity": 0.5},
+                    whileHover={"opacity": 1},
+                    children=[Text(children=["x"])],
+                )
+            ]
+        )
+    )
+    cardView = container.children[0].children[0]  # type: ignore[union-attr]
+    assert isinstance(cardView, Node)
+    assert cardView.props["style"].opacity == 0.5
+    assert cardView.props["_whileHoverStyle"].opacity == 1
+    assert cardView.kind == "View"
+
+
+def test_motion_props_apply_to_every_fragment_root() -> None:
+    @component
+    def Pair() -> list[Element]:
+        return [Text(children=["a"]), Text(children=["b"])]
+
+    root, container = makeRoot()
+    root.render(View(children=[Pair(animate={"opacity": 0.25})]))
+    pair = container.children[0]
+    assert isinstance(pair, Node)
+    for child in pair.children:
+        assert isinstance(child, Node)
+        assert child.props["style"].opacity == 0.25
+
+
 def test_motion_aliases_for_host_components_and_custom_components() -> None:
     @component
     def Card() -> Element:

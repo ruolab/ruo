@@ -81,7 +81,7 @@ class TogaBackend:
             box = toga.Box(children=[label], style=Pack(direction="column", align_items="start"))
             self._textBoxes[id(box)] = _TextBox(box, label)
             node = box
-        elif kind == "TextInput":
+        elif kind == "Input":
             node = toga.TextInput()
         elif kind == "Button":
             node = toga.Button("")

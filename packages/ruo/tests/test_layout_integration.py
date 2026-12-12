@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Image, Link, Root, Text, TextInput, View, useState
+from ruo import Button, Element, Image, Input, Link, Root, Text, View, useState
 from ruo.element import el
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
@@ -434,7 +434,7 @@ def test_raw_text_frame_is_inset_by_the_parent_padding() -> None:
 
 def test_text_input_has_an_intrinsic_height() -> None:
     root, container = makeRoot()
-    root.render(View(children=[TextInput()]))
+    root.render(View(children=[Input()]))
 
     page = container.children[0]
     assert isinstance(page, Node)

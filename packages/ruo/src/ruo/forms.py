@@ -33,7 +33,7 @@ def _wire(
     """Attach value/change/submit handlers to the fields of a subtree."""
     props = dict(element.props)
     name = props.get("name")
-    if element.type == "TextInput" and isinstance(name, str):
+    if element.type == "Input" and isinstance(name, str):
         props["value"] = values.get(name, "")
         props["onChange"] = lambda value, name=name: setValues({**values, name: value})
         props["onSubmit"] = submit

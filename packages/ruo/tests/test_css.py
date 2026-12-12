@@ -703,3 +703,9 @@ def test_corner_radius_shorthands() -> None:
     bottom = styleFromMapping({"borderBottomRadius": 6})
     assert bottom is not None
     assert (bottom.borderBottomRightRadius, bottom.borderBottomLeftRadius) == (6, 6)
+
+
+def test_color_scheme_alias() -> None:
+    style = styleFromMapping({"color-scheme": "dark"})
+    assert style is not None
+    assert style.colorScheme == "dark"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ruo import Button, Root, Text, TextInput, View
+from ruo import Button, Input, Root, Text, View
 from ruo.element import el
 from ruo.forms import Form, FormState, _requestTarget
 from ruo_test import HeadlessBackend, Node
@@ -37,7 +37,7 @@ def test_form_collects_named_fields_and_submits() -> None:
     def render(status: FormState) -> Any:
         states.append(status)
         return (
-            TextInput(name="email", value=""),
+            Input(name="email", value=""),
             Button(type="submit", children=[Text(children=["Send"])]),
         )
 
@@ -48,7 +48,7 @@ def test_form_collects_named_fields_and_submits() -> None:
     root, container = makeRoot()
     root.render(el(Form, action=action, render=render))
 
-    email = next(node for node in nodes(container) if node.kind == "TextInput")
+    email = next(node for node in nodes(container) if node.kind == "Input")
     assert callable(email.props["onSubmit"])
     email.props["onChange"]("a@b.c")
 
@@ -88,11 +88,11 @@ def test_form_static_children_are_wired() -> None:
         el(
             Form,
             action=lambda data: data,
-            children=View(children=[TextInput(name="name"), Button(type="submit")]),
+            children=View(children=[Input(name="name"), Button(type="submit")]),
         )
     )
 
-    field = next(node for node in nodes(container) if node.kind == "TextInput")
+    field = next(node for node in nodes(container) if node.kind == "Input")
     assert callable(field.props["onChange"])
     assert callable(field.props["onSubmit"])
     button = next(node for node in nodes(container) if node.kind == "Button")

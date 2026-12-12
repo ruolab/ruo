@@ -13,7 +13,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, TypeGuard, cast
+from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
 from ruo.inspector import DevTools, ErrorOverlay
@@ -42,6 +42,7 @@ from ruo_skia import (
     _stickyOffset,
     _svgIntrinsicSize,
     _textInputClips,
+    _textSelectable,
     _transformMatrix,
     _transformOrigin,
     _zIndex,
@@ -69,6 +70,18 @@ def _rgba(value: str | None, opacity: float = 1.0) -> Any:
 
 def _px(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def _defaultTextColor(background: str | None) -> str:
+    """Readable text color on *background*: dark text on a light surface."""
+    from ruo_skia import _parseCssColor
+
+    parsed = _parseCssColor(background or "")
+    if parsed is None:
+        return "#FAFAFA"
+    red, green, blue, _alpha = parsed
+    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    return "#09090B" if luminance > 0.5 else "#FAFAFA"
 
 
 def _rounded(rect: Any, radii: tuple[float, float, float, float]) -> Any:
@@ -308,12 +321,21 @@ def _borderEdges(style: Style) -> tuple[float, float, float, float]:
 class Painter:
     """Paints a Ruo ``_Node`` tree into a ``Gtk.Snapshot``."""
 
-    def __init__(self, widget: Any, scrollY: float = 0.0, scrollX: float = 0.0) -> None:
+    def __init__(
+        self,
+        widget: Any,
+        scrollY: float = 0.0,
+        scrollX: float = 0.0,
+        background: str | None = None,
+    ) -> None:
         self.widget = widget
         self.scale = float(widget.get_scale_factor() or 1)
         self.scrollX = scrollX
         self.scrollY = scrollY
         self.paintScroll: tuple[float, float] = (scrollX, scrollY)
+        # Backgrounds painted by the ancestors (the window's own first), for
+        # the default text color.
+        self.backgrounds: list[str] = [background] if background is not None else []
         self.hoveredNode: Any = None
         self.pressedNode: Any = None
         self.focusedNode: Any = None
@@ -440,6 +462,9 @@ class Painter:
         hasBox = frame.width > 0 and frame.height > 0 and opacity > 0
 
         pushed: list[str] = []
+        if style.backgroundColor:
+            self.backgrounds.append(style.backgroundColor)
+            pushed.append("background")
         previousScroll = self.paintScroll
         if hasBox:
             rect = self._rect(frame.x, frame.y, frame.width, frame.height)
@@ -639,7 +664,7 @@ class Painter:
 
             if node.kind == "Text":
                 self._text(snapshot, node, style, frame)
-            elif node.kind == "TextInput":
+            elif node.kind == "Input":
                 self._textInput(snapshot, node, style, frame)
             elif node.kind == "Image":
                 self._image(snapshot, node, frame)
@@ -659,7 +684,9 @@ class Painter:
             self._scrollbar(snapshot, child)
 
         for tag in reversed(pushed):
-            if tag == "save":
+            if tag == "background":
+                self.backgrounds.pop()
+            elif tag == "save":
                 snapshot.restore()
             else:
                 snapshot.pop()
@@ -858,7 +885,8 @@ class Painter:
                 for rectX, rectY, rectW, rectH in _selectionRects(layout, text, lower, upper, x, y):
                     snapshot.append_color(accent, self._rect(rectX, rectY, rectW, rectH))
         snapshot.translate(Graphene.Point().init(x, y))
-        snapshot.append_layout(layout, _rgba(style.color or "#FAFAFA"))
+        default = _defaultTextColor(self.backgrounds[-1] if self.backgrounds else None)
+        snapshot.append_layout(layout, _rgba(style.color or default))
         snapshot.translate(Graphene.Point().init(-x, -y))
 
     def _textInputLayout(
@@ -1044,13 +1072,23 @@ class Painter:
     def _texture(self, src: str, frame: Frame) -> Any:
         from gi.repository import Gdk
 
+        # Textures are cached on the long-lived view: rasterizing an SVG on
+        # every frame churns memory for nothing.
+        width = max(round(frame.width * self.scale), 1)
+        height = max(round(frame.height * self.scale), 1)
+        cache = getattr(self.widget, "_textureCache", None)
+        if cache is None:
+            cache = {}
+            self.widget._textureCache = cache
+        key = (src, width, height)
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
         try:
             if src.lstrip().startswith("<svg") or (
                 Path(src).is_file() and Path(src).suffix.lower() == ".svg"
             ):
                 markup = src if src.lstrip().startswith("<svg") else Path(src).read_text()
-                width = max(round(frame.width * self.scale), 1)
-                height = max(round(frame.height * self.scale), 1)
                 import cairo
                 import gi
 
@@ -1068,13 +1106,18 @@ class Painter:
                 handle.render_document(ctx, viewport)
                 surface.flush()
                 pixbuf = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
-                return Gdk.Texture.new_for_pixbuf(pixbuf)
-            path = Path(src)
-            if path.is_file():
-                return Gdk.Texture.new_from_filename(str(path))
+                texture = Gdk.Texture.new_for_pixbuf(pixbuf)
+            else:
+                path = Path(src)
+                if not path.is_file():
+                    return None
+                texture = Gdk.Texture.new_from_filename(str(path))
         except Exception:
             return None
-        return None
+        if len(cache) >= 256:
+            cache.clear()
+        cache[key] = texture
+        return texture
 
 
 def _ensureDesktopEntry(appId: str, icon: str | Path, title: str) -> Path:
@@ -1124,12 +1167,23 @@ def _make_view_class() -> Any:
         def do_snapshot(self, snapshot: Any) -> None:
             if self.node is None:
                 return
-            from gi.repository import Graphene
+            from gi.repository import Gdk, Graphene
 
             snapshot.save()
+            # Opaque base: the window shows the theme background, never the
+            # desktop through unpainted areas.
+            context = self.get_style_context()
+            found, base = context.lookup_color("theme_bg_color")
+            if not found:
+                base = Gdk.RGBA()
+                base.parse("#FAFAFA")
+            snapshot.append_color(
+                base,
+                Graphene.Rect().init(0, 0, self.get_width(), self.get_height()),
+            )
             if self.scrollX or self.scrollY:
                 snapshot.translate(Graphene.Point().init(-self.scrollX, -self.scrollY))
-            painter = Painter(self, self.scrollY, self.scrollX)
+            painter = Painter(self, self.scrollY, self.scrollX, background=base.to_string())
             painter.paint(snapshot, self.node)
             snapshot.restore()
             rootStyle = painter._style(self.node)
@@ -1195,7 +1249,7 @@ _INPUT_TYPES = {
 
 
 def _inputType(node: Any) -> str:
-    """The normalized ``type`` of a TextInput (``text`` by default)."""
+    """The normalized ``type`` of a Input (``text`` by default)."""
     value = node.props.get("type")
     name = str(value).strip().lower() if value is not None else "text"
     return name if name in _INPUT_TYPES else "text"
@@ -1234,7 +1288,7 @@ def _focusable(node: Any) -> bool:
     index = _tabIndex(node)
     if index is not None:
         return index >= 0
-    if node.kind == "TextInput":
+    if node.kind == "Input":
         return True
     if callable(node.props.get("onPress")):
         return True
@@ -1305,7 +1359,7 @@ def _editInput(
     setClipboard: Callable[[str], None] | None = None,
     readClipboard: Callable[[Callable[[str], None]], None] | None = None,
 ) -> bool:
-    """Apply a key event to a TextInput node like an HTML input.
+    """Apply a key event to a Input node like an HTML input.
 
     *text* is the character produced by the key. Mutates the node's internal
     props (caret, selection) and calls its ``onChange``/``onSubmit`` handlers.
@@ -1477,6 +1531,19 @@ def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
     yield element
 
 
+def _colorSchemeOf(node: Any) -> str | None:
+    """The first declared color-scheme in the tree, for the window chrome."""
+    style = node.props.get("style")
+    if isinstance(style, Style) and style.colorScheme:
+        return str(style.colorScheme).strip().lower()
+    for child in getattr(node, "children", ()) or ():
+        if hasattr(child, "kind"):
+            found = _colorSchemeOf(child)
+            if found is not None:
+                return found
+    return None
+
+
 def _shellElement(element: Element) -> Element | None:
     """The app's frame alone: its root host element without children.
 
@@ -1487,15 +1554,6 @@ def _shellElement(element: Element) -> Element | None:
     if not isinstance(element.type, str):
         return None
     return Element(element.type, element.props, ())
-
-
-def _textSelectable(node: Any | None) -> TypeGuard[Any]:
-    if node is None or getattr(node, "kind", "") != "Text":
-        return False
-    style = node.props.get("style")
-    if not isinstance(style, Style):
-        return True
-    return (style.userSelect or "auto").strip().lower() != "none"
 
 
 def _wordRange(text: str, index: int) -> tuple[int, int]:
@@ -1608,6 +1666,23 @@ def run(
         return styles() if callable(styles) else styles
 
     def mount(first: Element | None = None, reuse: bool = False) -> None:
+        if not reuse:
+            # A fresh tree replaces the old one: drop references to its nodes
+            # (focus, selection, drag) so it can be freed.
+            for name in (
+                "focused",
+                "hovered",
+                "selectionNode",
+                "selectionStart",
+                "selectionEnd",
+                "dragging",
+                "dragAnchor",
+                "dragStart",
+            ):
+                state[name] = None
+            state["devtools"] = False
+            state["overlay"] = None
+            state["errorMode"] = False
         previousRoot = state.get("root")
         currentSize = previousRoot.size if isinstance(previousRoot, Root) else Size(width, height)
         if reuse and isinstance(previousRoot, Root) and state.get("node") is not None:
@@ -1636,6 +1711,12 @@ def run(
             if state.get("overlay") is not None:
                 element = View(children=[element, state["overlay"]])
         root.render(element)
+        scheme = _colorSchemeOf(node)
+        if scheme is not None:
+            words = scheme.split()
+            settings = Gtk.Settings.get_default()
+            if settings is not None and ("dark" in words) != ("light" in words):
+                settings.set_property("gtk-application-prefer-dark-theme", "dark" in words)
         state["node"] = node
         state["root"] = root
 
@@ -1694,7 +1775,7 @@ def run(
 
         def blinkCaret() -> bool:
             current = state.get("focused")
-            if current is not None and current.kind == "TextInput":
+            if current is not None and current.kind == "Input":
                 current.props["_caret"] = not bool(current.props.get("_caret", True))
                 view.queue_draw()
             return True
@@ -1813,7 +1894,7 @@ def run(
             # shows for keyboard focus, but a text input still gets its caret.
             target = next((h for h in reversed(hits) if _focusable(h)), None)
             setFocus(target, visible=False)
-            inputNode = next((h for h in reversed(hits) if h.kind == "TextInput"), None)
+            inputNode = next((h for h in reversed(hits) if h.kind == "Input"), None)
             if inputNode is not None:
                 painter = Painter(view, state["scrollY"], state["scrollX"])
                 inputStyle = painter._style(inputNode)
@@ -1900,7 +1981,7 @@ def run(
             focused = state.get("focused")
             if (
                 focused is not None
-                and focused.kind != "TextInput"
+                and focused.kind != "Input"
                 and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space)
             ):
                 handler = focused.props.get("onPress")
@@ -1911,7 +1992,7 @@ def run(
             if (
                 bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
                 and keyval in (Gdk.KEY_a, Gdk.KEY_A)
-                and not (focused is not None and focused.kind == "TextInput")
+                and not (focused is not None and focused.kind == "Input")
                 and not _textSelectable(selectionNode)
             ):
                 # Select-all works without a previous selection, like a browser.
@@ -1985,7 +2066,7 @@ def run(
                     view.queue_draw()
                     return True
             focused = state.get("focused")
-            if focused is None or focused.kind != "TextInput":
+            if focused is None or focused.kind != "Input":
                 return False
             display = Gdk.Display.get_default()
             clipboard = display.get_clipboard() if display is not None else None
@@ -2023,7 +2104,7 @@ def run(
                 # dragging is only set between press and release, so no
                 # button-state query is needed (some backends report none).
                 painter = Painter(view, state["scrollY"], state["scrollX"])
-                if dragging.kind == "TextInput" and dragging.frame is not None:
+                if dragging.kind == "Input" and dragging.frame is not None:
                     dragging.props["_caretIndex"] = painter._textInputIndexAt(
                         dragging,
                         painter._style(dragging),
@@ -2041,7 +2122,7 @@ def run(
             target = None
             cursor = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
-                if item.kind == "TextInput" or _textSelectable(item):
+                if item.kind == "Input" or _textSelectable(item):
                     # Like the web: the I-beam over text, even inside a
                     # pressable container.
                     target, cursor = item, "text"
@@ -2086,7 +2167,7 @@ def run(
             x = start[0] + offsetX
             y = start[1] + offsetY
             painter = Painter(view, state["scrollY"], state["scrollX"])
-            if dragging.kind == "TextInput" and dragging.frame is not None:
+            if dragging.kind == "Input" and dragging.frame is not None:
                 dragging.props["_caretIndex"] = painter._textInputIndexAt(
                     dragging,
                     painter._style(dragging),
@@ -2163,6 +2244,7 @@ def run(
             changed = valueX != state["scrollX"] or valueY != state["scrollY"]
             state["scrollX"] = valueX
             state["scrollY"] = valueY
+            root.setScroll(valueX, valueY)
             view.scrollX = valueX
             view.scrollY = valueY
             if changed:

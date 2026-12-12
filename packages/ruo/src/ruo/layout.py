@@ -7,6 +7,7 @@ platforms. Text is measured through a callback provided by the host.
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -19,6 +20,7 @@ from ruo.style import (
     Percent,
     Style,
     Theme,
+    mergeStyles,
     replaceStyle,
 )
 
@@ -54,7 +56,9 @@ class Box:
     text: str | None = None
     children: list[Box] = field(default_factory=list)
     frame: Frame | None = None
-    parent: Box | None = field(default=None, repr=False, compare=False)
+    # Weak, so a tree has no parent/child cycle and CPython frees it as soon
+    # as the last strong reference is dropped (no cyclic GC needed).
+    _parent: weakref.ReferenceType[Box] | None = field(default=None, repr=False, compare=False)
     fresh: bool = field(default=False, repr=False, compare=False)
     ownChange: bool = field(default=False, repr=False, compare=False)
     sourceStyle: Style | None = field(default=None, repr=False, compare=False)
@@ -62,6 +66,14 @@ class Box:
     origin: tuple[float, float] = field(default=(0.0, 0.0), repr=False, compare=False)
     lastSize: Size | None = field(default=None, repr=False, compare=False)
     layoutKey: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def parent(self) -> Box | None:
+        return self._parent() if self._parent is not None else None
+
+    @parent.setter
+    def parent(self, value: Box | None) -> None:
+        self._parent = weakref.ref(value) if value is not None else None
 
 
 @dataclass(frozen=True)
@@ -1621,23 +1633,45 @@ class _Engine:
                     frame.width - borderL - borderR,
                     frame.height - borderT - borderB,
                 )
-            left = self._len(child.style.left, containing.width)
-            right = self._len(child.style.right, containing.width)
-            top = self._len(child.style.top, containing.height)
-            bottom = self._len(child.style.bottom, containing.height)
-            width = self._len(child.style.width, containing.width)
-            height = self._len(child.style.height, containing.height)
-            if width is None and left is not None and right is not None:
-                width = max(containing.width - left - right, 0.0)
-            if height is None and top is not None and bottom is not None:
-                height = max(containing.height - top - bottom, 0.0)
-            marginT, marginR, marginB, marginL = self._edges(
-                child.style, "margin", containing.width
-            )
-            childX = containing.x + (left if left is not None else 0.0) + marginL
-            childY = containing.y + (top if top is not None else 0.0) + marginT
-            if left is None and right is not None and width is not None:
-                childX = containing.x + containing.width - right - width - marginR
-            if top is None and bottom is not None and height is not None:
-                childY = containing.y + containing.height - bottom - height - marginB
-            self._box(child, childX, childY, width, height, containing.width, containing.height)
+            fallbacks = child.style.positionTryStyles or ()
+            attempts = (child.style, *(mergeStyles(child.style, item) for item in fallbacks))
+            for attempt in attempts:
+                left = self._len(attempt.left, containing.width)
+                right = self._len(attempt.right, containing.width)
+                top = self._len(attempt.top, containing.height)
+                bottom = self._len(attempt.bottom, containing.height)
+                width = self._len(attempt.width, containing.width)
+                height = self._len(attempt.height, containing.height)
+                if width is None and left is not None and right is not None:
+                    width = max(containing.width - left - right, 0.0)
+                if height is None and top is not None and bottom is not None:
+                    height = max(containing.height - top - bottom, 0.0)
+                marginT, marginR, marginB, marginL = self._edges(
+                    attempt, "margin", containing.width
+                )
+                childX = containing.x + (left if left is not None else 0.0) + marginL
+                childY = containing.y + (top if top is not None else 0.0) + marginT
+                if left is None and right is not None and width is not None:
+                    childX = containing.x + containing.width - right - width - marginR
+                if top is None and bottom is not None and height is not None:
+                    childY = containing.y + containing.height - bottom - height - marginB
+                self._box(
+                    child,
+                    childX,
+                    childY,
+                    width,
+                    height,
+                    containing.width,
+                    containing.height,
+                )
+                placed = child.frame
+                if placed is None:
+                    break
+                fits = (
+                    placed.x >= containing.x - 0.5
+                    and placed.y >= containing.y - 0.5
+                    and placed.x + placed.width <= containing.x + containing.width + 0.5
+                    and placed.y + placed.height <= containing.y + containing.height + 0.5
+                )
+                if fits or attempt is attempts[-1]:
+                    break

@@ -17,7 +17,7 @@ run(appElement, title="My app", size=(390, 844))
 ```
 
 `TogaBackend` implements the `HostConfig` protocol: `View` maps to a Toga
-`Box`, `Text` to a `Box` wrapping a `Label` (so nested text works), `TextInput`
+`Box`, `Text` to a `Box` wrapping a `Label` (so nested text works), `Input`
 and `Image` to their Toga widgets. `onPress` is wired to a click gesture on
 the native widget.
 

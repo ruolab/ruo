@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ruo import Root, Text, View
+from ruo import Root, Style, Text, View
 from ruo.css import Environment, MatchNode, resolveStyleSheet, stylesheetFromCss
 from ruo.element import el
 from ruo.layout import Size
@@ -210,6 +210,31 @@ def test_font_face_is_registered_with_the_backend() -> None:
     assert root.styles.fontFaces[0].descriptors["font-family"] == '"Probe"'
 
 
+def test_root_selector_applies_to_the_document_root_with_native_elements() -> None:
+    from ruo import Button, Input, Link, Text, View
+
+    sheet = stylesheetFromCss(":root { width: 321px; }")
+    root, container = makeRoot(sheet)
+    root.render(
+        View(
+            children=[
+                Text(children=["text"]),
+                Button(children=["button"]),
+                Input(),
+                Link(children=["link"]),
+            ]
+        )
+    )
+    viewNode = container.children[0]
+    assert isinstance(viewNode, Node)
+    assert str(viewNode.props["style"].width) == "321px"
+    for child in viewNode.children:
+        if not isinstance(child, Node):
+            continue
+        style = child.props.get("style")
+        assert style is None or style.width is None
+
+
 def test_root_selector_does_not_match_component_output() -> None:
     sheet = stylesheetFromCss(":root { width: 123px; }")
     root, container = makeRoot(sheet)
@@ -224,6 +249,30 @@ def test_root_selector_does_not_match_component_output() -> None:
     assert isinstance(child, Node)
     style = child.props.get("style")
     assert style is None or style.width is None
+
+
+def test_position_try_fallback_keeps_an_absolute_box_inside() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @position-try --bottom { top: auto; bottom: 0; }
+        .popover {
+            position: absolute;
+            top: 90px;
+            left: 0;
+            width: 50px;
+            height: 20px;
+            position-try-fallbacks: --bottom;
+        }
+        """
+    )
+    root, container = makeRoot(sheet)
+    root.render(View(style=Style(width=100, height=100), children=[View(className="popover")]))
+    outer = container.children[0]
+    assert isinstance(outer, Node)
+    popover = outer.children[0]
+    assert isinstance(popover, Node)
+    assert popover.frame is not None
+    assert popover.frame.y == 80
 
 
 def test_first_line_and_first_letter_styles_are_exposed() -> None:

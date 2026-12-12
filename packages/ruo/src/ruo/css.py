@@ -37,6 +37,7 @@ __all__ = [
     "parseMediaQuery",
     "parseSelector",
     "parseSupportsCondition",
+    "resolvePageStyle",
     "resolveStyleSheet",
     "selectorTraits",
     "styleFromMapping",
@@ -60,6 +61,7 @@ STYLE_ALIASES = {
     "place-items": "placeItems",
     "place-content": "placeContent",
     "background-color": "backgroundColor",
+    "color-scheme": "colorScheme",
     "background-image": "backgroundImage",
     "border-radius": "borderRadius",
     "border-top-left-radius": "borderTopLeftRadius",
@@ -218,6 +220,7 @@ _LOGICAL_CSS_ALIASES = {
     "border-left-radius": "borderLeftRadius",
 }
 STYLE_ALIASES.update(_LOGICAL_CSS_ALIASES)
+STYLE_ALIASES.setdefault("position-try", "positionTryFallbacks")
 
 # Shorthand keys that _expandShorthands knows about but Style does not.
 _SHORTHAND_INPUT_KEYS = {
@@ -2598,6 +2601,17 @@ def _ruleIndex(sheet: StyleSheet) -> _RuleIndex:
         index = _RuleIndex(getattr(sheet, "rules", ()))
         object.__setattr__(sheet, "_ruleIndex", index)
     return index
+
+
+def resolvePageStyle(sheet: StyleSheet, pageSelector: str = "") -> dict[str, str]:
+    """Merged declarations of the ``@page`` rules matching *pageSelector*."""
+    merged: dict[str, str] = {}
+    for rule in getattr(sheet, "pages", ()):
+        selector = rule.selector.strip()
+        if selector and selector != pageSelector:
+            continue
+        merged.update(rule.declarations)
+    return merged
 
 
 def hasContainerQueries(sheet: StyleSheet) -> bool:

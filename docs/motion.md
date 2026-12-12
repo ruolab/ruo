@@ -38,7 +38,7 @@ def App() -> Element:
 
 ## `animate={{...}}` : motion atomique opt-in
 
-Sur tout composant hôte (`View`, `Text`, `Button`, `TextInput`, `Image`, `Link`, `Canvas`, `Scene`, `HostComponent`, etc.). **Rien par défaut.** Pas besoin de `motion.Text`, `m.View`, `motion.View`, ou view model. `motion.*`, `m.*`, `motionComponent`, `motion`, `m` existent comme aliases légers pour composants hôtes, pas comme injection automatique dans un composant custom.
+Sur tout composant hôte (`View`, `Text`, `Button`, `Input`, `Image`, `Link`, `Canvas`, `Scene`, `HostComponent`, etc.). **Rien par défaut.** Pas besoin de `motion.Text`, `m.View`, `motion.View`, ou view model. `motion.*`, `m.*`, `motionComponent`, `motion`, `m` existent comme aliases légers pour composants hôtes, pas comme injection automatique dans un composant custom.
 
 ```jsx
 <Text
