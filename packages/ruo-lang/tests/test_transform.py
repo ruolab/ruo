@@ -16,6 +16,10 @@ SINGLE_LINE_CASES = [
         "x = View(title='hi',count=(n + 1),disabled=True,)",
     ),
     ("x = <Text>Hello</Text>", "x = Text(children=['Hello',])"),
+    (
+        'x = <Text animate={{"opacity": 1}}>x</Text>',
+        """x = Text(animate=({"opacity": 1}),children=['x',])""",
+    ),
     ("x = <Text>Hello {name}</Text>", "x = Text(children=['Hello ',(name),])"),
     ("x = <><A /><B /></>", "x = [A(),B(),]"),
     ('s = "<View />"', 's = "<View />"'),

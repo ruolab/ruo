@@ -22,6 +22,7 @@ from ruo.css import (
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
 from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
+from ruo.motion import expandAnimate
 from ruo.style import (
     DEFAULT_THEME,
     FIT_CONTENT,
@@ -759,6 +760,35 @@ class Root:
 # -- reconciliation ---------------------------------------------------------
 
 
+def _applyAnimate(
+    element: Element,
+    root: Root,
+    instance: HostInstance | None,
+    *,
+    mounted: bool,
+) -> Element:
+    """Expand the opt-in ``animate`` prop and register generated keyframes."""
+    if element.props.get("animate") is None and "initial" not in element.props:
+        return element
+    defineKeyframes = getattr(root.host, "defineKeyframes", None)
+    currentStyle: Style | None = None
+    if instance is not None and element.props.get("animate") is not None:
+        rawStyle = instance.props.get("style")
+        currentStyle = rawStyle if isinstance(rawStyle, Style) else None
+    props, generated = expandAnimate(
+        element.props,
+        currentStyle=currentStyle,
+        mounted=mounted,
+        keyframesSupported=callable(defineKeyframes),
+    )
+    if callable(defineKeyframes):
+        for name, keyframes in generated:
+            defineKeyframes(name, keyframes)
+    cloned = Element(type=element.type, props=props, children=element.children)
+    object.__setattr__(cloned, "key", element.key)
+    return cloned
+
+
 _PAINT_ONLY_STYLE_FIELDS = frozenset(
     {
         "animation",
@@ -1043,7 +1073,8 @@ def _reconcile(
         return _mountComponent(parentNode, parentKind, element, root)
 
     if isinstance(instance, HostInstance) and instance.kind == element.type and instance.key == key:
-        props = _hostProps(element, parentNode, root.styles, root.size, root.environment)
+        motionElement = _applyAnimate(element, root, instance, mounted=False)
+        props = _hostProps(motionElement, parentNode, root.styles, root.size, root.environment)
         root.host.updateInstance(instance.node, props, instance.props)
         instance.props = props
         instance.mounted = _reconcileChildren(
@@ -1059,11 +1090,13 @@ def _reconcile(
 def _mountHost(parentNode: Any, element: Element, root: Root) -> HostInstance:
     if not isinstance(element.type, str):
         raise TypeError("expected a host component")
-    props = _hostProps(element, parentNode, root.styles, root.size, root.environment)
-    node = root.host.createInstance(element.type, props)
+    kind = element.type
+    motionElement = _applyAnimate(element, root, None, mounted=True)
+    props = _hostProps(motionElement, parentNode, root.styles, root.size, root.environment)
+    node = root.host.createInstance(kind, props)
     root.host.appendChild(parentNode, node)
-    instance = HostInstance(element.type, node, props, parentNode, element.key)
-    instance.mounted = _reconcileChildren(node, element.type, [], element.children, root)
+    instance = HostInstance(kind, node, props, parentNode, element.key)
+    instance.mounted = _reconcileChildren(node, kind, [], element.children, root)
     return instance
 
 
