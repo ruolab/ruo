@@ -56,7 +56,7 @@ def buildParser() -> argparse.ArgumentParser:
     )
     startCommand.add_argument(
         "--backend",
-        choices=["gsk", "headless", "toga"],
+        choices=["gsk", "web", "headless", "toga"],
         default=None,
         help="rendering backend (default: ruoconfig.py, else headless)",
     )
