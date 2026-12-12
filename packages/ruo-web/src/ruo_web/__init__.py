@@ -40,6 +40,34 @@ class WebNode:
     parent: WebNode | None = field(default=None, repr=False)
 
 
+# CSS properties whose values are plain numbers, never lengths.
+_UNITLESS = {
+    "aspect-ratio",
+    "column-count",
+    "flex",
+    "flex-grow",
+    "flex-shrink",
+    "font-weight",
+    "grid-column",
+    "grid-row",
+    "line-clamp",
+    "opacity",
+    "order",
+    "orphans",
+    "widows",
+    "z-index",
+}
+
+
+def _cssValue(prop: str, value: Any) -> Any:
+    """A Style value as CSS: bare numbers become px lengths."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if prop in _UNITLESS:
+            return value
+        return f"{value}px"
+    return value
+
+
 def _styleToCss(style: Style) -> dict[str, Any]:
     """Map a Ruo Style to CSS declarations the browser understands."""
     css: dict[str, Any] = {}
@@ -50,10 +78,13 @@ def _styleToCss(style: Style) -> dict[str, Any]:
             css["display"] = "flex"
             continue
         if name in {"overflowX", "overflowY"}:
-            css[name[:-1] + "-" + name[-1].lower()] = value
+            css[f"overflow-{name[-1].lower()}"] = value
             continue
         prop = "".join("-" + char.lower() if char.isupper() else char for char in name)
-        css[prop] = value
+        css[prop] = _cssValue(prop, value)
+    if "border-style" not in css and ("border-width" in css or "border-color" in css):
+        # Ruo paints a border whenever a width or color is set; CSS needs a style.
+        css["border-style"] = "solid"
     return css
 
 
@@ -68,10 +99,18 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
         "children": [_serializeNode(child) for child in node.children],
     }
     if isinstance(style, Style):
-        data["css"] = _styleToCss(style)
+        css = _styleToCss(style)
+        if node.kind not in ("Text", "Input"):
+            # Ruo boxes are flex containers, column by default (CSS divs are
+            # block): mirror the layout engine so the browser lays out the same.
+            css.setdefault("display", "flex")
+            if css["display"] == "flex":
+                css.setdefault("flex-direction", "column")
+        css.setdefault("box-sizing", "border-box")
+        data["css"] = css
     if pressable:
         data["press"] = True
-    if node.kind == "Input":
+    if node.kind in ("Input", "TextInput"):
         data["value"] = str(node.props.get("value") or "")
         data["placeholder"] = str(node.props.get("placeholder") or "")
         if callable(node.props.get("onChange")):
