@@ -16,9 +16,33 @@ def Paintbrush(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m14.622 17.897-10.68-2.913" />
+                <SvgPath d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z" />
+                <SvgPath d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Paintbrush has no {variant!r} variant; available: outline"
+            f"Paintbrush has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def Paintbrush(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m14.622 17.897-10.68-2.913" />
-            <SvgPath d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z" />
-            <SvgPath d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15" />
+                <SvgPath d="m14.622 17.897-10.68-2.913" />
+                <SvgPath d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z" />
+                <SvgPath d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15" />
     </Svg>
     )
 
@@ -49,9 +73,34 @@ def Paintbrush2(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 2v2" />
+                <SvgPath d="M14 2v4" />
+                <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
+                <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Paintbrush2 has no {variant!r} variant; available: outline"
+            f"Paintbrush2 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,10 +116,10 @@ def Paintbrush2(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 2v2" />
-            <SvgPath d="M14 2v4" />
-            <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
-            <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
+                <SvgPath d="M10 2v2" />
+                <SvgPath d="M14 2v4" />
+                <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
+                <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
     </Svg>
     )
 
@@ -83,9 +132,34 @@ def PaintbrushVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 2v2" />
+                <SvgPath d="M14 2v4" />
+                <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
+                <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"PaintbrushVertical has no {variant!r} variant; available: outline"
+            f"PaintbrushVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -101,9 +175,9 @@ def PaintbrushVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 2v2" />
-            <SvgPath d="M14 2v4" />
-            <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
-            <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
+                <SvgPath d="M10 2v2" />
+                <SvgPath d="M14 2v4" />
+                <SvgPath d="M17 2a1 1 0 0 1 1 1v9H6V3a1 1 0 0 1 1-1z" />
+                <SvgPath d="M6 12a1 1 0 0 0-1 1v1a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v2.9a2 2 0 1 0 4 0V17a1 1 0 0 1 1-1h2a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1" />
     </Svg>
     )

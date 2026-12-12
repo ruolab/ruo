@@ -16,9 +16,32 @@ def Eclipse(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 2a7 7 0 1 0 10 10" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Eclipse has no {variant!r} variant; available: outline"
+            f"Eclipse has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +57,7 @@ def Eclipse(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 2a7 7 0 1 0 10 10" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 2a7 7 0 1 0 10 10" />
     </Svg>
     )

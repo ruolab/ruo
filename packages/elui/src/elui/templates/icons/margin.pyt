@@ -16,9 +16,35 @@ def Margin(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 6v12" />
+                <SvgPath d="M3 6v12" />
+                <SvgPath d="M6 21h12" />
+                <SvgPath d="M6 3h12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Margin has no {variant!r} variant; available: outline"
+            f"Margin has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,11 +60,11 @@ def Margin(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M21 6v12" />
-            <SvgPath d="M3 6v12" />
-            <SvgPath d="M6 21h12" />
-            <SvgPath d="M6 3h12" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 6v12" />
+                <SvgPath d="M3 6v12" />
+                <SvgPath d="M6 21h12" />
+                <SvgPath d="M6 3h12" />
     </Svg>
     )
 
@@ -51,9 +77,32 @@ def MarginBottom(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 21h18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginBottom has no {variant!r} variant; available: outline"
+            f"MarginBottom has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -69,8 +118,8 @@ def MarginBottom(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M3 21h18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 21h18" />
     </Svg>
     )
 
@@ -83,9 +132,33 @@ def MarginHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 3v18" />
+                <SvgPath d="M3 3v18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginHorizontal has no {variant!r} variant; available: outline"
+            f"MarginHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -101,9 +174,9 @@ def MarginHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M21 3v18" />
-            <SvgPath d="M3 3v18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 3v18" />
+                <SvgPath d="M3 3v18" />
     </Svg>
     )
 
@@ -116,9 +189,32 @@ def MarginLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 3v18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginLeft has no {variant!r} variant; available: outline"
+            f"MarginLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -134,8 +230,8 @@ def MarginLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M3 3v18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 3v18" />
     </Svg>
     )
 
@@ -148,9 +244,32 @@ def MarginRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 3v18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginRight has no {variant!r} variant; available: outline"
+            f"MarginRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -166,8 +285,8 @@ def MarginRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M21 3v18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M21 3v18" />
     </Svg>
     )
 
@@ -180,9 +299,32 @@ def MarginTop(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 3h18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginTop has no {variant!r} variant; available: outline"
+            f"MarginTop has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -198,8 +340,8 @@ def MarginTop(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M3 3h18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 3h18" />
     </Svg>
     )
 
@@ -212,9 +354,33 @@ def MarginVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 21h18" />
+                <SvgPath d="M3 3h18" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MarginVertical has no {variant!r} variant; available: outline"
+            f"MarginVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -230,8 +396,8 @@ def MarginVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect x={9} y={9} width={6} height={6} rx={1} />
-            <SvgPath d="M3 21h18" />
-            <SvgPath d="M3 3h18" />
+                <SvgRect x={9} y={9} width={6} height={6} rx={1} />
+                <SvgPath d="M3 21h18" />
+                <SvgPath d="M3 3h18" />
     </Svg>
     )

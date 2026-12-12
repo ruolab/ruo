@@ -16,9 +16,35 @@ def Contact(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M7 21v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={10} r={3} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Contact has no {variant!r} variant; available: outline"
+            f"Contact has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,11 +60,11 @@ def Contact(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M16 2v2" />
-            <SvgPath d="M7 21v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2" />
-            <SvgPath d="M8 2v2" />
-            <SvgCircle cx={12} cy={10} r={3} />
-            <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M7 21v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={10} r={3} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
     </Svg>
     )
 
@@ -51,9 +77,35 @@ def Contact2(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={11} r={4} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Contact2 has no {variant!r} variant; available: outline"
+            f"Contact2 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -69,11 +121,11 @@ def Contact2(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M16 2v2" />
-            <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
-            <SvgPath d="M8 2v2" />
-            <SvgCircle cx={12} cy={11} r={4} />
-            <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={11} r={4} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
     </Svg>
     )
 
@@ -86,9 +138,35 @@ def ContactRound(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={11} r={4} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ContactRound has no {variant!r} variant; available: outline"
+            f"ContactRound has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -104,10 +182,10 @@ def ContactRound(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M16 2v2" />
-            <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
-            <SvgPath d="M8 2v2" />
-            <SvgCircle cx={12} cy={11} r={4} />
-            <SvgRect x={3} y={3} width={18} height={18} rx={2} />
+                <SvgPath d="M16 2v2" />
+                <SvgPath d="M17.915 21a6 6 0 1 0-12 0" />
+                <SvgPath d="M8 2v2" />
+                <SvgCircle cx={12} cy={11} r={4} />
+                <SvgRect x={3} y={3} width={18} height={18} rx={2} />
     </Svg>
     )

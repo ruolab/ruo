@@ -16,9 +16,35 @@ def ScreenShare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
+                <SvgPath d="M8 21h8" />
+                <SvgPath d="M12 17v4" />
+                <SvgPath d="m17 8 5-5" />
+                <SvgPath d="M17 3h5v5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ScreenShare has no {variant!r} variant; available: outline"
+            f"ScreenShare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,11 +60,11 @@ def ScreenShare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
-            <SvgPath d="M8 21h8" />
-            <SvgPath d="M12 17v4" />
-            <SvgPath d="m17 8 5-5" />
-            <SvgPath d="M17 3h5v5" />
+                <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
+                <SvgPath d="M8 21h8" />
+                <SvgPath d="M12 17v4" />
+                <SvgPath d="m17 8 5-5" />
+                <SvgPath d="M17 3h5v5" />
     </Svg>
     )
 
@@ -51,9 +77,35 @@ def ScreenShareOff(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
+                <SvgPath d="M8 21h8" />
+                <SvgPath d="M12 17v4" />
+                <SvgPath d="m22 3-5 5" />
+                <SvgPath d="m17 3 5 5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ScreenShareOff has no {variant!r} variant; available: outline"
+            f"ScreenShareOff has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -69,10 +121,10 @@ def ScreenShareOff(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
-            <SvgPath d="M8 21h8" />
-            <SvgPath d="M12 17v4" />
-            <SvgPath d="m22 3-5 5" />
-            <SvgPath d="m17 3 5 5" />
+                <SvgPath d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" />
+                <SvgPath d="M8 21h8" />
+                <SvgPath d="M12 17v4" />
+                <SvgPath d="m22 3-5 5" />
+                <SvgPath d="m17 3 5 5" />
     </Svg>
     )

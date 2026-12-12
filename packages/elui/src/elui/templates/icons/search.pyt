@@ -16,9 +16,32 @@ def Search(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m21 21-4.34-4.34" />
+                <SvgCircle cx={11} cy={11} r={8} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Search has no {variant!r} variant; available: outline"
+            f"Search has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Search(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m21 21-4.34-4.34" />
-            <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.34-4.34" />
+                <SvgCircle cx={11} cy={11} r={8} />
     </Svg>
     )
 
@@ -48,9 +71,34 @@ def SearchAlert(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M11 7v4" />
+                <SvgPath d="M11 15h.01" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchAlert has no {variant!r} variant; available: outline"
+            f"SearchAlert has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,10 +114,10 @@ def SearchAlert(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={11} cy={11} r={8} />
-            <SvgPath d="m21 21-4.3-4.3" />
-            <SvgPath d="M11 7v4" />
-            <SvgPath d="M11 15h.01" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M11 7v4" />
+                <SvgPath d="M11 15h.01" />
     </Svg>
     )
 
@@ -82,9 +130,33 @@ def SearchCheck(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m8 11 2 2 4-4" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchCheck has no {variant!r} variant; available: outline"
+            f"SearchCheck has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -100,9 +172,9 @@ def SearchCheck(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m8 11 2 2 4-4" />
-            <SvgCircle cx={11} cy={11} r={8} />
-            <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="m8 11 2 2 4-4" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
     </Svg>
     )
 
@@ -115,9 +187,34 @@ def SearchCode(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m13 13.5 2-2.5-2-2.5" />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M9 8.5 7 11l2 2.5" />
+                <SvgCircle cx={11} cy={11} r={8} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchCode has no {variant!r} variant; available: outline"
+            f"SearchCode has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -133,10 +230,10 @@ def SearchCode(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m13 13.5 2-2.5-2-2.5" />
-            <SvgPath d="m21 21-4.3-4.3" />
-            <SvgPath d="M9 8.5 7 11l2 2.5" />
-            <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m13 13.5 2-2.5-2-2.5" />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M9 8.5 7 11l2 2.5" />
+                <SvgCircle cx={11} cy={11} r={8} />
     </Svg>
     )
 
@@ -149,9 +246,34 @@ def SearchExclamationPoint(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M11 7v4" />
+                <SvgPath d="M11 15h.01" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchExclamationPoint has no {variant!r} variant; available: outline"
+            f"SearchExclamationPoint has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -167,10 +289,10 @@ def SearchExclamationPoint(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={11} cy={11} r={8} />
-            <SvgPath d="m21 21-4.3-4.3" />
-            <SvgPath d="M11 7v4" />
-            <SvgPath d="M11 15h.01" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="M11 7v4" />
+                <SvgPath d="M11 15h.01" />
     </Svg>
     )
 
@@ -183,9 +305,33 @@ def SearchSlash(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m13.5 8.5-5 5" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchSlash has no {variant!r} variant; available: outline"
+            f"SearchSlash has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -201,9 +347,9 @@ def SearchSlash(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m13.5 8.5-5 5" />
-            <SvgCircle cx={11} cy={11} r={8} />
-            <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="m13.5 8.5-5 5" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
     </Svg>
     )
 
@@ -216,9 +362,36 @@ def SearchSparkles(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M14 3h2" />
+                <SvgPath d="M15 2v2" />
+                <SvgPath d="M18.419 14A8 8 0 1 1 10 3.062" />
+                <SvgPath d="M19 6v4" />
+                <SvgPath d="m21 21-4.34-4.34" />
+                <SvgPath d="M21 8h-4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchSparkles has no {variant!r} variant; available: outline"
+            f"SearchSparkles has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -234,12 +407,12 @@ def SearchSparkles(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M14 3h2" />
-            <SvgPath d="M15 2v2" />
-            <SvgPath d="M18.419 14A8 8 0 1 1 10 3.062" />
-            <SvgPath d="M19 6v4" />
-            <SvgPath d="m21 21-4.34-4.34" />
-            <SvgPath d="M21 8h-4" />
+                <SvgPath d="M14 3h2" />
+                <SvgPath d="M15 2v2" />
+                <SvgPath d="M18.419 14A8 8 0 1 1 10 3.062" />
+                <SvgPath d="M19 6v4" />
+                <SvgPath d="m21 21-4.34-4.34" />
+                <SvgPath d="M21 8h-4" />
     </Svg>
     )
 
@@ -252,9 +425,34 @@ def SearchX(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m13.5 8.5-5 5" />
+                <SvgPath d="m8.5 8.5 5 5" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SearchX has no {variant!r} variant; available: outline"
+            f"SearchX has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -270,9 +468,9 @@ def SearchX(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m13.5 8.5-5 5" />
-            <SvgPath d="m8.5 8.5 5 5" />
-            <SvgCircle cx={11} cy={11} r={8} />
-            <SvgPath d="m21 21-4.3-4.3" />
+                <SvgPath d="m13.5 8.5-5 5" />
+                <SvgPath d="m8.5 8.5 5 5" />
+                <SvgCircle cx={11} cy={11} r={8} />
+                <SvgPath d="m21 21-4.3-4.3" />
     </Svg>
     )

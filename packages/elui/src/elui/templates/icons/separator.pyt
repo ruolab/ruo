@@ -16,9 +16,33 @@ def SeparatorHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m16 16-4 4-4-4" />
+                <SvgPath d="M3 12h18" />
+                <SvgPath d="m8 8 4-4 4 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SeparatorHorizontal has no {variant!r} variant; available: outline"
+            f"SeparatorHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def SeparatorHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m16 16-4 4-4-4" />
-            <SvgPath d="M3 12h18" />
-            <SvgPath d="m8 8 4-4 4 4" />
+                <SvgPath d="m16 16-4 4-4-4" />
+                <SvgPath d="M3 12h18" />
+                <SvgPath d="m8 8 4-4 4 4" />
     </Svg>
     )
 
@@ -49,9 +73,33 @@ def SeparatorVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 3v18" />
+                <SvgPath d="m16 16 4-4-4-4" />
+                <SvgPath d="m8 8-4 4 4 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SeparatorVertical has no {variant!r} variant; available: outline"
+            f"SeparatorVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,8 +115,8 @@ def SeparatorVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 3v18" />
-            <SvgPath d="m16 16 4-4-4-4" />
-            <SvgPath d="m8 8-4 4 4 4" />
+                <SvgPath d="M12 3v18" />
+                <SvgPath d="m16 16 4-4-4-4" />
+                <SvgPath d="m8 8-4 4 4 4" />
     </Svg>
     )

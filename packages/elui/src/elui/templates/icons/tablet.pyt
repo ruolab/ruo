@@ -16,9 +16,32 @@ def Tablet(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={16} height={20} x={4} y={2} rx={2} ry={2} />
+                <SvgLine x1={12} x2={12.01} y1={18} y2={18} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Tablet has no {variant!r} variant; available: outline"
+            f"Tablet has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Tablet(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={16} height={20} x={4} y={2} rx={2} ry={2} />
-            <SvgLine x1={12} x2={12.01} y1={18} y2={18} />
+                <SvgRect width={16} height={20} x={4} y={2} rx={2} ry={2} />
+                <SvgLine x1={12} x2={12.01} y1={18} y2={18} />
     </Svg>
     )
 
@@ -48,9 +71,33 @@ def TabletSmartphone(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2h-4.4" />
+                <SvgPath d="M7 18h.01" />
+                <SvgRect x={3} y={8} width={8} height={14} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"TabletSmartphone has no {variant!r} variant; available: outline"
+            f"TabletSmartphone has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +113,8 @@ def TabletSmartphone(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2h-4.4" />
-            <SvgPath d="M7 18h.01" />
-            <SvgRect x={3} y={8} width={8} height={14} rx={2} />
+                <SvgPath d="M5 4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2h-4.4" />
+                <SvgPath d="M7 18h.01" />
+                <SvgRect x={3} y={8} width={8} height={14} rx={2} />
     </Svg>
     )

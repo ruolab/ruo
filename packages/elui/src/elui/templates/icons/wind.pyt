@@ -16,9 +16,33 @@ def Wind(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12.8 19.6A2 2 0 1 0 14 16H2" />
+                <SvgPath d="M17.5 8a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="M9.8 4.4A2 2 0 1 1 11 8H2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Wind has no {variant!r} variant; available: outline"
+            f"Wind has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def Wind(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12.8 19.6A2 2 0 1 0 14 16H2" />
-            <SvgPath d="M17.5 8a2.5 2.5 0 1 1 2 4H2" />
-            <SvgPath d="M9.8 4.4A2 2 0 1 1 11 8H2" />
+                <SvgPath d="M12.8 19.6A2 2 0 1 0 14 16H2" />
+                <SvgPath d="M17.5 8a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="M9.8 4.4A2 2 0 1 1 11 8H2" />
     </Svg>
     )
 
@@ -49,9 +73,34 @@ def WindArrowDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M11 3v6" />
+                <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
+                <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="m8 6 3 3 3-3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"WindArrowDown has no {variant!r} variant; available: outline"
+            f"WindArrowDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,10 +116,10 @@ def WindArrowDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M11 3v6" />
-            <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
-            <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
-            <SvgPath d="m8 6 3 3 3-3" />
+                <SvgPath d="M11 3v6" />
+                <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
+                <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="m8 6 3 3 3-3" />
     </Svg>
     )
 
@@ -83,9 +132,34 @@ def WindArrowUp(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M11 3v6" />
+                <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
+                <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="m8 6 3-3 3 3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"WindArrowUp has no {variant!r} variant; available: outline"
+            f"WindArrowUp has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -101,9 +175,9 @@ def WindArrowUp(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M11 3v6" />
-            <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
-            <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
-            <SvgPath d="m8 6 3-3 3 3" />
+                <SvgPath d="M11 3v6" />
+                <SvgPath d="M12.8 20.6A2 2 0 1 0 14 17H2" />
+                <SvgPath d="M17.5 9a2.5 2.5 0 1 1 2 4H2" />
+                <SvgPath d="m8 6 3-3 3 3" />
     </Svg>
     )

@@ -16,9 +16,33 @@ def Goal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 13V2l8 4-8 4" />
+                <SvgPath d="M20.561 10.222a9 9 0 1 1-12.55-5.29" />
+                <SvgPath d="M8.002 9.997a5 5 0 1 0 8.9 2.02" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Goal has no {variant!r} variant; available: outline"
+            f"Goal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def Goal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 13V2l8 4-8 4" />
-            <SvgPath d="M20.561 10.222a9 9 0 1 1-12.55-5.29" />
-            <SvgPath d="M8.002 9.997a5 5 0 1 0 8.9 2.02" />
+                <SvgPath d="M12 13V2l8 4-8 4" />
+                <SvgPath d="M20.561 10.222a9 9 0 1 1-12.55-5.29" />
+                <SvgPath d="M8.002 9.997a5 5 0 1 0 8.9 2.02" />
     </Svg>
     )

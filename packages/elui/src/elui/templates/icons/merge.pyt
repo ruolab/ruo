@@ -16,9 +16,33 @@ def Merge(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m8 6 4-4 4 4" />
+                <SvgPath d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" />
+                <SvgPath d="m20 22-5-5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Merge has no {variant!r} variant; available: outline"
+            f"Merge has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def Merge(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m8 6 4-4 4 4" />
-            <SvgPath d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" />
-            <SvgPath d="m20 22-5-5" />
+                <SvgPath d="m8 6 4-4 4 4" />
+                <SvgPath d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" />
+                <SvgPath d="m20 22-5-5" />
     </Svg>
     )

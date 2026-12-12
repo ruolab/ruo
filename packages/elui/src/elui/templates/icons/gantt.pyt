@@ -16,9 +16,33 @@ def GanttChart(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M6 5h12" />
+                <SvgPath d="M4 12h10" />
+                <SvgPath d="M12 19h8" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"GanttChart has no {variant!r} variant; available: outline"
+            f"GanttChart has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def GanttChart(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M6 5h12" />
-            <SvgPath d="M4 12h10" />
-            <SvgPath d="M12 19h8" />
+                <SvgPath d="M6 5h12" />
+                <SvgPath d="M4 12h10" />
+                <SvgPath d="M12 19h8" />
     </Svg>
     )
 
@@ -49,9 +73,34 @@ def GanttChartSquare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M9 8h7" />
+                <SvgPath d="M8 12h6" />
+                <SvgPath d="M11 16h5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"GanttChartSquare has no {variant!r} variant; available: outline"
+            f"GanttChartSquare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,9 +116,9 @@ def GanttChartSquare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgPath d="M9 8h7" />
-            <SvgPath d="M8 12h6" />
-            <SvgPath d="M11 16h5" />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M9 8h7" />
+                <SvgPath d="M8 12h6" />
+                <SvgPath d="M11 16h5" />
     </Svg>
     )

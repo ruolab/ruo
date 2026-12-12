@@ -16,9 +16,32 @@ def Unlock(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={11} x={3} y={11} rx={2} ry={2} />
+                <SvgPath d="M7 11V7a5 5 0 0 1 9.9-1" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Unlock has no {variant!r} variant; available: outline"
+            f"Unlock has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Unlock(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={11} x={3} y={11} rx={2} ry={2} />
-            <SvgPath d="M7 11V7a5 5 0 0 1 9.9-1" />
+                <SvgRect width={18} height={11} x={3} y={11} rx={2} ry={2} />
+                <SvgPath d="M7 11V7a5 5 0 0 1 9.9-1" />
     </Svg>
     )
 
@@ -48,9 +71,33 @@ def UnlockKeyhole(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={16} r={1} />
+                <SvgRect width={18} height={12} x={3} y={10} rx={2} />
+                <SvgPath d="M7 10V7a5 5 0 0 1 9.33-2.5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"UnlockKeyhole has no {variant!r} variant; available: outline"
+            f"UnlockKeyhole has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +113,8 @@ def UnlockKeyhole(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={16} r={1} />
-            <SvgRect width={18} height={12} x={3} y={10} rx={2} />
-            <SvgPath d="M7 10V7a5 5 0 0 1 9.33-2.5" />
+                <SvgCircle cx={12} cy={16} r={1} />
+                <SvgRect width={18} height={12} x={3} y={10} rx={2} />
+                <SvgPath d="M7 10V7a5 5 0 0 1 9.33-2.5" />
     </Svg>
     )

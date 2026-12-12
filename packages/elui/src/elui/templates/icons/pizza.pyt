@@ -16,9 +16,35 @@ def Pizza(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m12 14-1 1" />
+                <SvgPath d="m13.75 18.25-1.25 1.42" />
+                <SvgPath d="M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12" />
+                <SvgPath d="M18.8 9.3a1 1 0 0 0 2.1 7.7" />
+                <SvgPath d="M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Pizza has no {variant!r} variant; available: outline"
+            f"Pizza has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def Pizza(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m12 14-1 1" />
-            <SvgPath d="m13.75 18.25-1.25 1.42" />
-            <SvgPath d="M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12" />
-            <SvgPath d="M18.8 9.3a1 1 0 0 0 2.1 7.7" />
-            <SvgPath d="M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z" />
+                <SvgPath d="m12 14-1 1" />
+                <SvgPath d="m13.75 18.25-1.25 1.42" />
+                <SvgPath d="M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12" />
+                <SvgPath d="M18.8 9.3a1 1 0 0 0 2.1 7.7" />
+                <SvgPath d="M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z" />
     </Svg>
     )

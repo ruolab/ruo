@@ -16,9 +16,34 @@ def Turntable(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 12.01h.01" />
+                <SvgPath d="M18 8v4a8 8 0 0 1-1.07 4" />
+                <SvgCircle cx={10} cy={12} r={4} />
+                <SvgRect x={2} y={4} width={20} height={16} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Turntable has no {variant!r} variant; available: outline"
+            f"Turntable has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +59,9 @@ def Turntable(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 12.01h.01" />
-            <SvgPath d="M18 8v4a8 8 0 0 1-1.07 4" />
-            <SvgCircle cx={10} cy={12} r={4} />
-            <SvgRect x={2} y={4} width={20} height={16} rx={2} />
+                <SvgPath d="M10 12.01h.01" />
+                <SvgPath d="M18 8v4a8 8 0 0 1-1.07 4" />
+                <SvgCircle cx={10} cy={12} r={4} />
+                <SvgRect x={2} y={4} width={20} height={16} rx={2} />
     </Svg>
     )

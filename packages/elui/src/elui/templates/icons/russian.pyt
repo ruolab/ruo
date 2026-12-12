@@ -16,9 +16,32 @@ def RussianRuble(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M4 16h6" />
+                <SvgPath d="M7 20V5a1 1 0 0 1 1-1h6a4 4 0 0 1 0 8H4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"RussianRuble has no {variant!r} variant; available: outline"
+            f"RussianRuble has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +57,7 @@ def RussianRuble(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M4 16h6" />
-            <SvgPath d="M7 20V5a1 1 0 0 1 1-1h6a4 4 0 0 1 0 8H4" />
+                <SvgPath d="M4 16h6" />
+                <SvgPath d="M7 20V5a1 1 0 0 1 1-1h6a4 4 0 0 1 0 8H4" />
     </Svg>
     )

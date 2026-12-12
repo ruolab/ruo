@@ -16,9 +16,35 @@ def Scale(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 3v18" />
+                <SvgPath d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
+                <SvgPath d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
+                <SvgPath d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
+                <SvgPath d="M7 21h10" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Scale has no {variant!r} variant; available: outline"
+            f"Scale has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,11 +60,11 @@ def Scale(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 3v18" />
-            <SvgPath d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
-            <SvgPath d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
-            <SvgPath d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
-            <SvgPath d="M7 21h10" />
+                <SvgPath d="M12 3v18" />
+                <SvgPath d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
+                <SvgPath d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
+                <SvgPath d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
+                <SvgPath d="M7 21h10" />
     </Svg>
     )
 
@@ -51,9 +77,34 @@ def Scale3D(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
+                <SvgPath d="M5.293 18.707 11 13" />
+                <SvgCircle cx={19} cy={19} r={2} />
+                <SvgCircle cx={5} cy={5} r={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Scale3D has no {variant!r} variant; available: outline"
+            f"Scale3D has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -69,10 +120,10 @@ def Scale3D(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
-            <SvgPath d="M5.293 18.707 11 13" />
-            <SvgCircle cx={19} cy={19} r={2} />
-            <SvgCircle cx={5} cy={5} r={2} />
+                <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
+                <SvgPath d="M5.293 18.707 11 13" />
+                <SvgCircle cx={19} cy={19} r={2} />
+                <SvgCircle cx={5} cy={5} r={2} />
     </Svg>
     )
 
@@ -85,9 +136,34 @@ def Scale3d(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
+                <SvgPath d="M5.293 18.707 11 13" />
+                <SvgCircle cx={19} cy={19} r={2} />
+                <SvgCircle cx={5} cy={5} r={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Scale3d has no {variant!r} variant; available: outline"
+            f"Scale3d has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -103,9 +179,9 @@ def Scale3d(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
-            <SvgPath d="M5.293 18.707 11 13" />
-            <SvgCircle cx={19} cy={19} r={2} />
-            <SvgCircle cx={5} cy={5} r={2} />
+                <SvgPath d="M5 7v11a1 1 0 0 0 1 1h11" />
+                <SvgPath d="M5.293 18.707 11 13" />
+                <SvgCircle cx={19} cy={19} r={2} />
+                <SvgCircle cx={5} cy={5} r={2} />
     </Svg>
     )

@@ -16,9 +16,32 @@ def Equal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgLine x1={5} x2={19} y1={9} y2={9} />
+                <SvgLine x1={5} x2={19} y1={15} y2={15} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Equal has no {variant!r} variant; available: outline"
+            f"Equal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Equal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgLine x1={5} x2={19} y1={9} y2={9} />
-            <SvgLine x1={5} x2={19} y1={15} y2={15} />
+                <SvgLine x1={5} x2={19} y1={9} y2={9} />
+                <SvgLine x1={5} x2={19} y1={15} y2={15} />
     </Svg>
     )
 
@@ -48,9 +71,32 @@ def EqualApproximately(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"EqualApproximately has no {variant!r} variant; available: outline"
+            f"EqualApproximately has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +112,8 @@ def EqualApproximately(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
-            <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
     </Svg>
     )
 
@@ -80,9 +126,33 @@ def EqualApproximatelyNot(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgLine x1={19} x2={5} y1={5} y2={19} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"EqualApproximatelyNot has no {variant!r} variant; available: outline"
+            f"EqualApproximatelyNot has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -98,9 +168,9 @@ def EqualApproximatelyNot(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
-            <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
-            <SvgLine x1={19} x2={5} y1={5} y2={19} />
+                <SvgPath d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgPath d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+                <SvgLine x1={19} x2={5} y1={5} y2={19} />
     </Svg>
     )
 
@@ -113,9 +183,33 @@ def EqualNot(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgLine x1={5} x2={19} y1={9} y2={9} />
+                <SvgLine x1={5} x2={19} y1={15} y2={15} />
+                <SvgLine x1={19} x2={5} y1={5} y2={19} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"EqualNot has no {variant!r} variant; available: outline"
+            f"EqualNot has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -131,9 +225,9 @@ def EqualNot(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgLine x1={5} x2={19} y1={9} y2={9} />
-            <SvgLine x1={5} x2={19} y1={15} y2={15} />
-            <SvgLine x1={19} x2={5} y1={5} y2={19} />
+                <SvgLine x1={5} x2={19} y1={9} y2={9} />
+                <SvgLine x1={5} x2={19} y1={15} y2={15} />
+                <SvgLine x1={19} x2={5} y1={5} y2={19} />
     </Svg>
     )
 
@@ -146,9 +240,33 @@ def EqualSquare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M7 10h10" />
+                <SvgPath d="M7 14h10" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"EqualSquare has no {variant!r} variant; available: outline"
+            f"EqualSquare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -164,8 +282,8 @@ def EqualSquare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgPath d="M7 10h10" />
-            <SvgPath d="M7 14h10" />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M7 10h10" />
+                <SvgPath d="M7 14h10" />
     </Svg>
     )

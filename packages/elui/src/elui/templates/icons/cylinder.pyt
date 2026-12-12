@@ -16,9 +16,32 @@ def Cylinder(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgEllipse cx={12} cy={5} rx={9} ry={3} />
+                <SvgPath d="M3 5v14a9 3 0 0 0 18 0V5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Cylinder has no {variant!r} variant; available: outline"
+            f"Cylinder has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +57,7 @@ def Cylinder(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgEllipse cx={12} cy={5} rx={9} ry={3} />
-            <SvgPath d="M3 5v14a9 3 0 0 0 18 0V5" />
+                <SvgEllipse cx={12} cy={5} rx={9} ry={3} />
+                <SvgPath d="M3 5v14a9 3 0 0 0 18 0V5" />
     </Svg>
     )

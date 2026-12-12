@@ -16,9 +16,33 @@ def Divide(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={6} r={1} />
+                <SvgLine x1={5} x2={19} y1={12} y2={12} />
+                <SvgCircle cx={12} cy={18} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Divide has no {variant!r} variant; available: outline"
+            f"Divide has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def Divide(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={6} r={1} />
-            <SvgLine x1={5} x2={19} y1={12} y2={12} />
-            <SvgCircle cx={12} cy={18} r={1} />
+                <SvgCircle cx={12} cy={6} r={1} />
+                <SvgLine x1={5} x2={19} y1={12} y2={12} />
+                <SvgCircle cx={12} cy={18} r={1} />
     </Svg>
     )
 
@@ -49,9 +73,34 @@ def DivideCircle(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgLine x1={8} x2={16} y1={12} y2={12} />
+                <SvgLine x1={12} x2={12} y1={16} y2={16} />
+                <SvgLine x1={12} x2={12} y1={8} y2={8} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"DivideCircle has no {variant!r} variant; available: outline"
+            f"DivideCircle has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,10 +116,10 @@ def DivideCircle(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgLine x1={8} x2={16} y1={12} y2={12} />
-            <SvgLine x1={12} x2={12} y1={16} y2={16} />
-            <SvgLine x1={12} x2={12} y1={8} y2={8} />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgLine x1={8} x2={16} y1={12} y2={12} />
+                <SvgLine x1={12} x2={12} y1={16} y2={16} />
+                <SvgLine x1={12} x2={12} y1={8} y2={8} />
     </Svg>
     )
 
@@ -83,9 +132,34 @@ def DivideSquare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} ry={2} />
+                <SvgLine x1={8} x2={16} y1={12} y2={12} />
+                <SvgLine x1={12} x2={12} y1={16} y2={16} />
+                <SvgLine x1={12} x2={12} y1={8} y2={8} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"DivideSquare has no {variant!r} variant; available: outline"
+            f"DivideSquare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -101,9 +175,9 @@ def DivideSquare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} ry={2} />
-            <SvgLine x1={8} x2={16} y1={12} y2={12} />
-            <SvgLine x1={12} x2={12} y1={16} y2={16} />
-            <SvgLine x1={12} x2={12} y1={8} y2={8} />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} ry={2} />
+                <SvgLine x1={8} x2={16} y1={12} y2={12} />
+                <SvgLine x1={12} x2={12} y1={16} y2={16} />
+                <SvgLine x1={12} x2={12} y1={8} y2={8} />
     </Svg>
     )

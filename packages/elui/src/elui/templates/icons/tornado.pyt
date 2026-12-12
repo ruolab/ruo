@@ -16,9 +16,35 @@ def Tornado(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M21 4H3" />
+                <SvgPath d="M18 8H6" />
+                <SvgPath d="M19 12H9" />
+                <SvgPath d="M16 16h-6" />
+                <SvgPath d="M11 20H9" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Tornado has no {variant!r} variant; available: outline"
+            f"Tornado has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def Tornado(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M21 4H3" />
-            <SvgPath d="M18 8H6" />
-            <SvgPath d="M19 12H9" />
-            <SvgPath d="M16 16h-6" />
-            <SvgPath d="M11 20H9" />
+                <SvgPath d="M21 4H3" />
+                <SvgPath d="M18 8H6" />
+                <SvgPath d="M19 12H9" />
+                <SvgPath d="M16 16h-6" />
+                <SvgPath d="M11 20H9" />
     </Svg>
     )

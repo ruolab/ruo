@@ -16,9 +16,36 @@ def Move(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 2v20" />
+                <SvgPath d="m15 19-3 3-3-3" />
+                <SvgPath d="m19 9 3 3-3 3" />
+                <SvgPath d="M2 12h20" />
+                <SvgPath d="m5 9-3 3 3 3" />
+                <SvgPath d="m9 5 3-3 3 3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Move has no {variant!r} variant; available: outline"
+            f"Move has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,12 +61,12 @@ def Move(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 2v20" />
-            <SvgPath d="m15 19-3 3-3-3" />
-            <SvgPath d="m19 9 3 3-3 3" />
-            <SvgPath d="M2 12h20" />
-            <SvgPath d="m5 9-3 3 3 3" />
-            <SvgPath d="m9 5 3-3 3 3" />
+                <SvgPath d="M12 2v20" />
+                <SvgPath d="m15 19-3 3-3-3" />
+                <SvgPath d="m19 9 3 3-3 3" />
+                <SvgPath d="M2 12h20" />
+                <SvgPath d="m5 9-3 3 3 3" />
+                <SvgPath d="m9 5 3-3 3 3" />
     </Svg>
     )
 
@@ -52,9 +79,34 @@ def Move3D(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 3v16h16" />
+                <SvgPath d="m5 19 6-6" />
+                <SvgPath d="m2 6 3-3 3 3" />
+                <SvgPath d="m18 16 3 3-3 3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Move3D has no {variant!r} variant; available: outline"
+            f"Move3D has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -70,10 +122,10 @@ def Move3D(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 3v16h16" />
-            <SvgPath d="m5 19 6-6" />
-            <SvgPath d="m2 6 3-3 3 3" />
-            <SvgPath d="m18 16 3 3-3 3" />
+                <SvgPath d="M5 3v16h16" />
+                <SvgPath d="m5 19 6-6" />
+                <SvgPath d="m2 6 3-3 3 3" />
+                <SvgPath d="m18 16 3 3-3 3" />
     </Svg>
     )
 
@@ -86,9 +138,34 @@ def Move3d(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 3v16h16" />
+                <SvgPath d="m5 19 6-6" />
+                <SvgPath d="m2 6 3-3 3 3" />
+                <SvgPath d="m18 16 3 3-3 3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Move3d has no {variant!r} variant; available: outline"
+            f"Move3d has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -104,10 +181,10 @@ def Move3d(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 3v16h16" />
-            <SvgPath d="m5 19 6-6" />
-            <SvgPath d="m2 6 3-3 3 3" />
-            <SvgPath d="m18 16 3 3-3 3" />
+                <SvgPath d="M5 3v16h16" />
+                <SvgPath d="m5 19 6-6" />
+                <SvgPath d="m2 6 3-3 3 3" />
+                <SvgPath d="m18 16 3 3-3 3" />
     </Svg>
     )
 
@@ -120,9 +197,33 @@ def MoveDiagonal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M11 19H5v-6" />
+                <SvgPath d="M13 5h6v6" />
+                <SvgPath d="M19 5 5 19" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveDiagonal has no {variant!r} variant; available: outline"
+            f"MoveDiagonal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -138,9 +239,9 @@ def MoveDiagonal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M11 19H5v-6" />
-            <SvgPath d="M13 5h6v6" />
-            <SvgPath d="M19 5 5 19" />
+                <SvgPath d="M11 19H5v-6" />
+                <SvgPath d="M13 5h6v6" />
+                <SvgPath d="M19 5 5 19" />
     </Svg>
     )
 
@@ -153,9 +254,33 @@ def MoveDiagonal2(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M19 13v6h-6" />
+                <SvgPath d="M5 11V5h6" />
+                <SvgPath d="m5 5 14 14" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveDiagonal2 has no {variant!r} variant; available: outline"
+            f"MoveDiagonal2 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -171,9 +296,9 @@ def MoveDiagonal2(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M19 13v6h-6" />
-            <SvgPath d="M5 11V5h6" />
-            <SvgPath d="m5 5 14 14" />
+                <SvgPath d="M19 13v6h-6" />
+                <SvgPath d="M5 11V5h6" />
+                <SvgPath d="m5 5 14 14" />
     </Svg>
     )
 
@@ -186,9 +311,32 @@ def MoveDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m8 18 4 4 4-4" />
+                <SvgPath d="M12 2v20" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveDown has no {variant!r} variant; available: outline"
+            f"MoveDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -204,8 +352,8 @@ def MoveDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m8 18 4 4 4-4" />
-            <SvgPath d="M12 2v20" />
+                <SvgPath d="m8 18 4 4 4-4" />
+                <SvgPath d="M12 2v20" />
     </Svg>
     )
 
@@ -218,9 +366,32 @@ def MoveDownLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M11 19H5v-6" />
+                <SvgPath d="M19 5 5 19" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveDownLeft has no {variant!r} variant; available: outline"
+            f"MoveDownLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -236,8 +407,8 @@ def MoveDownLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M11 19H5v-6" />
-            <SvgPath d="M19 5 5 19" />
+                <SvgPath d="M11 19H5v-6" />
+                <SvgPath d="M19 5 5 19" />
     </Svg>
     )
 
@@ -250,9 +421,32 @@ def MoveDownRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M19 13v6h-6" />
+                <SvgPath d="m5 5 14 14" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveDownRight has no {variant!r} variant; available: outline"
+            f"MoveDownRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -268,8 +462,8 @@ def MoveDownRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M19 13v6h-6" />
-            <SvgPath d="m5 5 14 14" />
+                <SvgPath d="M19 13v6h-6" />
+                <SvgPath d="m5 5 14 14" />
     </Svg>
     )
 
@@ -282,9 +476,33 @@ def MoveHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m18 8 4 4-4 4" />
+                <SvgPath d="M2 12h20" />
+                <SvgPath d="m6 8-4 4 4 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveHorizontal has no {variant!r} variant; available: outline"
+            f"MoveHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -300,9 +518,9 @@ def MoveHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m18 8 4 4-4 4" />
-            <SvgPath d="M2 12h20" />
-            <SvgPath d="m6 8-4 4 4 4" />
+                <SvgPath d="m18 8 4 4-4 4" />
+                <SvgPath d="M2 12h20" />
+                <SvgPath d="m6 8-4 4 4 4" />
     </Svg>
     )
 
@@ -315,9 +533,32 @@ def MoveLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m6 8-4 4 4 4" />
+                <SvgPath d="M2 12h20" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveLeft has no {variant!r} variant; available: outline"
+            f"MoveLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -333,8 +574,8 @@ def MoveLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m6 8-4 4 4 4" />
-            <SvgPath d="M2 12h20" />
+                <SvgPath d="m6 8-4 4 4 4" />
+                <SvgPath d="M2 12h20" />
     </Svg>
     )
 
@@ -347,9 +588,32 @@ def MoveRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m18 8 4 4-4 4" />
+                <SvgPath d="M2 12h20" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveRight has no {variant!r} variant; available: outline"
+            f"MoveRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -365,8 +629,8 @@ def MoveRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m18 8 4 4-4 4" />
-            <SvgPath d="M2 12h20" />
+                <SvgPath d="m18 8 4 4-4 4" />
+                <SvgPath d="M2 12h20" />
     </Svg>
     )
 
@@ -379,9 +643,32 @@ def MoveUp(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m8 6 4-4 4 4" />
+                <SvgPath d="M12 2v20" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveUp has no {variant!r} variant; available: outline"
+            f"MoveUp has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -397,8 +684,8 @@ def MoveUp(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m8 6 4-4 4 4" />
-            <SvgPath d="M12 2v20" />
+                <SvgPath d="m8 6 4-4 4 4" />
+                <SvgPath d="M12 2v20" />
     </Svg>
     )
 
@@ -411,9 +698,32 @@ def MoveUpLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 11V5h6" />
+                <SvgPath d="m5 5 14 14" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveUpLeft has no {variant!r} variant; available: outline"
+            f"MoveUpLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -429,8 +739,8 @@ def MoveUpLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 11V5h6" />
-            <SvgPath d="m5 5 14 14" />
+                <SvgPath d="M5 11V5h6" />
+                <SvgPath d="m5 5 14 14" />
     </Svg>
     )
 
@@ -443,9 +753,32 @@ def MoveUpRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M13 5h6v6" />
+                <SvgPath d="M19 5 5 19" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveUpRight has no {variant!r} variant; available: outline"
+            f"MoveUpRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -461,8 +794,8 @@ def MoveUpRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M13 5h6v6" />
-            <SvgPath d="M19 5 5 19" />
+                <SvgPath d="M13 5h6v6" />
+                <SvgPath d="M19 5 5 19" />
     </Svg>
     )
 
@@ -475,9 +808,33 @@ def MoveVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 2v20" />
+                <SvgPath d="m8 18 4 4 4-4" />
+                <SvgPath d="m8 6 4-4 4 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoveVertical has no {variant!r} variant; available: outline"
+            f"MoveVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -493,8 +850,8 @@ def MoveVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 2v20" />
-            <SvgPath d="m8 18 4 4 4-4" />
-            <SvgPath d="m8 6 4-4 4 4" />
+                <SvgPath d="M12 2v20" />
+                <SvgPath d="m8 18 4 4 4-4" />
+                <SvgPath d="m8 6 4-4 4 4" />
     </Svg>
     )

@@ -16,9 +16,35 @@ def InspectionPanel(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M7 7h.01" />
+                <SvgPath d="M17 7h.01" />
+                <SvgPath d="M7 17h.01" />
+                <SvgPath d="M17 17h.01" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"InspectionPanel has no {variant!r} variant; available: outline"
+            f"InspectionPanel has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def InspectionPanel(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgPath d="M7 7h.01" />
-            <SvgPath d="M17 7h.01" />
-            <SvgPath d="M7 17h.01" />
-            <SvgPath d="M17 17h.01" />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M7 7h.01" />
+                <SvgPath d="M17 7h.01" />
+                <SvgPath d="M7 17h.01" />
+                <SvgPath d="M17 17h.01" />
     </Svg>
     )

@@ -16,9 +16,35 @@ def WholeWord(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={7} cy={12} r={3} />
+                <SvgPath d="M10 9v6" />
+                <SvgCircle cx={17} cy={12} r={3} />
+                <SvgPath d="M14 7v8" />
+                <SvgPath d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"WholeWord has no {variant!r} variant; available: outline"
+            f"WholeWord has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def WholeWord(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={7} cy={12} r={3} />
-            <SvgPath d="M10 9v6" />
-            <SvgCircle cx={17} cy={12} r={3} />
-            <SvgPath d="M14 7v8" />
-            <SvgPath d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1" />
+                <SvgCircle cx={7} cy={12} r={3} />
+                <SvgPath d="M10 9v6" />
+                <SvgCircle cx={17} cy={12} r={3} />
+                <SvgPath d="M14 7v8" />
+                <SvgPath d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1" />
     </Svg>
     )

@@ -16,9 +16,33 @@ def TurkishLira(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m14 10-8 4" />
+                <SvgPath d="M14 5 6 9" />
+                <SvgPath d="M18 12a8 8 0 0 1-7.003 7.937c-.547.07-.997-.385-.997-.937V4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"TurkishLira has no {variant!r} variant; available: outline"
+            f"TurkishLira has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def TurkishLira(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m14 10-8 4" />
-            <SvgPath d="M14 5 6 9" />
-            <SvgPath d="M18 12a8 8 0 0 1-7.003 7.937c-.547.07-.997-.385-.997-.937V4" />
+                <SvgPath d="m14 10-8 4" />
+                <SvgPath d="M14 5 6 9" />
+                <SvgPath d="M18 12a8 8 0 0 1-7.003 7.937c-.547.07-.997-.385-.997-.937V4" />
     </Svg>
     )

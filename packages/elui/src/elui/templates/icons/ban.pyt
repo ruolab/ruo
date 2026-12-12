@@ -16,9 +16,32 @@ def Ban(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M4.929 4.929 19.07 19.071" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Ban has no {variant!r} variant; available: outline"
+            f"Ban has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +57,7 @@ def Ban(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M4.929 4.929 19.07 19.071" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M4.929 4.929 19.07 19.071" />
     </Svg>
     )

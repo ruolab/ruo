@@ -16,9 +16,33 @@ def MoreHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={19} cy={12} r={1} />
+                <SvgCircle cx={5} cy={12} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoreHorizontal has no {variant!r} variant; available: outline"
+            f"MoreHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def MoreHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={1} />
-            <SvgCircle cx={19} cy={12} r={1} />
-            <SvgCircle cx={5} cy={12} r={1} />
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={19} cy={12} r={1} />
+                <SvgCircle cx={5} cy={12} r={1} />
     </Svg>
     )
 
@@ -49,9 +73,33 @@ def MoreVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={12} cy={5} r={1} />
+                <SvgCircle cx={12} cy={19} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MoreVertical has no {variant!r} variant; available: outline"
+            f"MoreVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,8 +115,8 @@ def MoreVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={1} />
-            <SvgCircle cx={12} cy={5} r={1} />
-            <SvgCircle cx={12} cy={19} r={1} />
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={12} cy={5} r={1} />
+                <SvgCircle cx={12} cy={19} r={1} />
     </Svg>
     )

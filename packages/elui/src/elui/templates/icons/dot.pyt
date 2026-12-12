@@ -16,9 +16,31 @@ def Dot(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Dot has no {variant!r} variant; available: outline"
+            f"Dot has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +56,7 @@ def Dot(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={12} cy={12} r={1} />
     </Svg>
     )
 
@@ -47,9 +69,32 @@ def DotSquare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgCircle cx={12} cy={12} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"DotSquare has no {variant!r} variant; available: outline"
+            f"DotSquare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -65,7 +110,7 @@ def DotSquare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgCircle cx={12} cy={12} r={1} />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgCircle cx={12} cy={12} r={1} />
     </Svg>
     )

@@ -119,9 +119,10 @@ Les icônes acceptent `size`, `variant`, `color`, `strokeWidth`, `className`, le
 />
 ```
 
-Variantes disponibles selon la géométrie source : `outline` pour toutes les icônes, plus `solid`,
-`mini` et `micro` pour celles fournies par Heroicons (les autres lèvent une `ValueError` explicite
-plutôt que de casser le dessin).
+Variantes : `outline` partout ; `solid`, `mini` et `micro` utilisent la géométrie native Heroicons
+quand elle existe. Sinon `solid` remplit le tracé avec un contour fin (pour ne pas perdre les traits
+ouverts) et `mini`/`micro` rendent l'icône en 20/16 px. Aucune variante ne casse le dessin ; une
+variante inconnue lève une `ValueError`.
 
 Les utilitaires Tailwind utilisés par les composants sont générés par `utils/tailwind.py` :
 ajoutez `tailwindCss()` à la feuille de styles de votre application, comme dans

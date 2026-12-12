@@ -16,9 +16,33 @@ def ClosedCaption(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 9.17a3 3 0 1 0 0 5.66" />
+                <SvgPath d="M17 9.17a3 3 0 1 0 0 5.66" />
+                <SvgRect x={2} y={5} width={20} height={14} rx={2} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClosedCaption has no {variant!r} variant; available: outline"
+            f"ClosedCaption has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def ClosedCaption(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 9.17a3 3 0 1 0 0 5.66" />
-            <SvgPath d="M17 9.17a3 3 0 1 0 0 5.66" />
-            <SvgRect x={2} y={5} width={20} height={14} rx={2} />
+                <SvgPath d="M10 9.17a3 3 0 1 0 0 5.66" />
+                <SvgPath d="M17 9.17a3 3 0 1 0 0 5.66" />
+                <SvgRect x={2} y={5} width={20} height={14} rx={2} />
     </Svg>
     )

@@ -161,25 +161,27 @@ def _nodeLine(tag: str, attrs: dict[str, object], indent: str) -> str:
 
 def _svgOpen(variant: str, viewBox: str, *, indent: str = "        ") -> list[str]:
     outline = variant == "outline"
+    derived = variant == "solid-derived"
+    stroked = outline or derived
     lines = [
         f"{indent}<Svg",
         f"{indent}    width={{size}}",
         f"{indent}    height={{size}}",
         f'{indent}    viewBox="{viewBox}"',
-        (
-            f'{indent}    fill="none"'
-            if outline
-            else f'{indent}    fill={{color or "currentColor"}}'
-        ),
+        f'{indent}    fill="none"' if outline else f'{indent}    fill={{color or "currentColor"}}',
         (
             f'{indent}    stroke={{color or "currentColor"}}'
-            if outline
+            if stroked
             else f'{indent}    stroke="none"'
         ),
     ]
     if outline:
+        lines.append(f"{indent}    strokeWidth={{strokeWidth}}")
+    elif derived:
+        # Hairline stroke keeps open paths (a search handle...) visible.
+        lines.append(f"{indent}    strokeWidth={{1}}")
+    if stroked:
         lines += [
-            f"{indent}    strokeWidth={{strokeWidth}}",
             f'{indent}    strokeLinecap="round"',
             f'{indent}    strokeLinejoin="round"',
         ]
@@ -193,9 +195,6 @@ def _svgOpen(variant: str, viewBox: str, *, indent: str = "        ") -> list[st
 
 
 def _renderIcon(name: str, variants: dict[str, Variant], component: str) -> list[str]:
-    available = [
-        variant for variant in ("outline", "solid", "mini", "micro") if variant in variants
-    ]
     lines = [
         "",
         "",
@@ -208,33 +207,41 @@ def _renderIcon(name: str, variants: dict[str, Variant], component: str) -> list
         "    **props: Any,",
         ") -> Element:",
     ]
-    for variant in available:
-        if variant == "outline":
+    for variant in ("solid", "mini", "micro"):
+        if variant not in variants:
             continue
         viewBox, nodes = variants[variant]
         lines += [
             f'    if variant == "{variant}":',
             "        return (",
             *_svgOpen(variant, viewBox, indent="            "),
-            *(_nodeLine(tag, attrs, "            ") for tag, attrs in nodes),
+            *(_nodeLine(tag, attrs, "                ") for tag, attrs in nodes),
             "        </Svg>",
             "        )",
         ]
-    expected = ", ".join(f'"{variant}"' for variant in available)
-    variantCheck = (
-        f"    if variant not in ({expected},):"
-        if len(available) > 1
-        else '    if variant != "outline":'
-    )
-    message = ", ".join(available)
+    if "solid" not in variants:
+        lines += [
+            '    if variant == "solid":',
+            "        return (",
+            *_svgOpen("solid-derived", "0 0 24 24", indent="            "),
+            *(_nodeLine(tag, attrs, "                ") for tag, attrs in variants["outline"][1]),
+            "        </Svg>",
+            "        )",
+        ]
+    for variant, fallback in (("mini", 20), ("micro", 16)):
+        if variant not in variants:
+            lines += [f'    if variant == "{variant}":', f"        size = {fallback}"]
     lines += [
-        variantCheck,
+        '    if variant not in ("outline", "mini", "micro"):',
         "        raise ValueError(",
-        f'            f"{component} has no {{variant!r}} variant; available: {message}"',
+        (
+            f'            f"{component} has no {{variant!r}} variant; '
+            'available: outline, solid, mini, micro"'
+        ),
         "        )",
         "    return (",
         *_svgOpen("outline", variants["outline"][0]),
-        *(_nodeLine(tag, attrs, "            ") for tag, attrs in variants["outline"][1]),
+        *(_nodeLine(tag, attrs, "                ") for tag, attrs in variants["outline"][1]),
         "    </Svg>",
         "    )",
     ]

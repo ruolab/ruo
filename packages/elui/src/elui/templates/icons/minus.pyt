@@ -16,9 +16,31 @@ def Minus(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M5 12h14" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Minus has no {variant!r} variant; available: outline"
+            f"Minus has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,7 +56,7 @@ def Minus(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M5 12h14" />
+                <SvgPath d="M5 12h14" />
     </Svg>
     )
 
@@ -47,9 +69,32 @@ def MinusCircle(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M8 12h8" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MinusCircle has no {variant!r} variant; available: outline"
+            f"MinusCircle has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -65,8 +110,8 @@ def MinusCircle(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M8 12h8" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M8 12h8" />
     </Svg>
     )
 
@@ -91,7 +136,7 @@ def MinusSmall(
                 extraProps={props}
                 style={{"cornerShape": "squircle"}}
             >
-            <SvgPath fillRule="evenodd" d="M5.25 12a.75.75 0 0 1 .75-.75h12a.75.75 0 0 1 0 1.5H6a.75.75 0 0 1-.75-.75Z" clipRule="evenodd" />
+                <SvgPath fillRule="evenodd" d="M5.25 12a.75.75 0 0 1 .75-.75h12a.75.75 0 0 1 0 1.5H6a.75.75 0 0 1-.75-.75Z" clipRule="evenodd" />
         </Svg>
         )
     if variant == "mini":
@@ -106,12 +151,14 @@ def MinusSmall(
                 extraProps={props}
                 style={{"cornerShape": "squircle"}}
             >
-            <SvgPath d="M6.75 9.25a.75.75 0 0 0 0 1.5h6.5a.75.75 0 0 0 0-1.5h-6.5Z" />
+                <SvgPath d="M6.75 9.25a.75.75 0 0 0 0 1.5h6.5a.75.75 0 0 0 0-1.5h-6.5Z" />
         </Svg>
         )
-    if variant not in ("outline", "solid", "mini",):
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MinusSmall has no {variant!r} variant; available: outline, solid, mini"
+            f"MinusSmall has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -127,7 +174,7 @@ def MinusSmall(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M18 12H6" />
+                <SvgPath d="M18 12H6" />
     </Svg>
     )
 
@@ -140,9 +187,32 @@ def MinusSquare(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M8 12h8" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"MinusSquare has no {variant!r} variant; available: outline"
+            f"MinusSquare has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -158,7 +228,7 @@ def MinusSquare(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgPath d="M8 12h8" />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M8 12h8" />
     </Svg>
     )

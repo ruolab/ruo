@@ -16,9 +16,32 @@ def Clock(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4 2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock has no {variant!r} variant; available: outline"
+            f"Clock has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Clock(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l4 2" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4 2" />
     </Svg>
     )
 
@@ -48,9 +71,32 @@ def Clock1(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l2-4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock1 has no {variant!r} variant; available: outline"
+            f"Clock1 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +112,8 @@ def Clock1(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l2-4" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l2-4" />
     </Svg>
     )
 
@@ -80,9 +126,32 @@ def Clock10(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-4-2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock10 has no {variant!r} variant; available: outline"
+            f"Clock10 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -98,8 +167,8 @@ def Clock10(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l-4-2" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-4-2" />
     </Svg>
     )
 
@@ -112,9 +181,32 @@ def Clock11(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-2-4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock11 has no {variant!r} variant; available: outline"
+            f"Clock11 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -130,8 +222,8 @@ def Clock11(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l-2-4" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-2-4" />
     </Svg>
     )
 
@@ -144,9 +236,32 @@ def Clock12(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock12 has no {variant!r} variant; available: outline"
+            f"Clock12 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -162,8 +277,8 @@ def Clock12(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6" />
     </Svg>
     )
 
@@ -176,9 +291,32 @@ def Clock2(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4-2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock2 has no {variant!r} variant; available: outline"
+            f"Clock2 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -194,8 +332,8 @@ def Clock2(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l4-2" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4-2" />
     </Svg>
     )
 
@@ -208,9 +346,32 @@ def Clock3(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6h4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock3 has no {variant!r} variant; available: outline"
+            f"Clock3 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -226,8 +387,8 @@ def Clock3(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6h4" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6h4" />
     </Svg>
     )
 
@@ -240,9 +401,32 @@ def Clock4(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4 2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock4 has no {variant!r} variant; available: outline"
+            f"Clock4 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -258,8 +442,8 @@ def Clock4(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l4 2" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l4 2" />
     </Svg>
     )
 
@@ -272,9 +456,32 @@ def Clock5(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l2 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock5 has no {variant!r} variant; available: outline"
+            f"Clock5 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -290,8 +497,8 @@ def Clock5(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l2 4" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l2 4" />
     </Svg>
     )
 
@@ -304,9 +511,32 @@ def Clock6(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v10" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock6 has no {variant!r} variant; available: outline"
+            f"Clock6 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -322,8 +552,8 @@ def Clock6(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v10" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v10" />
     </Svg>
     )
 
@@ -336,9 +566,32 @@ def Clock7(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-2 4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock7 has no {variant!r} variant; available: outline"
+            f"Clock7 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -354,8 +607,8 @@ def Clock7(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l-2 4" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-2 4" />
     </Svg>
     )
 
@@ -368,9 +621,32 @@ def Clock8(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-4 2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock8 has no {variant!r} variant; available: outline"
+            f"Clock8 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -386,8 +662,8 @@ def Clock8(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6l-4 2" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6l-4 2" />
     </Svg>
     )
 
@@ -400,9 +676,32 @@ def Clock9(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6H8" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Clock9 has no {variant!r} variant; available: outline"
+            f"Clock9 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -418,8 +717,8 @@ def Clock9(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={12} r={10} />
-            <SvgPath d="M12 6v6H8" />
+                <SvgCircle cx={12} cy={12} r={10} />
+                <SvgPath d="M12 6v6H8" />
     </Svg>
     )
 
@@ -432,9 +731,34 @@ def ClockAlert(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M20 12v5" />
+                <SvgPath d="M20 21h.01" />
+                <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockAlert has no {variant!r} variant; available: outline"
+            f"ClockAlert has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -450,10 +774,10 @@ def ClockAlert(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l4 2" />
-            <SvgPath d="M20 12v5" />
-            <SvgPath d="M20 21h.01" />
-            <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M20 12v5" />
+                <SvgPath d="M20 21h.01" />
+                <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
     </Svg>
     )
 
@@ -466,9 +790,34 @@ def ClockArrowDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l2.422 1.211" />
+                <SvgPath d="m18 21-3-3" />
+                <SvgPath d="m21 18-3 3v-6" />
+                <SvgPath d="M21.83 13.849a10 10 0 1 0-8.565 8.073" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockArrowDown has no {variant!r} variant; available: outline"
+            f"ClockArrowDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -484,10 +833,10 @@ def ClockArrowDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l2.422 1.211" />
-            <SvgPath d="m18 21-3-3" />
-            <SvgPath d="m21 18-3 3v-6" />
-            <SvgPath d="M21.83 13.849a10 10 0 1 0-8.565 8.073" />
+                <SvgPath d="M12 6v6l2.422 1.211" />
+                <SvgPath d="m18 21-3-3" />
+                <SvgPath d="m21 18-3 3v-6" />
+                <SvgPath d="M21.83 13.849a10 10 0 1 0-8.565 8.073" />
     </Svg>
     )
 
@@ -500,9 +849,34 @@ def ClockArrowLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l2.229 1.114" />
+                <SvgPath d="M13.265 21.92a10 10 0 1 1 8.565-8.073" />
+                <SvgPath d="M15 18h6" />
+                <SvgPath d="m18 15-3 3 3 3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockArrowLeft has no {variant!r} variant; available: outline"
+            f"ClockArrowLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -518,10 +892,10 @@ def ClockArrowLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l2.229 1.114" />
-            <SvgPath d="M13.265 21.92a10 10 0 1 1 8.565-8.073" />
-            <SvgPath d="M15 18h6" />
-            <SvgPath d="m18 15-3 3 3 3" />
+                <SvgPath d="M12 6v6l2.229 1.114" />
+                <SvgPath d="M13.265 21.92a10 10 0 1 1 8.565-8.073" />
+                <SvgPath d="M15 18h6" />
+                <SvgPath d="m18 15-3 3 3 3" />
     </Svg>
     )
 
@@ -534,9 +908,34 @@ def ClockArrowRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l2.422 1.211" />
+                <SvgPath d="M13.85 21.83a10 10 0 1 1 8.07-8.566" />
+                <SvgPath d="m18 15 3 3-3 3" />
+                <SvgPath d="M21 18h-6" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockArrowRight has no {variant!r} variant; available: outline"
+            f"ClockArrowRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -552,10 +951,10 @@ def ClockArrowRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l2.422 1.211" />
-            <SvgPath d="M13.85 21.83a10 10 0 1 1 8.07-8.566" />
-            <SvgPath d="m18 15 3 3-3 3" />
-            <SvgPath d="M21 18h-6" />
+                <SvgPath d="M12 6v6l2.422 1.211" />
+                <SvgPath d="M13.85 21.83a10 10 0 1 1 8.07-8.566" />
+                <SvgPath d="m18 15 3 3-3 3" />
+                <SvgPath d="M21 18h-6" />
     </Svg>
     )
 
@@ -568,9 +967,34 @@ def ClockArrowUp(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l2.229 1.114" />
+                <SvgPath d="M18 15v6" />
+                <SvgPath d="m21 18-3-3-3 3" />
+                <SvgPath d="M21.92 13.265a10 10 0 1 0-8.073 8.565" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockArrowUp has no {variant!r} variant; available: outline"
+            f"ClockArrowUp has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -586,10 +1010,10 @@ def ClockArrowUp(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l2.229 1.114" />
-            <SvgPath d="M18 15v6" />
-            <SvgPath d="m21 18-3-3-3 3" />
-            <SvgPath d="M21.92 13.265a10 10 0 1 0-8.073 8.565" />
+                <SvgPath d="M12 6v6l2.229 1.114" />
+                <SvgPath d="M18 15v6" />
+                <SvgPath d="m21 18-3-3-3 3" />
+                <SvgPath d="M21.92 13.265a10 10 0 1 0-8.073 8.565" />
     </Svg>
     )
 
@@ -602,9 +1026,33 @@ def ClockCheck(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M21.95 13a10 10 0 1 0-8.685 8.92" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="m16 19 2 2 4-4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockCheck has no {variant!r} variant; available: outline"
+            f"ClockCheck has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -620,9 +1068,9 @@ def ClockCheck(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M21.95 13a10 10 0 1 0-8.685 8.92" />
-            <SvgPath d="M12 6v6l4 2" />
-            <SvgPath d="m16 19 2 2 4-4" />
+                <SvgPath d="M21.95 13a10 10 0 1 0-8.685 8.92" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="m16 19 2 2 4-4" />
     </Svg>
     )
 
@@ -635,9 +1083,34 @@ def ClockExclamationPoint(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M20 12v5" />
+                <SvgPath d="M20 21h.01" />
+                <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockExclamationPoint has no {variant!r} variant; available: outline"
+            f"ClockExclamationPoint has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -653,10 +1126,10 @@ def ClockExclamationPoint(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l4 2" />
-            <SvgPath d="M20 12v5" />
-            <SvgPath d="M20 21h.01" />
-            <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M20 12v5" />
+                <SvgPath d="M20 21h.01" />
+                <SvgPath d="M21.25 8.2A10 10 0 1 0 16 21.16" />
     </Svg>
     )
 
@@ -669,9 +1142,36 @@ def ClockFading(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 2a10 10 0 0 1 7.38 16.75" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M2.5 8.875a10 10 0 0 0-.5 3" />
+                <SvgPath d="M2.83 16a10 10 0 0 0 2.43 3.4" />
+                <SvgPath d="M4.636 5.235a10 10 0 0 1 .891-.857" />
+                <SvgPath d="M8.644 21.42a10 10 0 0 0 7.631-.38" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockFading has no {variant!r} variant; available: outline"
+            f"ClockFading has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -687,12 +1187,12 @@ def ClockFading(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 2a10 10 0 0 1 7.38 16.75" />
-            <SvgPath d="M12 6v6l4 2" />
-            <SvgPath d="M2.5 8.875a10 10 0 0 0-.5 3" />
-            <SvgPath d="M2.83 16a10 10 0 0 0 2.43 3.4" />
-            <SvgPath d="M4.636 5.235a10 10 0 0 1 .891-.857" />
-            <SvgPath d="M8.644 21.42a10 10 0 0 0 7.631-.38" />
+                <SvgPath d="M12 2a10 10 0 0 1 7.38 16.75" />
+                <SvgPath d="M12 6v6l4 2" />
+                <SvgPath d="M2.5 8.875a10 10 0 0 0-.5 3" />
+                <SvgPath d="M2.83 16a10 10 0 0 0 2.43 3.4" />
+                <SvgPath d="M4.636 5.235a10 10 0 0 1 .891-.857" />
+                <SvgPath d="M8.644 21.42a10 10 0 0 0 7.631-.38" />
     </Svg>
     )
 
@@ -705,9 +1205,34 @@ def ClockPlus(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 6v6l3.644 1.822" />
+                <SvgPath d="M16 19h6" />
+                <SvgPath d="M19 16v6" />
+                <SvgPath d="M21.92 13.267a10 10 0 1 0-8.653 8.653" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ClockPlus has no {variant!r} variant; available: outline"
+            f"ClockPlus has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -723,9 +1248,9 @@ def ClockPlus(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 6v6l3.644 1.822" />
-            <SvgPath d="M16 19h6" />
-            <SvgPath d="M19 16v6" />
-            <SvgPath d="M21.92 13.267a10 10 0 1 0-8.653 8.653" />
+                <SvgPath d="M12 6v6l3.644 1.822" />
+                <SvgPath d="M16 19h6" />
+                <SvgPath d="M19 16v6" />
+                <SvgPath d="M21.92 13.267a10 10 0 1 0-8.653 8.653" />
     </Svg>
     )

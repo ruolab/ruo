@@ -16,9 +16,35 @@ def Shuttlecock(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m12 18-6-6-2.796 2.796a1 1 0 0 0 6 6z" />
+                <SvgPath d="m19 10 2.316.772a1 1 0 0 1 .684.949v2.535a1 1 0 0 1-.713.958L12 18" />
+                <SvgPath d="m3.204 14.796 6 6" />
+                <SvgPath d="m6 12 2.786-9.287A1 1 0 0 1 9.744 2h2.535a1 1 0 0 1 .949.684L14 5" />
+                <SvgPath d="m8 14 6-9h4a1 1 0 0 1 1 1v4l-9 6" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Shuttlecock has no {variant!r} variant; available: outline"
+            f"Shuttlecock has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def Shuttlecock(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m12 18-6-6-2.796 2.796a1 1 0 0 0 6 6z" />
-            <SvgPath d="m19 10 2.316.772a1 1 0 0 1 .684.949v2.535a1 1 0 0 1-.713.958L12 18" />
-            <SvgPath d="m3.204 14.796 6 6" />
-            <SvgPath d="m6 12 2.786-9.287A1 1 0 0 1 9.744 2h2.535a1 1 0 0 1 .949.684L14 5" />
-            <SvgPath d="m8 14 6-9h4a1 1 0 0 1 1 1v4l-9 6" />
+                <SvgPath d="m12 18-6-6-2.796 2.796a1 1 0 0 0 6 6z" />
+                <SvgPath d="m19 10 2.316.772a1 1 0 0 1 .684.949v2.535a1 1 0 0 1-.713.958L12 18" />
+                <SvgPath d="m3.204 14.796 6 6" />
+                <SvgPath d="m6 12 2.786-9.287A1 1 0 0 1 9.744 2h2.535a1 1 0 0 1 .949.684L14 5" />
+                <SvgPath d="m8 14 6-9h4a1 1 0 0 1 1 1v4l-9 6" />
     </Svg>
     )

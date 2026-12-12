@@ -16,9 +16,37 @@ def TramFront(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={16} height={16} x={4} y={3} rx={2} />
+                <SvgPath d="M4 11h16" />
+                <SvgPath d="M12 3v8" />
+                <SvgPath d="m8 19-2 3" />
+                <SvgPath d="m18 22-2-3" />
+                <SvgPath d="M8 15h.01" />
+                <SvgPath d="M16 15h.01" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"TramFront has no {variant!r} variant; available: outline"
+            f"TramFront has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,12 +62,12 @@ def TramFront(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={16} height={16} x={4} y={3} rx={2} />
-            <SvgPath d="M4 11h16" />
-            <SvgPath d="M12 3v8" />
-            <SvgPath d="m8 19-2 3" />
-            <SvgPath d="m18 22-2-3" />
-            <SvgPath d="M8 15h.01" />
-            <SvgPath d="M16 15h.01" />
+                <SvgRect width={16} height={16} x={4} y={3} rx={2} />
+                <SvgPath d="M4 11h16" />
+                <SvgPath d="M12 3v8" />
+                <SvgPath d="m8 19-2 3" />
+                <SvgPath d="m18 22-2-3" />
+                <SvgPath d="M8 15h.01" />
+                <SvgPath d="M16 15h.01" />
     </Svg>
     )

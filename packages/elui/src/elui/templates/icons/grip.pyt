@@ -16,9 +16,39 @@ def Grip(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={5} r={1} />
+                <SvgCircle cx={19} cy={5} r={1} />
+                <SvgCircle cx={5} cy={5} r={1} />
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={19} cy={12} r={1} />
+                <SvgCircle cx={5} cy={12} r={1} />
+                <SvgCircle cx={12} cy={19} r={1} />
+                <SvgCircle cx={19} cy={19} r={1} />
+                <SvgCircle cx={5} cy={19} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Grip has no {variant!r} variant; available: outline"
+            f"Grip has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,15 +64,15 @@ def Grip(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={5} r={1} />
-            <SvgCircle cx={19} cy={5} r={1} />
-            <SvgCircle cx={5} cy={5} r={1} />
-            <SvgCircle cx={12} cy={12} r={1} />
-            <SvgCircle cx={19} cy={12} r={1} />
-            <SvgCircle cx={5} cy={12} r={1} />
-            <SvgCircle cx={12} cy={19} r={1} />
-            <SvgCircle cx={19} cy={19} r={1} />
-            <SvgCircle cx={5} cy={19} r={1} />
+                <SvgCircle cx={12} cy={5} r={1} />
+                <SvgCircle cx={19} cy={5} r={1} />
+                <SvgCircle cx={5} cy={5} r={1} />
+                <SvgCircle cx={12} cy={12} r={1} />
+                <SvgCircle cx={19} cy={12} r={1} />
+                <SvgCircle cx={5} cy={12} r={1} />
+                <SvgCircle cx={12} cy={19} r={1} />
+                <SvgCircle cx={19} cy={19} r={1} />
+                <SvgCircle cx={5} cy={19} r={1} />
     </Svg>
     )
 
@@ -55,9 +85,36 @@ def GripHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={12} cy={9} r={1} />
+                <SvgCircle cx={19} cy={9} r={1} />
+                <SvgCircle cx={5} cy={9} r={1} />
+                <SvgCircle cx={12} cy={15} r={1} />
+                <SvgCircle cx={19} cy={15} r={1} />
+                <SvgCircle cx={5} cy={15} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"GripHorizontal has no {variant!r} variant; available: outline"
+            f"GripHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -73,12 +130,12 @@ def GripHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={12} cy={9} r={1} />
-            <SvgCircle cx={19} cy={9} r={1} />
-            <SvgCircle cx={5} cy={9} r={1} />
-            <SvgCircle cx={12} cy={15} r={1} />
-            <SvgCircle cx={19} cy={15} r={1} />
-            <SvgCircle cx={5} cy={15} r={1} />
+                <SvgCircle cx={12} cy={9} r={1} />
+                <SvgCircle cx={19} cy={9} r={1} />
+                <SvgCircle cx={5} cy={9} r={1} />
+                <SvgCircle cx={12} cy={15} r={1} />
+                <SvgCircle cx={19} cy={15} r={1} />
+                <SvgCircle cx={5} cy={15} r={1} />
     </Svg>
     )
 
@@ -91,9 +148,36 @@ def GripVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={9} cy={12} r={1} />
+                <SvgCircle cx={9} cy={5} r={1} />
+                <SvgCircle cx={9} cy={19} r={1} />
+                <SvgCircle cx={15} cy={12} r={1} />
+                <SvgCircle cx={15} cy={5} r={1} />
+                <SvgCircle cx={15} cy={19} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"GripVertical has no {variant!r} variant; available: outline"
+            f"GripVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -109,11 +193,11 @@ def GripVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={9} cy={12} r={1} />
-            <SvgCircle cx={9} cy={5} r={1} />
-            <SvgCircle cx={9} cy={19} r={1} />
-            <SvgCircle cx={15} cy={12} r={1} />
-            <SvgCircle cx={15} cy={5} r={1} />
-            <SvgCircle cx={15} cy={19} r={1} />
+                <SvgCircle cx={9} cy={12} r={1} />
+                <SvgCircle cx={9} cy={5} r={1} />
+                <SvgCircle cx={9} cy={19} r={1} />
+                <SvgCircle cx={15} cy={12} r={1} />
+                <SvgCircle cx={15} cy={5} r={1} />
+                <SvgCircle cx={15} cy={19} r={1} />
     </Svg>
     )

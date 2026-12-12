@@ -16,9 +16,34 @@ def Tablets(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={7} cy={7} r={5} />
+                <SvgCircle cx={17} cy={17} r={5} />
+                <SvgPath d="M12 17h10" />
+                <SvgPath d="m3.46 10.54 7.08-7.08" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Tablets has no {variant!r} variant; available: outline"
+            f"Tablets has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +59,9 @@ def Tablets(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={7} cy={7} r={5} />
-            <SvgCircle cx={17} cy={17} r={5} />
-            <SvgPath d="M12 17h10" />
-            <SvgPath d="m3.46 10.54 7.08-7.08" />
+                <SvgCircle cx={7} cy={7} r={5} />
+                <SvgCircle cx={17} cy={17} r={5} />
+                <SvgPath d="M12 17h10" />
+                <SvgPath d="m3.46 10.54 7.08-7.08" />
     </Svg>
     )

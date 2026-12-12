@@ -16,9 +16,32 @@ def Undo(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M3 7v6h6" />
+                <SvgPath d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Undo has no {variant!r} variant; available: outline"
+            f"Undo has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def Undo(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M3 7v6h6" />
-            <SvgPath d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+                <SvgPath d="M3 7v6h6" />
+                <SvgPath d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
     </Svg>
     )
 
@@ -48,9 +71,32 @@ def Undo2(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M9 14 4 9l5-5" />
+                <SvgPath d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Undo2 has no {variant!r} variant; available: outline"
+            f"Undo2 has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +112,8 @@ def Undo2(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M9 14 4 9l5-5" />
-            <SvgPath d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
+                <SvgPath d="M9 14 4 9l5-5" />
+                <SvgPath d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
     </Svg>
     )
 
@@ -80,9 +126,33 @@ def UndoDot(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+                <SvgPath d="M3 7v6h6" />
+                <SvgCircle cx={12} cy={17} r={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"UndoDot has no {variant!r} variant; available: outline"
+            f"UndoDot has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -98,8 +168,8 @@ def UndoDot(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M21 17a9 9 0 0 0-15-6.7L3 13" />
-            <SvgPath d="M3 7v6h6" />
-            <SvgCircle cx={12} cy={17} r={1} />
+                <SvgPath d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+                <SvgPath d="M3 7v6h6" />
+                <SvgCircle cx={12} cy={17} r={1} />
     </Svg>
     )

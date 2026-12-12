@@ -16,9 +16,36 @@ def TrianglesCenterlineDashedHorizontal(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 12H8" />
+                <SvgPath d="M16 12h-2" />
+                <SvgPath d="M22 12h-2" />
+                <SvgPath d="M4 12H2" />
+                <SvgPath d="M7.298 20.288A1 1 0 0 0 8 22h8a1 1 0 0 0 .703-1.712l-3.991-3.99a1 1 0 0 0-1.424-.001z" />
+                <SvgPath d="M7.298 3.712A1 1 0 0 1 8 2h8a1 1 0 0 1 .703 1.712l-3.991 3.99a1 1 0 0 1-1.424.001z" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"TrianglesCenterlineDashedHorizontal has no {variant!r} variant; available: outline"
+            f"TrianglesCenterlineDashedHorizontal has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,12 +61,12 @@ def TrianglesCenterlineDashedHorizontal(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 12H8" />
-            <SvgPath d="M16 12h-2" />
-            <SvgPath d="M22 12h-2" />
-            <SvgPath d="M4 12H2" />
-            <SvgPath d="M7.298 20.288A1 1 0 0 0 8 22h8a1 1 0 0 0 .703-1.712l-3.991-3.99a1 1 0 0 0-1.424-.001z" />
-            <SvgPath d="M7.298 3.712A1 1 0 0 1 8 2h8a1 1 0 0 1 .703 1.712l-3.991 3.99a1 1 0 0 1-1.424.001z" />
+                <SvgPath d="M10 12H8" />
+                <SvgPath d="M16 12h-2" />
+                <SvgPath d="M22 12h-2" />
+                <SvgPath d="M4 12H2" />
+                <SvgPath d="M7.298 20.288A1 1 0 0 0 8 22h8a1 1 0 0 0 .703-1.712l-3.991-3.99a1 1 0 0 0-1.424-.001z" />
+                <SvgPath d="M7.298 3.712A1 1 0 0 1 8 2h8a1 1 0 0 1 .703 1.712l-3.991 3.99a1 1 0 0 1-1.424.001z" />
     </Svg>
     )
 
@@ -52,9 +79,36 @@ def TrianglesCenterlineDashedVertical(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 14v2" />
+                <SvgPath d="M12 20v2" />
+                <SvgPath d="M12 2v2" />
+                <SvgPath d="M12 8v2" />
+                <SvgPath d="M20.288 16.703A1 1 0 0 0 22 16V8a1 1 0 0 0-1.712-.703l-3.99 3.991a1 1 0 0 0-.001 1.424z" />
+                <SvgPath d="M3.712 16.703A1 1 0 0 1 2 16V8a1 1 0 0 1 1.712-.703l3.99 3.991a1 1 0 0 1 .001 1.424z" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"TrianglesCenterlineDashedVertical has no {variant!r} variant; available: outline"
+            f"TrianglesCenterlineDashedVertical has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -70,11 +124,11 @@ def TrianglesCenterlineDashedVertical(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 14v2" />
-            <SvgPath d="M12 20v2" />
-            <SvgPath d="M12 2v2" />
-            <SvgPath d="M12 8v2" />
-            <SvgPath d="M20.288 16.703A1 1 0 0 0 22 16V8a1 1 0 0 0-1.712-.703l-3.99 3.991a1 1 0 0 0-.001 1.424z" />
-            <SvgPath d="M3.712 16.703A1 1 0 0 1 2 16V8a1 1 0 0 1 1.712-.703l3.99 3.991a1 1 0 0 1 .001 1.424z" />
+                <SvgPath d="M12 14v2" />
+                <SvgPath d="M12 20v2" />
+                <SvgPath d="M12 2v2" />
+                <SvgPath d="M12 8v2" />
+                <SvgPath d="M20.288 16.703A1 1 0 0 0 22 16V8a1 1 0 0 0-1.712-.703l-3.99 3.991a1 1 0 0 0-.001 1.424z" />
+                <SvgPath d="M3.712 16.703A1 1 0 0 1 2 16V8a1 1 0 0 1 1.712-.703l3.99 3.991a1 1 0 0 1 .001 1.424z" />
     </Svg>
     )

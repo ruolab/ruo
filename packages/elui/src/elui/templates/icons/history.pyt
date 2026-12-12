@@ -16,9 +16,33 @@ def History(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <SvgPath d="M3 3v5h5" />
+                <SvgPath d="M12 7v5l4 2" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"History has no {variant!r} variant; available: outline"
+            f"History has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def History(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-            <SvgPath d="M3 3v5h5" />
-            <SvgPath d="M12 7v5l4 2" />
+                <SvgPath d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <SvgPath d="M3 3v5h5" />
+                <SvgPath d="M12 7v5l4 2" />
     </Svg>
     )

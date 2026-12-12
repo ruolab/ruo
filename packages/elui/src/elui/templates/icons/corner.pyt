@@ -16,9 +16,32 @@ def CornerDownLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M20 4v7a4 4 0 0 1-4 4H4" />
+                <SvgPath d="m9 10-5 5 5 5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerDownLeft has no {variant!r} variant; available: outline"
+            f"CornerDownLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +57,8 @@ def CornerDownLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M20 4v7a4 4 0 0 1-4 4H4" />
-            <SvgPath d="m9 10-5 5 5 5" />
+                <SvgPath d="M20 4v7a4 4 0 0 1-4 4H4" />
+                <SvgPath d="m9 10-5 5 5 5" />
     </Svg>
     )
 
@@ -48,9 +71,32 @@ def CornerDownRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m15 10 5 5-5 5" />
+                <SvgPath d="M4 4v7a4 4 0 0 0 4 4h12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerDownRight has no {variant!r} variant; available: outline"
+            f"CornerDownRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -66,8 +112,8 @@ def CornerDownRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m15 10 5 5-5 5" />
-            <SvgPath d="M4 4v7a4 4 0 0 0 4 4h12" />
+                <SvgPath d="m15 10 5 5-5 5" />
+                <SvgPath d="M4 4v7a4 4 0 0 0 4 4h12" />
     </Svg>
     )
 
@@ -80,9 +126,32 @@ def CornerLeftDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m14 15-5 5-5-5" />
+                <SvgPath d="M20 4h-7a4 4 0 0 0-4 4v12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerLeftDown has no {variant!r} variant; available: outline"
+            f"CornerLeftDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -98,8 +167,8 @@ def CornerLeftDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m14 15-5 5-5-5" />
-            <SvgPath d="M20 4h-7a4 4 0 0 0-4 4v12" />
+                <SvgPath d="m14 15-5 5-5-5" />
+                <SvgPath d="M20 4h-7a4 4 0 0 0-4 4v12" />
     </Svg>
     )
 
@@ -112,9 +181,32 @@ def CornerLeftUp(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M14 9 9 4 4 9" />
+                <SvgPath d="M20 20h-7a4 4 0 0 1-4-4V4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerLeftUp has no {variant!r} variant; available: outline"
+            f"CornerLeftUp has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -130,8 +222,8 @@ def CornerLeftUp(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M14 9 9 4 4 9" />
-            <SvgPath d="M20 20h-7a4 4 0 0 1-4-4V4" />
+                <SvgPath d="M14 9 9 4 4 9" />
+                <SvgPath d="M20 20h-7a4 4 0 0 1-4-4V4" />
     </Svg>
     )
 
@@ -144,9 +236,32 @@ def CornerRightDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m10 15 5 5 5-5" />
+                <SvgPath d="M4 4h7a4 4 0 0 1 4 4v12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerRightDown has no {variant!r} variant; available: outline"
+            f"CornerRightDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -162,8 +277,8 @@ def CornerRightDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m10 15 5 5 5-5" />
-            <SvgPath d="M4 4h7a4 4 0 0 1 4 4v12" />
+                <SvgPath d="m10 15 5 5 5-5" />
+                <SvgPath d="M4 4h7a4 4 0 0 1 4 4v12" />
     </Svg>
     )
 
@@ -176,9 +291,32 @@ def CornerRightUp(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m10 9 5-5 5 5" />
+                <SvgPath d="M4 20h7a4 4 0 0 0 4-4V4" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerRightUp has no {variant!r} variant; available: outline"
+            f"CornerRightUp has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -194,8 +332,8 @@ def CornerRightUp(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m10 9 5-5 5 5" />
-            <SvgPath d="M4 20h7a4 4 0 0 0 4-4V4" />
+                <SvgPath d="m10 9 5-5 5 5" />
+                <SvgPath d="M4 20h7a4 4 0 0 0 4-4V4" />
     </Svg>
     )
 
@@ -208,9 +346,32 @@ def CornerUpLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                <SvgPath d="M9 14 4 9l5-5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerUpLeft has no {variant!r} variant; available: outline"
+            f"CornerUpLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -226,8 +387,8 @@ def CornerUpLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M20 20v-7a4 4 0 0 0-4-4H4" />
-            <SvgPath d="M9 14 4 9l5-5" />
+                <SvgPath d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                <SvgPath d="M9 14 4 9l5-5" />
     </Svg>
     )
 
@@ -240,9 +401,32 @@ def CornerUpRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m15 14 5-5-5-5" />
+                <SvgPath d="M4 20v-7a4 4 0 0 1 4-4h12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"CornerUpRight has no {variant!r} variant; available: outline"
+            f"CornerUpRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -258,7 +442,7 @@ def CornerUpRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m15 14 5-5-5-5" />
-            <SvgPath d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                <SvgPath d="m15 14 5-5-5-5" />
+                <SvgPath d="M4 20v-7a4 4 0 0 1 4-4h12" />
     </Svg>
     )

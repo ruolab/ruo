@@ -16,9 +16,33 @@ def SwissFranc(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M10 10h7" />
+                <SvgPath d="M10 20V5a1 1 0 0 1 1-1h7" />
+                <SvgPath d="M6 16h9" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"SwissFranc has no {variant!r} variant; available: outline"
+            f"SwissFranc has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def SwissFranc(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M10 10h7" />
-            <SvgPath d="M10 20V5a1 1 0 0 1 1-1h7" />
-            <SvgPath d="M6 16h9" />
+                <SvgPath d="M10 10h7" />
+                <SvgPath d="M10 20V5a1 1 0 0 1 1-1h7" />
+                <SvgPath d="M6 16h9" />
     </Svg>
     )

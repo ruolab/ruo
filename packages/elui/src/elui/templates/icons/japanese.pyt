@@ -16,9 +16,34 @@ def JapaneseYen(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M12 12v8" />
+                <SvgPath d="m6 4 6 8 6-8" />
+                <SvgPath d="M8 13h8" />
+                <SvgPath d="M8 17h8" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"JapaneseYen has no {variant!r} variant; available: outline"
+            f"JapaneseYen has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +59,9 @@ def JapaneseYen(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M12 12v8" />
-            <SvgPath d="m6 4 6 8 6-8" />
-            <SvgPath d="M8 13h8" />
-            <SvgPath d="M8 17h8" />
+                <SvgPath d="M12 12v8" />
+                <SvgPath d="m6 4 6 8 6-8" />
+                <SvgPath d="M8 13h8" />
+                <SvgPath d="M8 17h8" />
     </Svg>
     )

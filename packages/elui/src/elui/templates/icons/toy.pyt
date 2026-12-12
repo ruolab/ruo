@@ -16,9 +16,33 @@ def ToyBrick(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={12} x={3} y={8} rx={1} />
+                <SvgPath d="M10 8V5c0-.6-.4-1-1-1H6a1 1 0 0 0-1 1v3" />
+                <SvgPath d="M19 8V5c0-.6-.4-1-1-1h-3a1 1 0 0 0-1 1v3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"ToyBrick has no {variant!r} variant; available: outline"
+            f"ToyBrick has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def ToyBrick(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={12} x={3} y={8} rx={1} />
-            <SvgPath d="M10 8V5c0-.6-.4-1-1-1H6a1 1 0 0 0-1 1v3" />
-            <SvgPath d="M19 8V5c0-.6-.4-1-1-1h-3a1 1 0 0 0-1 1v3" />
+                <SvgRect width={18} height={12} x={3} y={8} rx={1} />
+                <SvgPath d="M10 8V5c0-.6-.4-1-1-1H6a1 1 0 0 0-1 1v3" />
+                <SvgPath d="M19 8V5c0-.6-.4-1-1-1h-3a1 1 0 0 0-1 1v3" />
     </Svg>
     )

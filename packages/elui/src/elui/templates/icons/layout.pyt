@@ -16,9 +16,33 @@ def Layout(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M3 9h18" />
+                <SvgPath d="M9 21V9" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Layout has no {variant!r} variant; available: outline"
+            f"Layout has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def Layout(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={18} x={3} y={3} rx={2} />
-            <SvgPath d="M3 9h18" />
-            <SvgPath d="M9 21V9" />
+                <SvgRect width={18} height={18} x={3} y={3} rx={2} />
+                <SvgPath d="M3 9h18" />
+                <SvgPath d="M9 21V9" />
     </Svg>
     )
 
@@ -49,9 +73,34 @@ def LayoutArrowDown(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgPath d="M18 3v18" />
+                <SvgPath d="m21 18-3 3-3-3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutArrowDown has no {variant!r} variant; available: outline"
+            f"LayoutArrowDown has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,10 +116,10 @@ def LayoutArrowDown(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={3} y={14} rx={1} />
-            <SvgPath d="M18 3v18" />
-            <SvgPath d="m21 18-3 3-3-3" />
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgPath d="M18 3v18" />
+                <SvgPath d="m21 18-3 3-3-3" />
     </Svg>
     )
 
@@ -83,9 +132,34 @@ def LayoutArrowRight(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgPath d="M3 18h18" />
+                <SvgPath d="m18 21 3-3-3-3" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutArrowRight has no {variant!r} variant; available: outline"
+            f"LayoutArrowRight has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -101,10 +175,10 @@ def LayoutArrowRight(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={3} rx={1} />
-            <SvgPath d="M3 18h18" />
-            <SvgPath d="m18 21 3-3-3-3" />
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgPath d="M3 18h18" />
+                <SvgPath d="m18 21 3-3-3-3" />
     </Svg>
     )
 
@@ -117,9 +191,34 @@ def LayoutDashboard(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={9} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={5} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={9} x={14} y={12} rx={1} />
+                <SvgRect width={7} height={5} x={3} y={16} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutDashboard has no {variant!r} variant; available: outline"
+            f"LayoutDashboard has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -135,10 +234,10 @@ def LayoutDashboard(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={9} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={5} x={14} y={3} rx={1} />
-            <SvgRect width={7} height={9} x={14} y={12} rx={1} />
-            <SvgRect width={7} height={5} x={3} y={16} rx={1} />
+                <SvgRect width={7} height={9} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={5} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={9} x={14} y={12} rx={1} />
+                <SvgRect width={7} height={5} x={3} y={16} rx={1} />
     </Svg>
     )
 
@@ -151,9 +250,33 @@ def LayoutFreeform(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={4} rx={1} />
+                <SvgRect width={7} height={7} x={4} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutFreeform has no {variant!r} variant; available: outline"
+            f"LayoutFreeform has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -169,9 +292,9 @@ def LayoutFreeform(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={4} rx={1} />
-            <SvgRect width={7} height={7} x={4} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={4} rx={1} />
+                <SvgRect width={7} height={7} x={4} y={14} rx={1} />
     </Svg>
     )
 
@@ -184,9 +307,34 @@ def LayoutGrid(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutGrid has no {variant!r} variant; available: outline"
+            f"LayoutGrid has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -202,10 +350,10 @@ def LayoutGrid(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={14} rx={1} />
-            <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
     </Svg>
     )
 
@@ -218,9 +366,34 @@ def LayoutGridCircles(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgCircle cx={17.5} cy={17.5} r={3.5} />
+                <SvgCircle cx={17.5} cy={6.5} r={3.5} />
+                <SvgCircle cx={6.5} cy={17.5} r={3.5} />
+                <SvgCircle cx={6.5} cy={6.5} r={3.5} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutGridCircles has no {variant!r} variant; available: outline"
+            f"LayoutGridCircles has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -236,10 +409,10 @@ def LayoutGridCircles(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgCircle cx={17.5} cy={17.5} r={3.5} />
-            <SvgCircle cx={17.5} cy={6.5} r={3.5} />
-            <SvgCircle cx={6.5} cy={17.5} r={3.5} />
-            <SvgCircle cx={6.5} cy={6.5} r={3.5} />
+                <SvgCircle cx={17.5} cy={17.5} r={3.5} />
+                <SvgCircle cx={17.5} cy={6.5} r={3.5} />
+                <SvgCircle cx={6.5} cy={17.5} r={3.5} />
+                <SvgCircle cx={6.5} cy={6.5} r={3.5} />
     </Svg>
     )
 
@@ -252,9 +425,35 @@ def LayoutGridPlus(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M15 18h6" />
+                <SvgPath d="M18 15v6" />
+                <SvgRect x={14} y={3} width={7} height={7} rx={1} />
+                <SvgRect x={3} y={14} width={7} height={7} rx={1} />
+                <SvgRect x={3} y={3} width={7} height={7} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutGridPlus has no {variant!r} variant; available: outline"
+            f"LayoutGridPlus has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -270,11 +469,11 @@ def LayoutGridPlus(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M15 18h6" />
-            <SvgPath d="M18 15v6" />
-            <SvgRect x={14} y={3} width={7} height={7} rx={1} />
-            <SvgRect x={3} y={14} width={7} height={7} rx={1} />
-            <SvgRect x={3} y={3} width={7} height={7} rx={1} />
+                <SvgPath d="M15 18h6" />
+                <SvgPath d="M18 15v6" />
+                <SvgRect x={14} y={3} width={7} height={7} rx={1} />
+                <SvgRect x={3} y={14} width={7} height={7} rx={1} />
+                <SvgRect x={3} y={3} width={7} height={7} rx={1} />
     </Svg>
     )
 
@@ -287,9 +486,36 @@ def LayoutList(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgPath d="M14 4h7" />
+                <SvgPath d="M14 9h7" />
+                <SvgPath d="M14 15h7" />
+                <SvgPath d="M14 20h7" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutList has no {variant!r} variant; available: outline"
+            f"LayoutList has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -305,12 +531,12 @@ def LayoutList(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={3} y={14} rx={1} />
-            <SvgPath d="M14 4h7" />
-            <SvgPath d="M14 9h7" />
-            <SvgPath d="M14 15h7" />
-            <SvgPath d="M14 20h7" />
+                <SvgRect width={7} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgPath d="M14 4h7" />
+                <SvgPath d="M14 9h7" />
+                <SvgPath d="M14 15h7" />
+                <SvgPath d="M14 20h7" />
     </Svg>
     )
 
@@ -323,9 +549,33 @@ def LayoutPanelLeft(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={18} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutPanelLeft has no {variant!r} variant; available: outline"
+            f"LayoutPanelLeft has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -341,9 +591,9 @@ def LayoutPanelLeft(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={18} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+                <SvgRect width={7} height={18} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
     </Svg>
     )
 
@@ -356,9 +606,33 @@ def LayoutPanelTop(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutPanelTop has no {variant!r} variant; available: outline"
+            f"LayoutPanelTop has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -374,9 +648,9 @@ def LayoutPanelTop(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={7} height={7} x={3} y={14} rx={1} />
-            <SvgRect width={7} height={7} x={14} y={14} rx={1} />
+                <SvgRect width={18} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={7} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={7} height={7} x={14} y={14} rx={1} />
     </Svg>
     )
 
@@ -389,9 +663,33 @@ def LayoutTemplate(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={18} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={9} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={5} height={7} x={16} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"LayoutTemplate has no {variant!r} variant; available: outline"
+            f"LayoutTemplate has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -407,8 +705,8 @@ def LayoutTemplate(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={18} height={7} x={3} y={3} rx={1} />
-            <SvgRect width={9} height={7} x={3} y={14} rx={1} />
-            <SvgRect width={5} height={7} x={16} y={14} rx={1} />
+                <SvgRect width={18} height={7} x={3} y={3} rx={1} />
+                <SvgRect width={9} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={5} height={7} x={16} y={14} rx={1} />
     </Svg>
     )

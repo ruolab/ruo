@@ -16,9 +16,33 @@ def BetweenHorizonalEnd(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={13} height={7} x={3} y={3} rx={1} />
+                <SvgPath d="m22 15-3-3 3-3" />
+                <SvgRect width={13} height={7} x={3} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenHorizonalEnd has no {variant!r} variant; available: outline"
+            f"BetweenHorizonalEnd has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +58,9 @@ def BetweenHorizonalEnd(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={13} height={7} x={3} y={3} rx={1} />
-            <SvgPath d="m22 15-3-3 3-3" />
-            <SvgRect width={13} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={13} height={7} x={3} y={3} rx={1} />
+                <SvgPath d="m22 15-3-3 3-3" />
+                <SvgRect width={13} height={7} x={3} y={14} rx={1} />
     </Svg>
     )
 
@@ -49,9 +73,33 @@ def BetweenHorizonalStart(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={13} height={7} x={8} y={3} rx={1} />
+                <SvgPath d="m2 9 3 3-3 3" />
+                <SvgRect width={13} height={7} x={8} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenHorizonalStart has no {variant!r} variant; available: outline"
+            f"BetweenHorizonalStart has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -67,9 +115,9 @@ def BetweenHorizonalStart(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={13} height={7} x={8} y={3} rx={1} />
-            <SvgPath d="m2 9 3 3-3 3" />
-            <SvgRect width={13} height={7} x={8} y={14} rx={1} />
+                <SvgRect width={13} height={7} x={8} y={3} rx={1} />
+                <SvgPath d="m2 9 3 3-3 3" />
+                <SvgRect width={13} height={7} x={8} y={14} rx={1} />
     </Svg>
     )
 
@@ -82,9 +130,33 @@ def BetweenHorizontalEnd(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={13} height={7} x={3} y={3} rx={1} />
+                <SvgPath d="m22 15-3-3 3-3" />
+                <SvgRect width={13} height={7} x={3} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenHorizontalEnd has no {variant!r} variant; available: outline"
+            f"BetweenHorizontalEnd has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -100,9 +172,9 @@ def BetweenHorizontalEnd(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={13} height={7} x={3} y={3} rx={1} />
-            <SvgPath d="m22 15-3-3 3-3" />
-            <SvgRect width={13} height={7} x={3} y={14} rx={1} />
+                <SvgRect width={13} height={7} x={3} y={3} rx={1} />
+                <SvgPath d="m22 15-3-3 3-3" />
+                <SvgRect width={13} height={7} x={3} y={14} rx={1} />
     </Svg>
     )
 
@@ -115,9 +187,33 @@ def BetweenHorizontalStart(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={13} height={7} x={8} y={3} rx={1} />
+                <SvgPath d="m2 9 3 3-3 3" />
+                <SvgRect width={13} height={7} x={8} y={14} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenHorizontalStart has no {variant!r} variant; available: outline"
+            f"BetweenHorizontalStart has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -133,9 +229,9 @@ def BetweenHorizontalStart(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={13} height={7} x={8} y={3} rx={1} />
-            <SvgPath d="m2 9 3 3-3 3" />
-            <SvgRect width={13} height={7} x={8} y={14} rx={1} />
+                <SvgRect width={13} height={7} x={8} y={3} rx={1} />
+                <SvgPath d="m2 9 3 3-3 3" />
+                <SvgRect width={13} height={7} x={8} y={14} rx={1} />
     </Svg>
     )
 
@@ -148,9 +244,33 @@ def BetweenVerticalEnd(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={13} x={3} y={3} rx={1} />
+                <SvgPath d="m9 22 3-3 3 3" />
+                <SvgRect width={7} height={13} x={14} y={3} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenVerticalEnd has no {variant!r} variant; available: outline"
+            f"BetweenVerticalEnd has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -166,9 +286,9 @@ def BetweenVerticalEnd(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={13} x={3} y={3} rx={1} />
-            <SvgPath d="m9 22 3-3 3 3" />
-            <SvgRect width={7} height={13} x={14} y={3} rx={1} />
+                <SvgRect width={7} height={13} x={3} y={3} rx={1} />
+                <SvgPath d="m9 22 3-3 3 3" />
+                <SvgRect width={7} height={13} x={14} y={3} rx={1} />
     </Svg>
     )
 
@@ -181,9 +301,33 @@ def BetweenVerticalStart(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgRect width={7} height={13} x={3} y={8} rx={1} />
+                <SvgPath d="m15 2-3 3-3-3" />
+                <SvgRect width={7} height={13} x={14} y={8} rx={1} />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"BetweenVerticalStart has no {variant!r} variant; available: outline"
+            f"BetweenVerticalStart has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -199,8 +343,8 @@ def BetweenVerticalStart(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgRect width={7} height={13} x={3} y={8} rx={1} />
-            <SvgPath d="m15 2-3 3-3-3" />
-            <SvgRect width={7} height={13} x={14} y={8} rx={1} />
+                <SvgRect width={7} height={13} x={3} y={8} rx={1} />
+                <SvgPath d="m15 2-3 3-3-3" />
+                <SvgRect width={7} height={13} x={14} y={8} rx={1} />
     </Svg>
     )

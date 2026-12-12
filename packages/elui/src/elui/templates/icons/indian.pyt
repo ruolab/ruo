@@ -16,9 +16,33 @@ def IndianRupee(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="m14 20-8-8h4c5.333 0 5.333-8 0-8" />
+                <SvgPath d="M6 4h12" />
+                <SvgPath d="M6 8h12" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"IndianRupee has no {variant!r} variant; available: outline"
+            f"IndianRupee has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,8 +58,8 @@ def IndianRupee(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="m14 20-8-8h4c5.333 0 5.333-8 0-8" />
-            <SvgPath d="M6 4h12" />
-            <SvgPath d="M6 8h12" />
+                <SvgPath d="m14 20-8-8h4c5.333 0 5.333-8 0-8" />
+                <SvgPath d="M6 4h12" />
+                <SvgPath d="M6 8h12" />
     </Svg>
     )

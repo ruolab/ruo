@@ -16,9 +16,35 @@ def WashingMachine(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M3 6h3" />
+                <SvgPath d="M17 6h.01" />
+                <SvgRect width={18} height={20} x={3} y={2} rx={2} />
+                <SvgCircle cx={12} cy={13} r={5} />
+                <SvgPath d="M12 18a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"WashingMachine has no {variant!r} variant; available: outline"
+            f"WashingMachine has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,10 +60,10 @@ def WashingMachine(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M3 6h3" />
-            <SvgPath d="M17 6h.01" />
-            <SvgRect width={18} height={20} x={3} y={2} rx={2} />
-            <SvgCircle cx={12} cy={13} r={5} />
-            <SvgPath d="M12 18a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5" />
+                <SvgPath d="M3 6h3" />
+                <SvgPath d="M17 6h.01" />
+                <SvgRect width={18} height={20} x={3} y={2} rx={2} />
+                <SvgCircle cx={12} cy={13} r={5} />
+                <SvgPath d="M12 18a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5" />
     </Svg>
     )

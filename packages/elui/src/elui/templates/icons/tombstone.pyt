@@ -16,9 +16,34 @@ def Tombstone(
     className: str = "",
     **props: Any,
 ) -> Element:
-    if variant != "outline":
+    if variant == "solid":
+        return (
+            <Svg
+                width={size}
+                height={size}
+                viewBox="0 0 24 24"
+                fill={color or "currentColor"}
+                stroke={color or "currentColor"}
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={className}
+                extraProps={props}
+                style={{"cornerShape": "squircle"}}
+            >
+                <SvgPath d="M11 10h2" />
+                <SvgPath d="M19 21V10a7 7 0 0 0-14 0v11" />
+                <SvgPath d="M2 21h20" />
+                <SvgPath d="M9 14h6" />
+        </Svg>
+        )
+    if variant == "mini":
+        size = 20
+    if variant == "micro":
+        size = 16
+    if variant not in ("outline", "mini", "micro"):
         raise ValueError(
-            f"Tombstone has no {variant!r} variant; available: outline"
+            f"Tombstone has no {variant!r} variant; available: outline, solid, mini, micro"
         )
     return (
         <Svg
@@ -34,9 +59,9 @@ def Tombstone(
             extraProps={props}
             style={{"cornerShape": "squircle"}}
         >
-            <SvgPath d="M11 10h2" />
-            <SvgPath d="M19 21V10a7 7 0 0 0-14 0v11" />
-            <SvgPath d="M2 21h20" />
-            <SvgPath d="M9 14h6" />
+                <SvgPath d="M11 10h2" />
+                <SvgPath d="M19 21V10a7 7 0 0 0-14 0v11" />
+                <SvgPath d="M2 21h20" />
+                <SvgPath d="M9 14h6" />
     </Svg>
     )
