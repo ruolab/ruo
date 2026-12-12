@@ -1,7 +1,7 @@
 [project]
-name = "elUI"
+name = "elui"
 version = "0.1.0"
-description = "El UI: shadcn-inspired components and a lucide/heroicons-inspired icon set for Ruo"
+description = "ELUI: shadcn-inspired components and a lucide/heroicons-inspired icon set for Ruo"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -9,7 +9,7 @@ authors = [{ name = "Espoir Loemba" }]
 dependencies = ["ruo"]
 
 [project.entry-points."ruo.registries"]
-elUI = "elui.registry"
+elui = "elui.registry"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

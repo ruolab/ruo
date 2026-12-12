@@ -1,4 +1,4 @@
-"""Tests for the El UI registry metadata and the add/update/remove lifecycle."""
+"""Tests for the ELUI registry metadata and the add/update/remove lifecycle."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from ruo.registry import (
 @pytest.mark.parametrize("name", sorted(REGISTRY))
 def test_registry_items_are_namespaced_and_backed_by_templates(name: str) -> None:
     item = REGISTRY[name]
-    assert name.startswith("elUI/")
+    assert name.startswith("elui/")
     assert item.name == name
     assert item.files
     for registryFile in item.files:
@@ -31,8 +31,8 @@ def test_registry_items_are_namespaced_and_backed_by_templates(name: str) -> Non
 
 def test_registry_is_exposed_through_the_entry_point() -> None:
     items = registryItems()
-    assert "elUI/button" in items
-    assert "elUI/icon" in items
+    assert "elui/button" in items
+    assert "elui/icon" in items
 
 
 def test_registry_dependencies_resolve() -> None:
@@ -43,7 +43,7 @@ def test_registry_dependencies_resolve() -> None:
 
 
 def test_add_update_remove_button(tmp_path: Path) -> None:
-    addComponent(["elUI/button"], cwd=tmp_path)
+    addComponent(["elui/button"], cwd=tmp_path)
 
     button = tmp_path / "component" / "ui" / "button.py"
     assert button.is_file()
@@ -54,35 +54,35 @@ def test_add_update_remove_button(tmp_path: Path) -> None:
     assert "from .button import Button, buttonVariants" in uiInit
 
     manifest = json.loads((tmp_path / MANIFEST).read_text(encoding="utf-8"))
-    assert "elUI/button" in manifest["items"]
+    assert "elui/button" in manifest["items"]
 
-    result = updateComponent(["elUI/button"], cwd=tmp_path)
+    result = updateComponent(["elui/button"], cwd=tmp_path)
     assert button in result.unchanged
 
     button.write_text("# customized\n", encoding="utf-8")
-    result = updateComponent(["elUI/button"], cwd=tmp_path)
+    result = updateComponent(["elui/button"], cwd=tmp_path)
     assert button in result.skipped
     assert button.read_text(encoding="utf-8") == "# customized\n"
 
-    result = updateComponent(["elUI/button"], cwd=tmp_path, force=True)
+    result = updateComponent(["elui/button"], cwd=tmp_path, force=True)
     assert button in result.updated
     assert button.read_text(encoding="utf-8") != "# customized\n"
 
-    removed = removeComponent(["elUI/button"], cwd=tmp_path)
+    removed = removeComponent(["elui/button"], cwd=tmp_path)
     assert removed == [button]
     assert not button.exists()
 
 
 def test_cli_add_and_remove_icon(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["add", "elUI/icon", "--cwd", str(tmp_path)]) == 0
+    assert main(["add", "elui/icon", "--cwd", str(tmp_path)]) == 0
     icon = tmp_path / "component" / "ui" / "icon.py"
     assert icon.is_file()
     assert "Added" in capsys.readouterr().out
 
-    assert main(["update", "elUI/icon", "--cwd", str(tmp_path)]) == 0
+    assert main(["update", "elui/icon", "--cwd", str(tmp_path)]) == 0
     assert "Unchanged" in capsys.readouterr().out
 
-    assert main(["remove", "elUI/icon", "--cwd", str(tmp_path)]) == 0
+    assert main(["remove", "elui/icon", "--cwd", str(tmp_path)]) == 0
     assert not icon.exists()
 
 

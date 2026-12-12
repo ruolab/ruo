@@ -1,6 +1,6 @@
-"""El UI registry: JSX components and icons copied by the Ruo CLI.
+"""ELUI registry: JSX components and icons copied by the Ruo CLI.
 
-Items are namespaced ``elUI/<name>`` and resolved by ``ruo add``, ``ruo remove``
+Items are namespaced ``elui/<name>`` and resolved by ``ruo add``, ``ruo remove``
 and ``ruo update`` through the ``ruo.registries`` entry point declared in
 ``pyproject.toml``.
 """
@@ -25,10 +25,10 @@ def _component(
     description: str,
     exports: tuple[str, ...],
     *,
-    registryDependencies: tuple[str, ...] = ("utils", "elUI/theme"),
+    registryDependencies: tuple[str, ...] = ("utils", "elui/theme"),
 ) -> RegistryItem:
     return RegistryItem(
-        f"elUI/{name}",
+        f"elui/{name}",
         description,
         (_file(f"{name}.pyt", f"component/ui/{name}.py"),),
         registryDependencies=registryDependencies,
@@ -37,29 +37,29 @@ def _component(
 
 
 REGISTRY: dict[str, RegistryItem] = {
-    "elUI/theme": RegistryItem(
-        "elUI/theme",
-        "El UI theme tokens (light + dark) and the Tailwind utility subset.",
+    "elui/theme": RegistryItem(
+        "elui/theme",
+        "ELUI theme tokens (light + dark) and the Tailwind utility subset.",
         (_file("style.css.t", "style.css"),),
         registryDependencies=("tailwind",),
     ),
-    "elUI/icon": RegistryItem(
-        "elUI/icon",
+    "elui/icon": RegistryItem(
+        "elui/icon",
         "Icon primitive with 53 lucide/heroicons-style icons.",
         (_file("icon.pyt", "component/ui/icon.py"),),
         exports=("Icon", "iconNames"),
     ),
-    "elUI/button": _component(
+    "elui/button": _component(
         "button",
         "Button with shadcn variants + sizes.",
         ("Button", "buttonVariants"),
     ),
-    "elUI/badge": _component(
+    "elui/badge": _component(
         "badge",
         "Badge with shadcn variants.",
         ("Badge", "badgeVariants"),
     ),
-    "elUI/card": _component(
+    "elui/card": _component(
         "card",
         "Card + header + title + description + content + footer + action.",
         (
@@ -72,32 +72,32 @@ REGISTRY: dict[str, RegistryItem] = {
             "CardAction",
         ),
     ),
-    "elUI/input": _component(
+    "elui/input": _component(
         "input",
         "Input primitive.",
         ("Input",),
     ),
-    "elUI/label": _component(
+    "elui/label": _component(
         "label",
         "Label primitive.",
         ("Label",),
     ),
-    "elUI/alert": _component(
+    "elui/alert": _component(
         "alert",
         "Alert + title + description.",
         ("Alert", "AlertTitle", "AlertDescription"),
     ),
-    "elUI/avatar": _component(
+    "elui/avatar": _component(
         "avatar",
         "Avatar + image + fallback.",
         ("Avatar", "AvatarImage", "AvatarFallback"),
     ),
-    "elUI/separator": _component(
+    "elui/separator": _component(
         "separator",
         "Horizontal or vertical separator.",
         ("Separator",),
     ),
-    "elUI/skeleton": _component(
+    "elui/skeleton": _component(
         "skeleton",
         "Loading placeholder.",
         ("Skeleton",),

@@ -1,4 +1,4 @@
-# El UI
+# ELUI
 
 Composants d'interface et jeu d'icônes pour [Ruo](https://github.com/ruolab/ruo), en 100 % Python
 avec le JSX de Ruo. Le principe est celui de [shadcn/ui](https://github.com/shadcn-ui/ui) : le code
@@ -14,30 +14,30 @@ Depuis le workspace Ruo :
 uv sync --all-packages
 ```
 
-Le package n'est pas encore publié sur PyPI. En standalone, installez Ruo puis El UI depuis leurs
+Le package n'est pas encore publié sur PyPI. En standalone, installez Ruo puis ELUI depuis leurs
 dépôts :
 
 ```bash
 uv add "ruo @ git+https://github.com/ruolab/ruo#subdirectory=packages/ruo"
-uv add "elUI @ git+https://github.com/ruolab/elUI"
+uv add "elui @ git+https://github.com/ruolab/elui"
 ```
 
 ## Ajouter des composants
 
 ```bash
-ruo add elUI/button
-ruo add elUI/icon elUI/card elUI/alert
+ruo add elui/button
+ruo add elui/icon elui/card elui/alert
 ```
 
 `ruo add` copie les fichiers dans `component/ui/`, ajoute les exports dans
 `component/ui/__init__.py`, récupère récursivement les dépendances du registre (`utils`, `tailwind`,
-`elUI/theme`...) et enregistre l'installation dans `.ruo/registry.json`.
+`elui/theme`...) et enregistre l'installation dans `.ruo/registry.json`.
 
 ## Mettre à jour
 
 ```bash
 ruo update                 # tous les composants installés
-ruo update elUI/button     # un composant précis
+ruo update elui/button     # un composant précis
 ruo update --force        # écrase aussi les fichiers que vous avez modifiés
 ```
 
@@ -50,7 +50,7 @@ ruo update --force        # écrase aussi les fichiers que vous avez modifiés
 ## Supprimer
 
 ```bash
-ruo remove elUI/button
+ruo remove elui/button
 ```
 
 Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagées (`utils`,
@@ -60,17 +60,17 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 
 | Élément | Contenu |
 | --- | --- |
-| `elUI/theme` | Jetons du thème El UI (clair + sombre) dans `style.css` |
-| `elUI/icon` | `Icon` + 53 icônes sur grille 24 × 24 (`Icon("home")`) |
-| `elUI/button` | `Button`, `buttonVariants` |
-| `elUI/badge` | `Badge`, `badgeVariants` |
-| `elUI/card` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction` |
-| `elUI/input` | `Input` |
-| `elUI/label` | `Label` |
-| `elUI/alert` | `Alert`, `AlertTitle`, `AlertDescription` |
-| `elUI/avatar` | `Avatar`, `AvatarImage`, `AvatarFallback` |
-| `elUI/separator` | `Separator` |
-| `elUI/skeleton` | `Skeleton` |
+| `elui/theme` | Jetons du thème ELUI (clair + sombre) dans `style.css` |
+| `elui/icon` | `Icon` + 53 icônes sur grille 24 × 24 (`Icon("home")`) |
+| `elui/button` | `Button`, `buttonVariants` |
+| `elui/badge` | `Badge`, `badgeVariants` |
+| `elui/card` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`, `CardAction` |
+| `elui/input` | `Input` |
+| `elui/label` | `Label` |
+| `elui/alert` | `Alert`, `AlertTitle`, `AlertDescription` |
+| `elui/avatar` | `Avatar`, `AvatarImage`, `AvatarFallback` |
+| `elui/separator` | `Separator` |
+| `elui/skeleton` | `Skeleton` |
 
 ## Utilisation
 
@@ -82,7 +82,7 @@ def Home():
     return (
         <View className="flex flex-col gap-3 p-6">
             <Card>
-                <CardTitle>El UI</CardTitle>
+                <CardTitle>ELUI</CardTitle>
                 <Button onPress=lambda: print("ok")>
                     <Icon name="plus" size={16} />
                     <Text>Nouveau</Text>
@@ -99,10 +99,10 @@ ajoutez `tailwindCss()` à la feuille de styles de votre application, comme dans
 ## Développement
 
 ```bash
-uv run pytest packages/elUI
-uv run ruff check packages/elUI
-uv run ruff format --check packages/elUI
-uv run mypy packages/elUI
+uv run pytest packages/elui
+uv run ruff check packages/elui
+uv run ruff format --check packages/elui
+uv run mypy packages/elui
 ```
 
 Les modèles sont dans `src/elui/templates/*.pyt` (JSX Ruo, copiés en `.py`) et le registre dans

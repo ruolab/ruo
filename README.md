@@ -24,7 +24,7 @@ pluggable native backends, a file-based router and community UI libraries.
 | `packages/ruo` | Core: elements, reconciler, hooks, style, layout, host protocol, CLI |
 | `packages/ruo-lang` | JSX transform and import hook |
 | `packages/ruo-ui` | Official components and default theme |
-| `packages/elUI` | El UI: shadcn-style component + icon registry copied with `ruo add` |
+| `packages/elui` | ELUI: shadcn-style component + icon registry copied with `ruo add` |
 | `packages/ruo-router` | File-based router |
 | `packages/ruo-toga` | Toga backend |
 | `packages/ruo-test` | Headless backend and backend conformance kit |
