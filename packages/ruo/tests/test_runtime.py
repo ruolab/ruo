@@ -392,14 +392,39 @@ def test_css_shorthand_strings_expand() -> None:
     )
 
 
-def test_async_component_reports_a_clear_error() -> None:
-    @component
-    async def Async() -> Element:
-        return Text(children=["x"])
+def test_async_component_resolves_through_post() -> None:
+    import asyncio
+    import time
 
-    root, _ = makeRoot()
-    with pytest.raises(RuntimeError, match="async components"):
-        root.render(Async())
+    @component
+    async def Slow() -> Element:
+        await asyncio.sleep(0)
+        return Text(children=["ready"])
+
+    root, container = makeRoot()
+    posted: list[Callable[[], None]] = []
+    root.post = posted.append
+
+    root.render(View(children=[Slow()]))
+    # Pending: the component keeps its previous output as the fallback.
+    assert toDict(container)["children"][0]["children"] == []
+    deadline = time.time() + 5
+    while not posted and time.time() < deadline:
+        time.sleep(0.005)
+    assert posted, "async component never resolved"
+    while posted:
+        posted.pop(0)()
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]
+
+
+def test_async_component_resolves_inline_without_post() -> None:
+    @component
+    async def Immediate() -> Element:
+        return Text(children=["now"])
+
+    root, container = makeRoot()
+    root.render(View(children=[Immediate()]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["now"]
 
 
 def test_shorthand_with_calc_expression() -> None:

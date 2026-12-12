@@ -77,6 +77,7 @@ class ComponentInstance:
     hookIndex: int = 0
     mounted: list[Instance] = field(default_factory=list)
     alive: bool = True
+    generation: int = 0
 
 
 @dataclass
@@ -244,6 +245,9 @@ class Root:
         self._boxByInstance: dict[int, Box] = {}
         self._rootBox: Box | None = None
         self.onUpdate: Callable[[], None] | None = None
+        # Thread-safe way to run a callback on the UI thread, set by the
+        # backend's event loop (e.g. GLib.idle_add). Used by async components.
+        self.post: Callable[[Callable[[], None]], None] | None = None
         self._updateScheduled = False
 
     def setSize(self, size: Size) -> None:
@@ -817,14 +821,14 @@ def _renderComponent(instance: ComponentInstance) -> None:
         output = instance.component.fn(**props)
     finally:
         _currentComponent = previous
+    _applyComponentOutput(instance, output)
+
+
+def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
+    """Mount a component's output, awaiting it first when it is a coroutine."""
     if inspect.isawaitable(output):
-        close = getattr(output, "close", None)
-        if callable(close):
-            close()
-        raise RuntimeError(
-            "async components are not supported yet: return a sync element "
-            "or use a data hook (see issue #35)"
-        )
+        _resolveComponent(instance, output)
+        return
     children = normalizeChildren(output)
     instance.mounted = _reconcileChildren(
         instance.hostParent,
@@ -833,6 +837,82 @@ def _renderComponent(instance: ComponentInstance) -> None:
         children,
         instance.root,
     )
+
+
+def _resolveComponent(instance: ComponentInstance, awaitable: Any) -> None:
+    """Await an async component's output and render it once resolved.
+
+    The awaitable runs off the UI thread when ``Root.post`` is set (the
+    backend's thread-safe way back to the main loop), on the running asyncio
+    loop when there is one, or inline otherwise. Until it resolves the
+    component keeps its previous output, which acts as its fallback.
+    """
+    import asyncio
+    import threading
+
+    root = instance.root
+    instance.generation += 1
+    generation = instance.generation
+
+    async def wait() -> Any:
+        return await awaitable
+
+    def deliver(result: Any) -> None:
+        if not instance.alive or instance.generation != generation:
+            return
+        _applyComponentOutput(instance, result)
+
+    def fail(error: BaseException) -> None:
+        if not instance.alive or instance.generation != generation:
+            return
+        import traceback
+
+        traceback.print_exception(type(error), error, error.__traceback__)
+
+    def post(callback: Callable[[], None]) -> None:
+        hook = root.post
+        if hook is not None:
+            hook(callback)
+        else:
+            callback()
+
+    try:
+        loop: Any = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is not None:
+        task = loop.create_task(wait())
+
+        def finished(done: Any) -> None:
+            if done.cancelled():
+                return
+            error = done.exception()
+            if error is not None:
+                post(lambda: fail(error))
+            else:
+                result = done.result()
+                post(lambda: deliver(result))
+
+        task.add_done_callback(finished)
+        return
+    if root.post is None:
+        # No way back to the UI thread: resolve inline (blocking but safe).
+        try:
+            deliver(asyncio.run(wait()))
+        except BaseException as error:
+            fail(error)
+        return
+
+    def work() -> None:
+        try:
+            result = asyncio.run(wait())
+        except BaseException as error:
+            failed = error
+            post(lambda: fail(failed))
+            return
+        post(lambda: deliver(result))
+
+    threading.Thread(target=work, name="ruo-async-component", daemon=True).start()
 
 
 def _reconcileChildren(

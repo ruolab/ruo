@@ -1462,6 +1462,9 @@ def run(
             size=currentSize,
             styles=currentStyles(),
         )
+        # Async components resolve off-thread; idle callbacks are the
+        # thread-safe way back into the GTK main loop.
+        root.post = lambda callback: GLib.idle_add(callback)
         element = app() if callable(app) else app
         root.render(element)
         state["node"] = node
