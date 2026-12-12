@@ -9,6 +9,13 @@ from component.ui.input import Input
 from utils.cn import cn
 
 
+COMBOBOX_VARIANTS = {
+    "default": "",
+    "popover": "mt-1 rounded-md border border-border bg-popover p-1",
+    "inline": "rounded-md bg-muted p-1",
+}
+
+
 def Combobox(
     items: list[dict[str, Any]] | None = None,
     value: str = "",
@@ -18,6 +25,7 @@ def Combobox(
     onOpenChange: Callable[[bool], None] | None = None,
     onSelect: Callable[[str], None] | None = None,
     placeholder: str = "Search...",
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A searchable select; filtering is driven by the *query* prop."""
@@ -58,11 +66,18 @@ def Combobox(
                 </View>
             )
 
+    panel: list[Element] = []
+    if options:
+        panel.append(
+            <View className={cn("flex flex-col", COMBOBOX_VARIANTS.get(variant, ""))}>
+                {options}
+            </View>
+        )
     return (
         <View className={cn("relative flex flex-col gap-1", className)}>
             <View onPress={toggle}>
                 <Input value={query} onChange={onQueryChange} placeholder={placeholder} />
             </View>
-            {options}
+            {panel}
         </View>
     )

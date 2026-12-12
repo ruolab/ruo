@@ -9,10 +9,17 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
+ALERT_DIALOG_VARIANTS = {
+    "default": "",
+    "destructive": "border-destructive",
+}
+
+
 def AlertDialog(
     open: bool = False,
     onClose: Callable[[], None] | None = None,
     children: Any = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled dialog that requires an explicit response."""
@@ -24,6 +31,7 @@ def AlertDialog(
                 role="alertdialog"
                 className={cn(
                     "flex w-full max-w-md flex-col gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground",
+                    ALERT_DIALOG_VARIANTS.get(variant, ALERT_DIALOG_VARIANTS["default"]),
                     className,
                 )}
             >

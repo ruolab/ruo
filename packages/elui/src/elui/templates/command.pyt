@@ -8,6 +8,13 @@ from component.ui.input import Input
 from utils.cn import cn
 
 
+COMMAND_VARIANTS = {
+    "default": "border border-border bg-popover",
+    "floating": "border border-border bg-popover shadow-md",
+    "inline": "bg-transparent",
+}
+
+
 def Command(
     items: list[dict[str, Any]] | None = None,
     query: str = "",
@@ -15,6 +22,7 @@ def Command(
     onSelect: Callable[[str], None] | None = None,
     placeholder: str = "Type a command...",
     emptyText: str = "No results.",
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled command palette: search field, grouped results, empty state."""
@@ -56,7 +64,8 @@ def Command(
     return (
         <View
             className={cn(
-                "flex flex-col gap-1 rounded-md border border-border bg-popover p-1 text-popover-foreground",
+                "flex flex-col gap-1 rounded-md p-1 text-popover-foreground",
+                COMMAND_VARIANTS.get(variant, COMMAND_VARIANTS["default"]),
                 className,
             )}
         >

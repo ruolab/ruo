@@ -8,10 +8,21 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
+DRAWER_VARIANTS = {
+    "default": "rounded-t-xl border-t border-border",
+    "inset": "m-2 rounded-xl border border-border",
+    "flush": "border-0",
+}
+
+DRAWER_SIZES = {"sm": "min-h-32", "default": "min-h-48", "lg": "min-h-72"}
+
+
 def Drawer(
     open: bool = False,
     onClose: Callable[[], None] | None = None,
     children: Any = None,
+    variant: str = "default",
+    size: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled bottom sheet with a grabber."""
@@ -21,7 +32,9 @@ def Drawer(
         <View className="absolute inset-0 z-50 flex flex-col justify-end bg-black/50">
             <View
                 className={cn(
-                    "flex flex-col gap-3 rounded-t-xl border-t border-border bg-card p-4 text-card-foreground",
+                    "flex flex-col gap-3 bg-card p-4 text-card-foreground",
+                    DRAWER_VARIANTS.get(variant, DRAWER_VARIANTS["default"]),
+                    DRAWER_SIZES.get(size, DRAWER_SIZES["default"]),
                     className,
                 )}
             >

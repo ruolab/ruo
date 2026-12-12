@@ -14,9 +14,13 @@ TOASTER_POSITIONS = {
 }
 
 
+SONNER_VARIANTS = {"default": "gap-2", "compact": "gap-1"}
+
+
 def Sonner(
     toasts: list[dict[str, Any]] | None = None,
     position: str = "bottom-right",
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled stack of toasts.
@@ -44,7 +48,8 @@ def Sonner(
     return (
         <View
             className={cn(
-                "absolute z-50 flex w-80 flex-col gap-2",
+                "absolute z-50 flex w-80 flex-col",
+                SONNER_VARIANTS.get(variant, SONNER_VARIANTS["default"]),
                 TOASTER_POSITIONS.get(position, TOASTER_POSITIONS["bottom-right"]),
                 className,
             )}

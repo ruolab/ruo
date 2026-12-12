@@ -23,11 +23,27 @@ def ChartContainer(
     )
 
 
+CHART_VARIANTS = {
+    "default": "bg-primary",
+    "success": "bg-success",
+    "warning": "bg-warning",
+    "destructive": "bg-destructive",
+}
+
+CHART_COLORS = {
+    "default": "#18181B",
+    "success": "#16A34A",
+    "warning": "#D97706",
+    "destructive": "#DC2626",
+}
+
+
 def BarChart(
     data: list[dict[str, Any]] | None = None,
     maximum: float | None = None,
     height: int = 140,
     color: str | None = None,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """Vertical bars with labels; heights are plain pixel values."""
@@ -44,7 +60,10 @@ def BarChart(
                 className="flex flex-1 flex-col items-center justify-end gap-1"
             >
                 <View
-                    className="w-full rounded-t-sm bg-primary"
+                    className={cn(
+                        "w-full rounded-t-sm",
+                        CHART_VARIANTS.get(variant, CHART_VARIANTS["default"]),
+                    )}
                     style={{"height": barHeight, "backgroundColor": color} if color else {"height": barHeight}}
                 />
                 <Text className="text-xs text-muted-foreground">
@@ -64,6 +83,7 @@ def LineChart(
     width: int = 240,
     height: int = 120,
     color: str | None = None,
+    variant: str = "default",
     showGrid: bool = False,
     showAxis: bool = False,
     className: str = "",
@@ -109,7 +129,7 @@ def LineChart(
             height={height}
             viewBox={f"0 0 {width} {height}"}
             fill="none"
-            stroke={color or "currentColor"}
+            stroke={color or CHART_COLORS.get(variant, CHART_COLORS["default"])}
             strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"

@@ -17,10 +17,15 @@ def Carousel(
     loop: bool = True,
     showControls: bool = True,
     showDots: bool = True,
+    variant: str = "default",
     className: str = "",
 ) -> Element:
     """A controlled carousel showing one slide at a time."""
     entries = items or []
+    if variant == "arrows":
+        showDots = False
+    elif variant == "dots":
+        showControls = False
     count = len(entries)
     current = index
     if current < 0:
