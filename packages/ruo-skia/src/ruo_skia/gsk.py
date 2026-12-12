@@ -768,10 +768,15 @@ class Painter:
     def _textIndexAt(self, node: Any, x: float, y: float) -> int:
         if node.frame is None:
             return 0
+        from gi.repository import Pango
+
         style = self._style(node)
         text = _renderedText(node)
         layout, x0, y0 = self._textLayout(text, style, node.frame)
-        _inside, byteIndex, trailing = layout.xy_to_index(x - x0, y - y0)
+        # xy_to_index takes Pango units, not pixels.
+        _inside, byteIndex, trailing = layout.xy_to_index(
+            (x - x0) * Pango.SCALE, (y - y0) * Pango.SCALE
+        )
         index = _byteToChar(text, int(byteIndex)) + int(trailing or 0)
         return max(0, min(index, len(text)))
 

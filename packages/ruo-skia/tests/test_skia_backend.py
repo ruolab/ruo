@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from ruo import Image, Root, Style, View
+from ruo import Image, Root, Style, TextInput, View
 from ruo.css import Keyframe, Keyframes
 from ruo.layout import Frame, Size
 from ruo_skia import (
@@ -53,6 +53,7 @@ from ruo_skia import (
 from ruo_skia.gsk import (
     _KEY_BACKSPACE,
     _KEY_LEFT,
+    Painter,
     _borderEdges,
     _byteToChar,
     _charToByte,
@@ -1219,6 +1220,77 @@ def test_corner_shape_changes_skia_png_output() -> None:
     assert png("round") == png("round")
 
 
+def _renderTextInput(
+    anchor: int,
+    caret: int,
+    value: str = "abcdef",
+    width: int = 180,
+) -> bytes:
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(200, 60))
+    root.render(
+        View(
+            style=Style(width=200, height=60, backgroundColor="#111111", padding=10),
+            children=[
+                TextInput(
+                    value=value,
+                    style=Style(
+                        width=width,
+                        height=40,
+                        backgroundColor="#222222",
+                        color="#FFFFFF",
+                        borderRadius=8,
+                        borderWidth=1,
+                        borderColor="#555555",
+                    ),
+                )
+            ],
+        )
+    )
+    inputNode = rootNode.children[0].children[0]
+    inputNode.props["_focused"] = True
+    inputNode.props["_caret"] = True
+    inputNode.props["_caretIndex"] = caret
+    inputNode.props["_selectionAnchor"] = anchor
+    pixels, _width, _height = backend.renderPixels(rootNode, 200, 60)
+    return pixels
+
+
+def test_text_input_selection_changes_pixels() -> None:
+    assert _renderTextInput(3, 3) != _renderTextInput(0, 3)
+
+
+def test_text_input_scrolls_to_keep_caret_visible() -> None:
+    value = "a very long value that does not fit in the input"
+    assert _renderTextInput(0, 0, value, width=80) != _renderTextInput(
+        0, len(value), value, width=80
+    )
+
+
+def test_text_input_index_at_cairo_coordinates() -> None:
+    import cairo
+
+    backend = SkiaBackend()
+    node = backend.createInstance("TextInput", {"value": "abcdef"})
+    ctx = backend._measureContext()
+    assert ctx is not None
+    style = Style(fontSize=14)
+    frame = Frame(0, 0, 200, 40)
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 2) == 0
+    ctx.select_font_face(backend._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(14)
+    width = ctx.text_extents("abc").x_advance
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 2 + width) == 3
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 500) == 6
+
+
+def test_set_scroll_accepts_horizontal_offset() -> None:
+    backend = SkiaBackend()
+    backend.setScroll(10, 25)
+    assert (backend._scrollY, backend._scrollX) == (10, 25)
+
+
 def test_gsk_per_side_border_widths() -> None:
     style = Style(
         borderWidth=1,
@@ -1537,3 +1609,36 @@ def test_multi_node_selection_spans_between_texts() -> None:
     # Points outside the selectable list are ignored.
     other = backend.createInstance("Text", {})
     assert _selectionRanges(nodes, (other, 0), (third, 1)) == []
+
+
+def test_text_index_at_converts_pixels_to_pango_units() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+
+    class FakeView:
+        def get_scale_factor(self) -> int:
+            return 1
+
+        def create_pango_layout(self, text: str) -> Pango.Layout:
+            layout = Pango.Layout(context)
+            layout.set_text(text, -1)
+            return layout
+
+    backend = SkiaBackend()
+    node = backend.createInstance("Text", {"style": Style(fontSize=14)})
+    backend.appendChild(node, backend.createText("hello world"))
+    node.frame = Frame(0, 0, 200, 20)
+    painter = Painter(FakeView(), 0, 0)
+
+    # Without the pixel -> Pango unit conversion every x below 1024 px
+    # mapped to index 0, so dragging never selected anything.
+    start = painter._textIndexAt(node, 1, 5)
+    middle = painter._textIndexAt(node, 40, 5)
+    end = painter._textIndexAt(node, 200, 5)
+    assert start == 0
+    assert 0 < middle < len("hello world")
+    assert end == len("hello world")
