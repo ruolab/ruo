@@ -14,6 +14,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "elui",
     "ruo",
     "ruo-lang",
     "ruo-router",
@@ -285,6 +286,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/53/5e/392e9a2a43f5da35787bc67db38ffdfc01b4a2947c5737ac8f66a84927b2/dotnet_webview2_winforms-1.0.4370.26-py3-none-win_amd64.whl", hash = "sha256:f50c73f438597b5cfadcc01e1b3bc0714a939e6f5ade4c24a101f9a01f3b0a9f", size = 267239, upload-time = "2026-11-23T02:35:30.588Z" },
     { url = "https://files.pythonhosted.org/packages/4d/11/288e3f262ba5a8197ffea191d48cbf103f8b9aa6206531c6c32d577e04c6/dotnet_webview2_winforms-1.0.4370.26-py3-none-win_arm64.whl", hash = "sha256:ad4b6a4dc1f47fe88a9dded88b9a403546866452acd07986ba5e0639ef2e36f2", size = 252212, upload-time = "2026-11-23T02:35:31.803Z" },
 ]
+
+[[package]]
+name = "elui"
+version = "0.1.0"
+source = { editable = "packages/elUI" }
+dependencies = [
+    { name = "ruo" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
 name = "filelock"

@@ -5,6 +5,7 @@ import importlib
 import pytest
 
 MODULES = (
+    "elui",
     "ruo",
     "ruo.cli",
     "ruo_lang",
