@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import signal
 import sys
 import time
 import traceback
@@ -81,21 +83,66 @@ def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
         print("ruo start: the GSK backend needs ruo-skia", file=sys.stderr)
         return 1
     if config.app is None and not (root / "app").is_dir():
-        print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
         return 1
-    run(
-        _appElement(root, config),
-        title=config.title,
-        size=config.size,
-        watch=root if reload else None,
-        styles=config.styles,
-        initial=config.initial,
-        decorated=config.decorated,
-        icon=(root / config.icon)
-        if config.icon and not Path(config.icon).is_absolute()
-        else config.icon,
-    )
+    _installHook(root)
+    _stopPreviousInstance(root)
+    try:
+        run(
+            # A callable, so every reload re-scans and re-imports the routes:
+            # the watched modules were purged, an already-built element would
+            # keep the old components.
+            lambda: _appElement(root, config),
+            title=config.title,
+            size=config.size,
+            watch=root if reload else None,
+            styles=config.styles,
+            initial=config.initial,
+            decorated=config.decorated,
+            icon=(root / config.icon)
+            if config.icon and not Path(config.icon).is_absolute()
+            else config.icon,
+        )
+    finally:
+        _releaseInstanceFile(root)
     return 0
+
+
+def _instanceFile(root: Path) -> Path:
+    return root / ".ruo" / "dev.pid"
+
+
+def _stopPreviousInstance(root: Path) -> None:
+    """Terminate the previous dev instance of this project.
+
+    Ruo is single-instance: a relaunch would otherwise only re-activate the
+    old window, whose process keeps its memory. Only the PID recorded by a
+    previous ``ruo start`` of this project is signalled.
+    """
+    pidFile = _instanceFile(root)
+    pidFile.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        pid = int(pidFile.read_text().strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid and pid != os.getpid():
+        try:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):
+                time.sleep(0.02)
+                os.kill(pid, 0)
+        except (ProcessLookupError, PermissionError):
+            pass
+    pidFile.write_text(str(os.getpid()))
+
+
+def _releaseInstanceFile(root: Path) -> None:
+    pidFile = _instanceFile(root)
+    try:
+        if pidFile.is_file() and pidFile.read_text().strip() == str(os.getpid()):
+            pidFile.unlink()
+    except OSError:
+        pass
 
 
 def _installHook(root: Path) -> None:
@@ -184,6 +231,9 @@ def start(
     out: Callable[[str], None] = print,
 ) -> int:
     """Run the app from ``ruoconfig.py``, reloading after every file change."""
+    # Development keeps every bytecode cache under .ruo/ instead of the
+    # __pycache__ directories next to the sources.
+    sys.pycache_prefix = str(Path(root).resolve() / ".ruo" / "pycache")
     config = loadConfig(root)
     backend = backend or config.backend
     reload = reload and config.reload
@@ -194,7 +244,7 @@ def start(
     if backend == "toga":
         return _runToga(root)
     if not (root / "app").is_dir():
-        print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
         return 1
 
     preview = _Preview(root)
