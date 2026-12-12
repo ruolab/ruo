@@ -6,7 +6,18 @@ from typing import Any
 
 import pytest
 
-from ruo import Element, Root, Style, Text, View, component, m, motion, motionComponent, useReducedMotion
+from ruo import (
+    Element,
+    Root,
+    Style,
+    Text,
+    View,
+    component,
+    m,
+    motion,
+    motionComponent,
+    useReducedMotion,
+)
 from ruo.css import Environment, Keyframes
 from ruo_test import HeadlessBackend, Node
 
@@ -298,6 +309,32 @@ def test_developer_component_accepts_and_forwards_animate() -> None:
         )
     )
     assert renderedStyle(container).opacity == 1
+
+
+def test_motion_aliases_for_host_components_and_custom_components() -> None:
+    @component
+    def Card() -> Element:
+        return Text(children=["x"])
+
+    assert motionComponent(Card) is Card
+    assert motion(Card) is Card
+    root, container = makeRoot()
+    root.render(m.View(animate={"opacity": 1}))
+    assert renderedStyle(container).opacity == 1
+
+
+def test_use_reduced_motion_reads_root_environment() -> None:
+    root, container = makeRoot()
+    root.environment = Environment(reducedMotion=True)
+
+    @component
+    def Reduced() -> Element:
+        return Text(children=[str(useReducedMotion())])
+
+    root.render(Reduced())
+    node = container.children[0]
+    assert isinstance(node, Node)
+    assert getattr(node.children[0], "text", None) == "True"
 
 
 def test_animate_prop_is_not_forwarded_to_the_backend() -> None:

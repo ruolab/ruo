@@ -4,6 +4,7 @@ from ruo.canvas import Canvas, Scene
 from ruo.element import Component, Element, HostComponent, component, normalizeChildren
 from ruo.forms import Form, Label
 from ruo.host import HostConfig
+from ruo.motion import m, motion, motionComponent
 from ruo.runtime import (
     Context,
     Ref,
@@ -18,6 +19,7 @@ from ruo.runtime import (
     useContext,
     useEffect,
     useMemo,
+    useReducedMotion,
     useRef,
     useSignal,
     useState,
@@ -63,13 +65,17 @@ __all__ = [
     "createSignal",
     "createStore",
     "defineStyles",
+    "m",
     "mergeStyles",
+    "motion",
+    "motionComponent",
     "normalizeChildren",
     "shallowEqual",
     "useCallback",
     "useContext",
     "useEffect",
     "useMemo",
+    "useReducedMotion",
     "useRef",
     "useSignal",
     "useState",

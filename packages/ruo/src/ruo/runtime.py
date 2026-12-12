@@ -47,6 +47,7 @@ __all__ = [
     "useContext",
     "useEffect",
     "useMemo",
+    "useReducedMotion",
     "useRef",
     "useSignal",
     "useState",
@@ -430,6 +431,11 @@ def useCallback[T: Callable[..., Any]](callback: T, deps: Sequence[Any] | None =
     return useMemo(lambda: callback, deps)
 
 
+def useReducedMotion() -> bool:
+    """Return whether reduced motion is preferred for this root."""
+    return _requireComponent().root.environment.reducedMotion
+
+
 def useRef[T](initial: T) -> Ref[T]:
     """Return a mutable box whose identity survives renders."""
     instance = _requireComponent()
@@ -780,6 +786,7 @@ def _applyAnimate(
         currentStyle=currentStyle,
         mounted=mounted,
         keyframesSupported=callable(defineKeyframes),
+        reducedMotion=root.environment.reducedMotion,
     )
     if callable(defineKeyframes):
         for name, keyframes in generated:

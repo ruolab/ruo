@@ -1,22 +1,20 @@
 # Composants async et motion atomique
 
-## Appeler un composant async dans le JSX
+## Composants async dans le JSX
 
-Un composant peut être déclaré avec `async def`. On l’appelle **comme un composant normal** dans le JSX ; on ne le `await` pas et on ne l’enveloppe pas dans `asyncio.run`, `threading`, ou un view model `motion`.
+Un composant `@component async def` s’appelle **comme un composant normal** ; ne pas le `await`. On ne l’enveloppe pas dans `asyncio.run`, `threading`, ni view model.
 
 ```python
 from ruo import Element, Text, View, component
-
 
 @component
 async def Profile(userId: int) -> Element:
     profile = await fetchProfile(userId)
     return (
         <View>
-            <Text>{profile.name}</Text>
+            <Text>{profile["name"]}</Text>
         </View>
     )
-
 
 @component
 def App() -> Element:
@@ -27,66 +25,66 @@ def App() -> Element:
     )
 ```
 
-Conditions pour que l’UI ne soit pas bloquée :
+- `fallback` : `None`, `str`, `Element`, ou callable produisant un élément. Affiché au premier rendu en attente ; une sortie précédente reste en place lors d’un re-render en attente.
+- **Non bloquant :** `Root.post` doit renvoyer les callbacks vers le thread / la boucle UI : `root.post = scheduleOnUIThread`. `GSK.run` le configure avec `GLib.idle_add`.
+- Sans `Root.post`, sans event loop asyncio, un `render()` synchrone résout inline et peut bloquer. Avec une boucle asyncio active, Ruo planifie la tâche ; `post` reste la voie portable vers le thread UI.
+- Hooks (`useState`, `useStore`, `useContext`, `useMemo`, `useReducedMotion`, etc.) : dans un composant **sync** ; pas après `await`. Le composant async rend simplement `Element`.
+- Résultats obsolètes après démontage / remplacement sont ignorés.
 
-- `@component async def ...` est rendu avec `<Profile />`, **sans `await`** devant l’appel.
-- `fallback` est un élément, une chaîne, `None`, ou un callable qui produit l’élément squelette. Il est affiché seulement au premier rendu en attente ; une sortie précédente reste en place lors d’un re-render en attente.
-- `Root.post` doit pouvoir renvoyer un callback vers le thread / la boucle UI : `root.post = scheduleOnUIThread`. Sur le backend GSK fourni par `ruo`, `run()` configure `root.post = GLib.idle_add(...)`.
-- Hors event loop, si `Root.post` est `None`, Ruo résout les composants async **inline pour rester sûr**, ce qui peut bloquer `render()`. C’est le comportement headless / synchrone ; les apps UI doivent fournir `post`.
-- Si une boucle asyncio est déjà en cours, Ruo planifie la tâche ; le `post` reste la façon portable de revenir sur le thread UI.
+## `animate={{...}}` : motion atomique opt-in
 
-**Hooks** (`useState`, `useStore`, `useContext`, `useMemo`, etc.) se mettent dans un composant **sync**. Un `async def` n’exécute pas ses hooks au premier `await` ; ne pas appeler de hooks après `await`. Un composant sync peut aussi retourner un awaitable et rendre ses hooks avant de retourner.
+Sur tout composant hôte (`View`, `Text`, `Button`, `TextInput`, `Image`, `Link`, `Canvas`, `Scene`, `HostComponent`, etc.). **Rien par défaut.** Pas besoin de `motion.Text`, `m.View`, `motion.View`, ou view model. `motion.*`, `m.*`, `motionComponent`, `motion`, `m` existent comme aliases légers pour composants hôtes, pas comme injection automatique dans un composant custom.
 
-Erreurs et annulation : une résolution obsolète est ignorée après démontage ou remplacement d’un rendu. Une erreur async est remontée au gestionnaire d’erreur / logs du backend ; une `ErrorBoundary` cœur n’est pas ajoutée ici.
-
-## `animate` : motion atomique opt-in
-
-Aucune animation n’est ajoutée par défaut. Sur n’importe quel composant hôte (`View`, `Text`, `Button`, etc.), ajouter une prop `animate={{...}}`. Pas besoin de `motion.Text`, `m.View`, ou `m.View model` : `<Text animate={{...}}>`, juste sur le composant normal.
-
-```python
-from ruo import Element, Style, Text, component
-
-
-@component
-def Title() -> Element:
-    return (
-        <Text
-            style={Style(opacity=0, fontSize=24)}
-            animate={{"opacity": 1, "color": "#FFFFFF"}}
-            initial={{"opacity": 0, "color": "#000000"}}
-        >
-            Bonjour
-        </Text>
-    )
+```jsx
+<Text
+    style={Style(opacity=0)}
+    initial={{"opacity": 0, "x": -10}}
+    animate={{"opacity": 1, "x": 0, "scale": 1.05}}
+    transition={{"duration": 0.4, "ease": "easeOut"}}
+>
+    Bonjour
+</Text>
 ```
 
-Comportement :
+- `animate` absent, `animate={None}`, `animate={{}}` = no-op. `animate={{}}` ne pas confondre avec `animate={}` invalide dans le JSX. `animate={{"opacity": 1}}` pour animer `opacity`.
+- `animate={{...}}`, `initial={{...}}`, `transition={{...}}`, `motionTransition={{...}}`, `variants={{...}}`. `style` accepte `Style`, mapping, `None`.
+- Clés de `Style`, alias CSS Ruo, plus shorthands atomic `x`, `y`, `scale`, `scaleX`, `scaleY`, `rotate`, `skewX`, `skewY`.
+- `x`,`y` numériques = px ; chaînes = CSS ; `rotate`, `skewX`, `skewY` numériques = degrés. `scale`,`scaleX`,`scaleY`,`x`,`y`,`rotate`,`skewX`,`skewY`,`transform` sont ajoutés au `transform` existant.
+- `opacity`, `color`, `backgroundColor`, `borderColor`, `borderRadius`, `width`, `height`, `fontSize`, `transform`, etc. Les clés inconnues et valeurs invalides lèvent `ValueError`. Scalaire chaîne / nombre.
+- **Keyframes arrays par propriété scalaire** : `animate={{"opacity": [0, 1, 0.5], "color": ["#000000", "#FFFFFF"]}}`. Tableaux vides rejetés ; longueur 1 = `from` + `to`. Tableaux sur shorthands `x`,`y`,`scale`,`rotate`, etc. **non inclus**.
+- `animate` cibles finales ; mergées dans `style` ; `animate` gagne en cas de conflit ; `animate` généré remplace `style.animation`. `animate={{}}` laisse `style` inchangé.
+- `initial={{...}}` au montage ; `initial={{"x": ...}}` pour `x`. `initial=False`. Sans `initial`, départ = valeur courante rendue ; sinon `opacity` part de `1`, autres propriétés partent de la cible. `initial` concernant une propriété absente d’`animate` est ignoré.
+- `variants={{"hidden": {...}, "visible": {...}}}` + `animate="visible"`, `initial="hidden"`, ou liste de noms. `transition` dans variant. Callables variant sans args. **`initial` + `animate` syntaxe Framer** `<Text initial="hidden" animate="visible" variants={{...}}>`.
+- `transition` : `duration` nombre secondes ou `"300ms"` / `"0.3s"`, `ease`, `delay`, `repeat`, `repeatType` (`loop`, `mirror`, `reverse`), `fill`, alias `motionTransition`. `ease` : `linear`, `ease`, `easeIn`, `easeOut`, `easeInOut`, `ease-in`, `ease-out`, `ease-in-out`. Autre easing seulement si renderer le supporte.
+- `ease` array `[x1, y1, x2, y2]` / CSS `cubic-bezier`, `steps`, springs avancés Framer, `repeatDelay`, `repeatType` avancés, per-prop / per-keyframe transition, `times`, `offset`, keyframe objets : **non inclus**.
+- `type="spring"` ou `spring=True` : spring scalaire échantillonné pour propriétés numériques ; `stiffness`, `damping`, `mass`, `velocity`, `bounce`. `duration`, `repeat`, `repeatType`, `delay`, `fill`. `restSpeed`, `restDelta`, `restSpeed`/`restDelta`, `inertia`, `momentum`, `durationScale`, `durationDamping`, `durationMass`, `durationStiffness`, `durationVelocity`, `durationBounce`, `durationEase`, `durationType`, `durationRepeat`, `durationRepeatType`, `durationRepeatDelay`, `durationFill`, etc. **non inclus**.
+- `prefers-reduced-motion` : `Root.environment.reducedMotion` désactive les keyframes `animate` générés mais applique la cible finale. Hook `useReducedMotion()`. CSS `@media(prefers-reduced-motion)` reste séparé. `animate` user-defined `style.animation`, transitions renderer existantes, etc. ne sont pas forcément coupées par `animate`.
 
-- `animate` absent, `animate={None}`, ou `animate={{}}` = rendu inchangé.
-- Clés acceptées : champs de `Style` (`opacity`, `color`, `backgroundColor`, `borderColor`, `borderRadius`, `transform`, `width`, `height`, `fontSize`, etc.) et alias CSS connus de Ruo (`background-color`, `border-radius`, etc.). Clé inconnue ou valeur invalide : `ValueError`. Les valeurs scalaires acceptées sont chaînes et nombres ; les unités / syntaxes valides sont celles du champ `Style`.
-- Valeurs dans `animate` = cibles finales ; elles sont mergées dans `style`. Si `animate` contient une propriété déjà dans `style`, `animate` gagne. `style` peut être `Style`, mapping, ou `None`.
-- `initial={{...}}` ne concerne que le montage. Par défaut, le point de départ est la valeur courante rendue pour la propriété ; sinon, `opacity` part de `1`, et les autres propriétés partent de la valeur cible. Sur les renderers sans animation keyframes, la valeur finale s’applique sans tween.
-- Animation générée : keyframes uniques `from` / `to`, durée `.2s`, timing `ease`, `fill: both`, nom dérivé de la cible. Rendu pendant que `animate` change : nom / keyframes changent avec la cible. `animate` inchangé ne redemande pas une animation.
-- `initial` concernant une propriété non présente dans `animate` est ignoré. `initial={{}}` est accepté.
-- `transition`, `transitionDuration`, etc. de `Style`, si présents, ne paramètrent pas cette animation `animate` générée. Il faut `style={Style(...)}` séparé pour les transitions natives du renderer, ou étendre le motion runtime. La motion `animate` a priorité sur `style.animation`.
-- Renderer : les keyframes sont enregistrées avec `defineKeyframes` si le backend l’expose. Skia supporte l’interpolation keyframes pour propriétés comme `opacity`, `color`, `backgroundColor`, `borderColor`, `borderRadius`, `width`, `height` ; la parité exacte dépend du backend. Sans `defineKeyframes`, pas de tween mais la cible finale est rendue.
-- Pas de `motion`, `motion.View`, `m.View`, `AnimatePresence`, `variants`, `whileHover`, `whileTap`, `exit`, `layout`, springs, `x` / `y` / `scale` / `rotate` shorthands Framer, ni animation séquence pour l’instant. `x`, `y`, `scale`, `rotate`, `scaleX`, `scaleY`, `translateX`, `translateY`, `skewX`, `skewY`, `z`, `originX`, `originY`, `pathLength`, `pathOffset`, `pathSpacing`, `drag`, `gestures` : pas implémentés. Utiliser `transform`, si le renderer le supporte, ou ajouter un motion renderer dédié. `animate` mapping vers `x` sera rejeté.
-- `prefers-reduced-motion`, composition avec `style.animation` existante, `initial={False}`, tableaux keyframes `[0, 1, 0.5]`, valeurs par keyframe, `transition` mapping Framer, `motionTransition`, `whileHover`, `whileFocus`, `whileDrag`, `exit`, `layoutId`, `viewport`, `inView`, `inertia`, `spring`, `stagger`, `repeat`, `duration` / `ease` par prop, `delay`, `easing`, `onAnimationComplete`, `onAnimationStart`, `onAnimationIteration`, `onMotionStart`, `onMotionEnd`, `useMotionValue`, `useMotionValueEvent`, `useSpring`, `useTransform`, `useScroll`, `useVelocity`, `useAnimation`, `useAnimationFrame`, `useInView`, `useDragControls`, `drag`, `dragConstraints`, `dragElastic`, `dragMomentum`, `dragSnapToOrigin`, `dragDirectionLock`, `dragPropagation`, `dragControls`, `dragListener`, `dragMotion`, `dragTransition`, `Reorder`, `LayoutGroup`, `LazyMotion`, `domAnimation`, `domMax`, `m`, `motion`, `MotionConfig`, `AnimateSharedLayout`, `FramerMotion` : non inclus.
-- Motion ciblant `Style`, pas seulement `View`. Composants custom : rien n’est injecté automatiquement ; accepter explicitement `animate` / `initial` et les forwarder à un composant hôte. Fragments : pas de prop `animate`, la mettre sur un hôte interne. Chaîne brute : impossible, l’envelopper dans `Text`. Hôte custom `HostComponent` : rendu conditionnel au backend. Built-ins `View`, `Text`, `Button`, `TextInput`, `Image`, `Link`, `Canvas`, `Scene`, etc. : prop acceptée par le reconciler, animation rendue selon le backend.
+## Renderer
+
+Keypoints `@keyframes` `from` / `to`, arrays, spring scalaire sont enregistrées avec `defineKeyframes` si le backend l’expose. Sans `defineKeyframes`, pas de tween, cibles finales rendues. Sans backend keyframes, sans animation par défaut.
+
+Skia : interpolation keyframes pour propriétés comme `opacity`, `color`, `backgroundColor`, `borderColor`, `borderRadius`, `width`, `height` ; transforms 2D `x`,`y`,`scale`,`scaleX`,`scaleY`,`rotate`,`skewX`,`skewY`. **Pas parité Framer Motion complète** ; parité exacte backend.
+
+## Composants custom
+
+Rien n’est injecté automatiquement. Un composant `@component` doit accepter `animate`, `initial`, `transition`, `variants`, etc. et les forwarder à un hôte interne. `motionComponent(Card)` ne forwarde pas pour vous. Fragments `<>...</>`, chaînes brutes, providers, composants async, composants custom sans forwarding : mettre `animate` sur un hôte interne et s’assurer qu’il est rendu. Un composant custom peut animer zéro, un, ou plusieurs hôtes explicitement.
 
 ```python
-from typing import Any
-
-from ruo import Element, View, component
-
-
 @component
-def Card(
-    animate: dict[str, Any] | None = None,
-    initial: dict[str, Any] | None = None,
-    children: list[Any] | None = None,
-) -> Element:
+def Card(animate=None, initial=None, children=None):
     return View(animate=animate, initial=initial, children=children or [])
 ```
 
-Puis `<Card animate={{...}}>...</Card>`. Un composant custom qui ne forwarde pas `animate`, ou qui ne l’accepte pas, ne reçoit pas cette motion. Un composant custom peut cibler un seul hôte interne, plusieurs hôtes, ou aucun ; ce n’est pas une animation automatique de tout le sous-arbre. Appliquer `animate` séparément sur plusieurs hôtes anime plusieurs éléments.
+## Non inclus
+
+- 3D `z`, `translateZ`, `scaleZ`, `rotateX`, `rotateY`, `rotateZ`, `rotate3d`, `transformPerspective`, `perspective`, `originX`, `originY`, `originZ`, `transformOriginX`, `transformOriginY`, `transformOriginZ`, `preserve-3d`, `backfaceVisibility`, etc. `zIndex` n’est pas `z`.
+- `originX`, `originY`, `transformOrigin`, `offset`, `offsetX`, `offsetY`, `offsetRotate`, `offsetDistance`, `offsetPath`, `motionPath`, `path`, `d`, `pathLength`, `pathOffset`, `pathSpacing`, `morph`, etc.
+- `whileHover`, `whileTap`, `whileFocus`, `whileDrag`, `whileInView`, `whileViewport`, `whileHoverStart`, `whileHoverEnd`, `onHoverStart`, `onHoverEnd`, `onTap`, `onTapStart`, `onTapCancel`, `onFocus`, `onBlur`, `onDrag`, `onDragStart`, `onDragEnd`, `onDragCancel`, `onAnimationComplete`, `onAnimationStart`, `onAnimationIteration`, `onMotionStart`, `onMotionEnd`, `onLayoutAnimationComplete`, `onViewportEnter`, `onViewportLeave`, etc.
+- `hover`, `tap`, `press`, `focus`, `drag`, `dragConstraints`, `dragElastic`, `dragMomentum`, `dragSnapToOrigin`, `dragDirectionLock`, `dragPropagation`, `dragControls`, `dragListener`, `dragMotion`, `dragTransition`, `pan`, `pinch`, `inertia`, etc.
+- `AnimatePresence`, `exit`, `mode`, `onExitComplete`, `usePresence`, `useIsPresent`, `safeToRemove`, `propagate`, `custom`, `popLayout`, retained output, removal animation, keyed exit. **Démontage reste immédiat.**
+- `layout`, `layoutId`, `layoutDependency`, `layoutRoot`, `layoutScroll`, `LayoutGroup`, `AnimateSharedLayout`, `Reorder`, `Reorder.Group`, `Reorder.Item`, `layoutTransition`, `crossfade`, `popLayout`, shared layout, automatic projection, scroll layout, etc.
+- `staggerChildren`, `staggerDirection`, `delayChildren`, `when`, `transitionEnd`, `propagate`, `inherit`, `custom`, nested variant inheritance, per-prop transition, keyframe `ease`, `times`, `offset`, etc.
+- `useMotionValue`, `useMotionValueEvent`, `useMotionTemplate`, `useSpring`, `useTransform`, `useVelocity`, `useAnimation`, `useAnimationFrame`, `useAnimationControls`, `useInView`, `useScroll`, `useDragControls`, `usePresence`, `useIsPresent`, `MotionConfig`, `LazyMotion`, `domAnimation`, `domMax`, etc.
+- `motion.div`, `motion.span`, `motion.svg`, `motion.form`, `motion.input`, etc. sont des `HostComponent` Ruo créés par nom, pas des wrappers Framer ; rendu conditionnel backend. `motion(CustomComponent)` ne injecte rien automatiquement.
+- CSS `@keyframes`, `animation` natif `Style.animation`, transitions renderer, `@media(prefers-reduced-motion)`, backend `defaultTransition` : séparés.
