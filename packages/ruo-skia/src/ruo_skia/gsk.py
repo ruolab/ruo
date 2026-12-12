@@ -1435,6 +1435,7 @@ def run(
         "pointer": None,
         "dragging": None,
         "dragAnchor": None,
+        "dragStart": None,
         "selectionStart": None,
         "selectionEnd": None,
     }
@@ -1803,6 +1804,47 @@ def run(
         click.connect("pressed", onClick)
         click.connect("released", lambda *_args: state.__setitem__("dragging", None))
         view.add_controller(click)
+
+        # A drag gesture drives the selection too: motion events are not
+        # guaranteed once the click gesture holds the pointer sequence.
+        drag = Gtk.GestureDrag()
+
+        def onDragBegin(_gesture: Any, startX: float, startY: float) -> None:
+            state["dragStart"] = (startX, startY)
+
+        def onDragUpdate(_gesture: Any, offsetX: float, offsetY: float) -> None:
+            start = state.get("dragStart")
+            dragging = state.get("dragging")
+            anchor = state.get("dragAnchor")
+            if start is None or dragging is None or anchor is None:
+                return
+            x = start[0] + offsetX
+            y = start[1] + offsetY
+            painter = Painter(view, state["scrollY"], state["scrollX"])
+            if dragging.kind == "TextInput" and dragging.frame is not None:
+                dragging.props["_caretIndex"] = painter._textInputIndexAt(
+                    dragging,
+                    painter._style(dragging),
+                    dragging.frame,
+                    x + state["scrollX"],
+                    y + state["scrollY"],
+                )
+            elif _textSelectable(dragging):
+                point = (
+                    dragging,
+                    painter._textIndexAt(dragging, x + state["scrollX"], y + state["scrollY"]),
+                )
+                applyTextSelection(anchor, point)
+            view.queue_draw()
+
+        def onDragEnd(_gesture: Any, _offsetX: float, _offsetY: float) -> None:
+            state["dragging"] = None
+            state["dragStart"] = None
+
+        drag.connect("drag-begin", onDragBegin)
+        drag.connect("drag-update", onDragUpdate)
+        drag.connect("drag-end", onDragEnd)
+        view.add_controller(drag)
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", onKey)
         window.add_controller(key)
