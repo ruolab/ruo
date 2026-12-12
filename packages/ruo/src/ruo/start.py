@@ -257,6 +257,11 @@ def start(
     sys.pycache_prefix = str(Path(root).resolve() / ".ruo" / "pycache")
     config = loadConfig(root)
     backend = backend or config.backend
+    if backend in ("auto", "default", ""):
+        # Like Expo: no backend to configure; use the platform at hand.
+        # A one-shot render is never interactive, so it stays headless.
+        hasDisplay = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        backend = "headless" if once else ("gsk" if hasDisplay else "web")
     reload = reload and config.reload
     if interval is None:
         interval = config.interval
