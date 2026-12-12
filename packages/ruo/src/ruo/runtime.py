@@ -815,7 +815,9 @@ def _renderComponent(instance: ComponentInstance) -> None:
     previous = _currentComponent
     _currentComponent = instance
     try:
-        props = {name: value for name, value in instance.props.items() if name != "key"}
+        props = {
+            name: value for name, value in instance.props.items() if name not in ("key", "fallback")
+        }
         if instance.children:
             props["children"] = instance.children
         output = instance.component.fn(**props)
@@ -827,6 +829,19 @@ def _renderComponent(instance: ComponentInstance) -> None:
 def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
     """Mount a component's output, awaiting it first when it is a coroutine."""
     if inspect.isawaitable(output):
+        if not instance.mounted:
+            # First render while pending: show the declared skeleton.
+            fallback = instance.props.get("fallback")
+            if callable(fallback):
+                fallback = fallback()
+            if fallback is not None:
+                instance.mounted = _reconcileChildren(
+                    instance.hostParent,
+                    instance.hostParentKind,
+                    instance.mounted,
+                    normalizeChildren(fallback),
+                    instance.root,
+                )
         _resolveComponent(instance, output)
         return
     children = normalizeChildren(output)

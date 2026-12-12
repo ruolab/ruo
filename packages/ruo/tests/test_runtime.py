@@ -405,15 +405,16 @@ def test_async_component_resolves_through_post() -> None:
     posted: list[Callable[[], None]] = []
     root.post = posted.append
 
-    root.render(View(children=[Slow()]))
-    # Pending: the component keeps its previous output as the fallback.
-    assert toDict(container)["children"][0]["children"] == []
+    root.render(View(children=[Slow(fallback=Text(children=["loading"]))]))
+    # Pending: the declared fallback is mounted as the skeleton.
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["loading"]
     deadline = time.time() + 5
     while not posted and time.time() < deadline:
         time.sleep(0.005)
     assert posted, "async component never resolved"
     while posted:
         posted.pop(0)()
+    # Resolved: the skeleton is replaced by the real output.
     assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]
 
 
