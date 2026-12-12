@@ -13,6 +13,7 @@ import math
 import os
 import signal
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -1862,31 +1863,55 @@ def run(
             state["devtools"] = False
             mount(None, reuse=False)
 
-    commandsHelp = "r reload - s select - d devtools - h help - q quit"
-
     def log(message: str) -> None:
         print(f"[ruo] {message}", file=sys.stderr, flush=True)
+
+    def menu() -> None:
+        """Expo-style command menu: key hints, printed once and on demand."""
+        rows = [
+            ("r", "reload"),
+            ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
+            ("d", "devtools"),
+            ("h", "show all commands"),
+            ("q", "quit"),
+        ]
+
+        colors = sys.stderr.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
+
+        def keycap(key: str) -> str:
+            return f"\x1b[1;36m{key}\x1b[0m" if colors else key
+
+        lines = [""]
+        for key, label in rows:
+            lines.append(f"  \u203a Press {keycap(key)} \u2502 {label}")
+        lines.append("")
+        print("\n".join(lines), file=sys.stderr, flush=True)
 
     def command(key: str) -> None:
         """Expo-style development command, from the terminal or the dev bar."""
         key = key.lower()
         if key == "r":
+            started = time.perf_counter()
             safeMount()
             current = state.get("view")
             if current is not None:
                 current.node = state["node"]
                 current.queue_draw()
-            log("reloaded")
+            log(f"reloaded in {(time.perf_counter() - started) * 1000:.0f} ms")
         elif key == "d":
             toggleDevtools()
         elif key == "s":
             state["selectMode"] = not state.get("selectMode", False)
             log(f"select mode {'on' if state['selectMode'] else 'off'}")
             if state.get("devtools"):
+                # Refresh the bar's label without closing the panel.
+                overlay = state.get("overlay")
+                state["overlay"] = None
                 toggleDevtools()
-                toggleDevtools()
+                if overlay is not None and not state.get("devtools"):
+                    toggleDevtools()
         elif key in ("h", "?"):
-            log(commandsHelp)
+            menu()
         elif key == "q":
             appGtk.quit()
 
@@ -2527,8 +2552,6 @@ def run(
                         continue
                     if watch.resolve() in p.parents or p == watch.resolve():
                         sys.modules.pop(name, None)
-                import time
-
                 started = time.perf_counter()
                 try:
                     mount()
@@ -2547,7 +2570,7 @@ def run(
             GLib.timeout_add(400, poll)
 
         state["restoreKeys"] = _installKeyCommands(lambda key: GLib.idle_add(command, key))
-        log(commandsHelp)
+        menu()
 
     def onShutdown(*_args: Any) -> None:
         restore = state.get("restoreKeys")
