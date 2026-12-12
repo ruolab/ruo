@@ -11,6 +11,7 @@ import atexit
 import contextlib
 import math
 import os
+import re
 import signal
 import sys
 import time
@@ -30,11 +31,15 @@ from ruo_skia import (
     _hit,
     _insetValue,
     _isSvgSource,
+    _maskPositionPair,
+    _maskSizePair,
+    _maskTiles,
     _objectFitRect,
     _objectPosition,
     _outlineParts,
     _parseFilters,
     _parseGradient,
+    _parseMaskLayers,
     _parseTransforms,
     _readSourceText,
     _resolveCurrentColor,
@@ -392,6 +397,37 @@ class Painter:
         self.pressedNode: Any = None
         self.focusedNode: Any = None
 
+    def _drawMaskGsk(self, snapshot: Any, style: Style, frame: Frame, layers: list[str]) -> None:
+        """Draw mask layers as white content inside a ``push_mask`` node."""
+        from gi.repository import Gdk
+
+        for layer in layers:
+            gradient = _parseGradient(layer)
+            if gradient is not None:
+                for color, band in _gskGradientBands(gradient, frame):
+                    snapshot.append_color(
+                        _rgbaColor(color),
+                        self._rect(band.x, band.y, band.width, band.height),
+                    )
+                continue
+            match = re.search(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", layer, re.IGNORECASE)
+            if match is None:
+                continue
+            path = Path(match.group(1))
+            if not path.is_file():
+                continue
+            try:
+                texture = Gdk.Texture.new_from_filename(str(path))
+            except Exception:
+                continue
+            intrinsic = (float(texture.get_width()), float(texture.get_height()))
+            size = _maskSizePair(style.maskSize, frame, intrinsic)
+            position = _maskPositionPair(style.maskPosition, frame, size)
+            for tile in _maskTiles(style.maskRepeat, frame, position, size):
+                snapshot.append_texture(
+                    texture, self._rect(tile.x, tile.y, tile.width, tile.height)
+                )
+
     def _bar(self, snapshot: Any, bar: Any, style: Style | None = None) -> None:
         scrollbarStyle = style or Style()
         thumbColor, trackColor, thumbAlpha, trackAlpha = _scrollbarColors(scrollbarStyle)
@@ -521,6 +557,19 @@ class Painter:
         if hasBox:
             rect = self._rect(frame.x, frame.y, frame.width, frame.height)
             radius = _px(style.borderRadius)
+            maskLayers = _parseMaskLayers(style.maskImage)
+            if maskLayers:
+                from gi.repository import Gsk
+
+                mode = (
+                    Gsk.MaskMode.LUMINANCE
+                    if "luminance" in str(style.maskMode or "").lower()
+                    else Gsk.MaskMode.ALPHA
+                )
+                snapshot.push_mask(mode)
+                self._drawMaskGsk(snapshot, style, frame, maskLayers)
+                snapshot.pop()
+                pushed.append("mask")
             if opacity < 1.0 and hasattr(snapshot, "push_opacity"):
                 snapshot.push_opacity(opacity)
                 pushed.append("opacity")
@@ -871,6 +920,10 @@ class Painter:
 
         layout = self.widget.create_pango_layout(text)
         layout.set_font_description(_pangoDescription(style))
+        if style.fontFeatureSettings:
+            attributes = Pango.AttrList()
+            attributes.insert(Pango.attr_font_features_new(str(style.fontFeatureSettings)))
+            layout.set_attributes(attributes)
         align = _pangoAlignment(style)
         if width > 0 and _pangoWraps(style):
             # CSS allows `Acme Inc` at exactly its natural width. Pango wraps
@@ -1836,6 +1889,7 @@ def run(
         "devtools": False,
         "overlay": None,
         "errorMode": False,
+        "webUrl": None,
     }
 
     def currentStyles() -> StyleSheet:
@@ -1916,6 +1970,7 @@ def run(
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
             ("d", "devtools"),
+            ("w", "open web"),
             ("h", "show all commands"),
             ("q", "quit"),
         ]
@@ -1948,10 +2003,36 @@ def run(
                 toggleDevtools()
                 if overlay is not None and not state.get("devtools"):
                     toggleDevtools()
+        elif key == "w":
+            openWeb()
         elif key in ("h", "?"):
             menu()
         elif key == "q":
             appGtk.quit()
+
+    def openWeb() -> None:
+        """Serve the same app over HTTP, in-process (press w again for the URL)."""
+        if state.get("webUrl"):
+            log(f"web: {state['webUrl']}")
+            return
+        try:
+            from ruo_web.server import serve
+        except ImportError:
+            log("web: install ruo-web to open the app in a browser")
+            return
+        import threading
+
+        def announce(url: str) -> None:
+            state["webUrl"] = url
+            log(f"web: {url}")
+
+        def work() -> None:
+            try:
+                serve(app, styles=styles, port=0, size=(width, height), onReady=announce)
+            except Exception as error:  # a busy port or a broken app must not kill the window
+                log(f"web error: {error}")
+
+        threading.Thread(target=work, name="ruo-web", daemon=True).start()
 
     def reloadApp() -> None:
         """Reload with a loading state, like Expo's splash during a rebundle."""
