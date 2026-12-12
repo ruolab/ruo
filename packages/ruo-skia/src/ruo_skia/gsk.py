@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
-from ruo.inspector import DevBar, DevTools, ErrorOverlay
+from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
 from ruo_skia import (
@@ -138,8 +138,52 @@ def _pangoDescription(style: Style) -> Any:
     desc = Pango.FontDescription()
     desc.set_family(style.fontFamily or "Adwaita Sans")
     desc.set_absolute_size(_fontSize(style) * Pango.SCALE)
-    bold = str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
-    desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    weight = str(style.fontWeight).lower()
+    if weight in {"bold", "700"}:
+        desc.set_weight(Pango.Weight.BOLD)
+    elif weight in {"semibold", "600"}:
+        desc.set_weight(Pango.Weight.SEMIBOLD)
+    elif weight in {"medium", "500"}:
+        desc.set_weight(Pango.Weight.MEDIUM)
+    elif weight in {"light", "300"}:
+        desc.set_weight(Pango.Weight.LIGHT)
+    elif weight == "100":
+        desc.set_weight(Pango.Weight.THIN)
+    else:
+        desc.set_weight(Pango.Weight.NORMAL)
+    fontStyle = str(style.fontStyle or "normal").strip().lower()
+    if fontStyle == "italic":
+        desc.set_style(Pango.Style.ITALIC)
+    elif fontStyle.startswith("oblique"):
+        desc.set_style(Pango.Style.OBLIQUE)
+    else:
+        desc.set_style(Pango.Style.NORMAL)
+    stretch = str(style.fontStretch or "normal").strip().lower()
+    stretchValues = {
+        "ultra-condensed": Pango.Stretch.ULTRA_CONDENSED,
+        "extra-condensed": Pango.Stretch.EXTRA_CONDENSED,
+        "condensed": Pango.Stretch.CONDENSED,
+        "semi-condensed": Pango.Stretch.SEMI_CONDENSED,
+        "normal": Pango.Stretch.NORMAL,
+        "semi-expanded": Pango.Stretch.SEMI_EXPANDED,
+        "expanded": Pango.Stretch.EXPANDED,
+        "extra-expanded": Pango.Stretch.EXTRA_EXPANDED,
+        "ultra-expanded": Pango.Stretch.ULTRA_EXPANDED,
+    }
+    if stretch in stretchValues:
+        desc.set_stretch(stretchValues[stretch])
+    variant = str(style.fontVariant or "").strip().lower()
+    if (
+        "small-caps" in variant
+        or "all-small-caps" in variant
+        or "petite-caps" in variant
+        or "unicase" in variant
+    ):
+        desc.set_variant(Pango.Variant.SMALL_CAPS)
+    elif "titling-caps" in variant:
+        desc.set_variant(Pango.Variant.TITLE_CAPS)
+    else:
+        desc.set_variant(Pango.Variant.NORMAL)
     return desc
 
 
@@ -1837,8 +1881,8 @@ def run(
             # Async components resolve off-thread; idle callbacks are the
             # thread-safe way back into the GTK main loop.
             root.post = lambda callback: GLib.idle_add(callback)
-        if state.get("errorMode"):
-            # Only the error overlay stays mounted until it is dismissed.
+        if state.get("errorMode") or state.get("busy"):
+            # Only the error/loading overlay stays mounted until it is done.
             element = state["overlay"]
         else:
             element = first if first is not None else (app() if callable(app) else app)
@@ -1891,13 +1935,7 @@ def run(
         """Expo-style development command, from the terminal or the dev bar."""
         key = key.lower()
         if key == "r":
-            started = time.perf_counter()
-            safeMount()
-            current = state.get("view")
-            if current is not None:
-                current.node = state["node"]
-                current.queue_draw()
-            log(f"reloaded in {(time.perf_counter() - started) * 1000:.0f} ms")
+            reloadApp()
         elif key == "d":
             toggleDevtools()
         elif key == "s":
@@ -1914,6 +1952,41 @@ def run(
             menu()
         elif key == "q":
             appGtk.quit()
+
+    def reloadApp() -> None:
+        """Reload with a loading state, like Expo's splash during a rebundle."""
+        started = time.perf_counter()
+        state["overlay"] = Reloading()
+        state["busy"] = True
+        # Paint the loading state first, then do the real mount on idle so
+        # the frame actually reaches the screen.
+        mount(reuse=True)
+        current = state.get("view")
+        if current is not None:
+            current.node = state["node"]
+            current.queue_draw()
+
+        def finish() -> bool:
+            state["busy"] = False
+            state["overlay"] = None
+            try:
+                mount()
+            except Exception:
+                import traceback
+
+                details = traceback.format_exc()
+                state["overlay"] = ErrorOverlay(details.strip().splitlines()[-1], details)
+                state["errorMode"] = True
+                mount(None, reuse=False)
+            else:
+                log(f"reloaded in {(time.perf_counter() - started) * 1000:.0f} ms")
+            current = state.get("view")
+            if current is not None:
+                current.node = state["node"]
+                current.queue_draw()
+            return False
+
+        GLib.idle_add(finish)
 
     def devBar() -> Element:
         return DevBar(
@@ -2552,19 +2625,7 @@ def run(
                         continue
                     if watch.resolve() in p.parents or p == watch.resolve():
                         sys.modules.pop(name, None)
-                started = time.perf_counter()
-                try:
-                    mount()
-                    view.node = state["node"]
-                    view.queue_draw()
-                except Exception as exc:
-                    print(f"[ruo] reload error: {exc}", file=sys.stderr, flush=True)
-                    import traceback
-
-                    traceback.print_exc()
-                else:
-                    elapsed = (time.perf_counter() - started) * 1000
-                    print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
+                reloadApp()
                 return True
 
             GLib.timeout_add(400, poll)
