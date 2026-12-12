@@ -30,7 +30,8 @@ class AppConfig:
 
     title: str = "Ruo"
     size: tuple[int, int] = (800, 600)
-    backend: str = "headless"
+    # "auto" picks the desktop window when a display exists, else the web.
+    backend: str = "auto"
     styles: Any = None
     decorated: bool = True
     icon: str | None = None
