@@ -1776,10 +1776,15 @@ def run(
             target = None
             cursor = "default"
             for item in reversed(_hit(node, x + state["scrollX"], y + state["scrollY"])):
-                if item.kind == "TextInput":
+                if item.kind == "TextInput" or _textSelectable(item):
+                    # Like the web: the I-beam over text, even inside a
+                    # pressable container.
                     target, cursor = item, "text"
                     break
                 if callable(item.props.get("onPress")) or callable(item.props.get("onHover")):
+                    target, cursor = item, "pointer"
+                    break
+                if item.kind == "Link" and item.props.get("href"):
                     target, cursor = item, "pointer"
                     break
             with contextlib.suppress(Exception):
