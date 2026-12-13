@@ -89,6 +89,73 @@ def _loadModule(target: Path, root: Path) -> types.ModuleType:
     return module
 
 
+_GLOB = ("*", "?", "[")
+
+
+def _aliasTarget(
+    name: str,
+    baseDir: Path,
+    limit: Path,
+    aliases: Mapping[str, str] | None,
+) -> tuple[str, Path]:
+    """The aliased import text and the directory it resolves from."""
+    text = name
+    aliased = False
+    table = dict(aliases) if aliases is not None else dict(_aliases())
+    for prefix in sorted(table, key=len, reverse=True):
+        if text == prefix:
+            text = table[prefix]
+            aliased = True
+            break
+        if text.startswith(prefix + "/"):
+            text = table[prefix].rstrip("/") + text[len(prefix) :]
+            aliased = True
+            break
+    # Alias targets are relative to the project root ("@" -> "src"), plain
+    # paths to the importing module.
+    return text, (limit if aliased else baseDir)
+
+
+def _loadFile(target: Path, key: str | None, limit: Path) -> Any:
+    """Load one resolved static file."""
+    suffix = target.suffix.lower()
+    if key is not None and suffix not in (".json", ".css", ".svg", ".py"):
+        raise ValueError(
+            f"{target.name}: only JSON, CSS, SVG and Python files can be imported by name, "
+            f'use import "{target.name}" as {key}'
+        )
+    if suffix == ".css":
+        from ruo.css import registerGlobalStylesheet, stylesheetFromCss
+
+        sheet = stylesheetFromCss(target.read_text(encoding="utf-8"))
+        # Importing CSS applies it, like Vite.
+        registerGlobalStylesheet(sheet)
+        return sheet
+    if suffix == ".py":
+        module = _loadModule(target, limit)
+        if key is None:
+            return module
+        try:
+            return getattr(module, key)
+        except AttributeError:
+            exported = ", ".join(sorted(n for n in vars(module) if not n.startswith("_")))
+            raise AttributeError(
+                f'{target.name}: no "{key}" (defined: {exported or "nothing"})'
+            ) from None
+    if suffix == ".svg":
+        return target.read_text(encoding="utf-8")
+    if suffix == ".json":
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if key is None:
+            return data
+        try:
+            return data[key]
+        except (KeyError, TypeError):
+            available = ", ".join(map(str, data)) if isinstance(data, dict) else "none"
+            raise KeyError(f'{target.name}: no key "{key}" (available: {available})') from None
+    return target
+
+
 def loadStatic(
     name: str,
     base: str | Path = ".",
@@ -98,6 +165,7 @@ def loadStatic(
 ) -> Any:
     """Load a static asset imported from *name*, relative to *base*.
 
+    - a glob (``import "**/*.css"``) loads every match and returns a list;
     - ``.css`` files become a :class:`ruo.style.StyleSheet` and are also
       registered as global app styles, like Vite injecting imported CSS
       (``import "./global.css"`` is enough);
@@ -115,40 +183,20 @@ def loadStatic(
     """
     baseDir = Path(base).resolve()
     limit = Path(root).resolve() if root is not None else baseDir
+    text, origin = _aliasTarget(name, baseDir, limit, aliases)
+    if any(char in text for char in _GLOB):
+        if key is not None:
+            raise ValueError(f"{name}: a glob import returns a list, not {key!r}")
+        matched = sorted(path for path in origin.glob(text) if path.is_file())
+        for path in matched:
+            resolved = path.resolve()
+            if resolved != limit and limit not in resolved.parents:
+                raise ValueError(f"static import escapes the project: {name}")
+        if not matched:
+            raise FileNotFoundError(f"static import matched nothing: {name}")
+        return [_loadFile(path.resolve(), None, limit) for path in matched]
     target = resolveStaticPath(name, baseDir, limit, aliases)
-    suffix = target.suffix.lower()
-    if key is not None and suffix not in (".json", ".css", ".svg", ".py"):
-        raise ValueError(
-            f"{name}: only JSON, CSS, SVG and Python files can be imported by name, "
-            f'use import "{name}" as {key}'
-        )
-    if suffix == ".css":
-        from ruo.css import registerGlobalStylesheet, stylesheetFromCss
-
-        sheet = stylesheetFromCss(target.read_text(encoding="utf-8"))
-        registerGlobalStylesheet(sheet)
-        return sheet
-    if suffix == ".py":
-        module = _loadModule(target, limit)
-        if key is None:
-            return module
-        try:
-            return getattr(module, key)
-        except AttributeError:
-            exported = ", ".join(sorted(n for n in vars(module) if not n.startswith("_")))
-            raise AttributeError(f'{name}: no "{key}" (defined: {exported or "nothing"})') from None
-    if suffix == ".svg":
-        return target.read_text(encoding="utf-8")
-    if suffix == ".json":
-        data = json.loads(target.read_text(encoding="utf-8"))
-        if key is None:
-            return data
-        try:
-            return data[key]
-        except (KeyError, TypeError):
-            available = ", ".join(map(str, data)) if isinstance(data, dict) else "none"
-            raise KeyError(f'{name}: no key "{key}" (available: {available})') from None
-    return target
+    return _loadFile(target, key, limit)
 
 
 def staticLoader(base: str | Path, root: str | Path | None = None) -> Callable[..., Any]:
