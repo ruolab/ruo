@@ -1,8 +1,8 @@
 """Canonical Tailwind v4 utilities the base subset lacked.
 
-Values follow Tailwind v4. Transforms are emitted as ``transform`` because
-Ruo has no individual ``translate``/``rotate``/``scale`` properties yet, so
-two transform utilities on one element override each other.
+Values follow Tailwind v4. Transforms use the individual ``translate``,
+``rotate`` and ``scale`` properties, with ``--tw-translate-*`` variables, so
+``translate-x-*``, ``translate-y-*``, ``rotate-*`` and ``scale-*`` compose.
 """
 
 from __future__ import annotations
@@ -107,16 +107,24 @@ def _transforms(cls: Rule, spacing: Mapping[str, float]) -> list[str]:
     rules: list[str] = []
     offsets = {name: f"{px:g}px" for name, px in spacing.items()}
     offsets.update({"1/2": "50%", "full": "100%"})
+    pair = {
+        "x": "var(--tw-translate-x) var(--tw-translate-y, 0)",
+        "y": "var(--tw-translate-x, 0) var(--tw-translate-y)",
+    }
     for name, value in offsets.items():
         for axis in ("x", "y"):
-            fn = f"translate{axis.upper()}"
-            rules.append(cls(f"translate-{axis}-{name}", f"transform: {fn}({value});"))
-            rules.append(cls(f"-translate-{axis}-{name}", f"transform: {fn}(-{value});"))
+            for sign, prefix in (("", ""), ("-", "-")):
+                rules.append(
+                    cls(
+                        f"{prefix}translate-{axis}-{name}",
+                        f"--tw-translate-{axis}: {sign}{value}; translate: {pair[axis]};",
+                    )
+                )
     for n in (0, 50, 75, 90, 95, 100, 105, 110, 125, 150):
-        rules.append(cls(f"scale-{n}", f"transform: scale({n / 100:g});"))
+        rules.append(cls(f"scale-{n}", f"scale: {n / 100:g};"))
     for n in (0, 1, 2, 3, 6, 12, 45, 90, 180):
-        rules.append(cls(f"rotate-{n}", f"transform: rotate({n}deg);"))
-        rules.append(cls(f"-rotate-{n}", f"transform: rotate(-{n}deg);"))
+        rules.append(cls(f"rotate-{n}", f"rotate: {n}deg;"))
+        rules.append(cls(f"-rotate-{n}", f"rotate: -{n}deg;"))
     return rules
 
 

@@ -491,7 +491,9 @@ def test_canonical_utilities_resolve() -> None:
     assert resolved("z-50", "zIndex") == 50
     assert resolved("basis-1/2", "flexBasis") == "50%"
     assert resolved("rounded-l-none", "borderTopLeftRadius") == "0"
-    assert resolved("-translate-x-1/2", "transform") == "translateX(-50%)"
+    assert resolved("-translate-x-1/2", "transform") == "translate(-50%, 0)"
+    composed = resolveStyleSheet(sheet, "translate-x-4 translate-y-2 rotate-45 scale-95", "View")
+    assert composed.transform == "translate(16px, 8px) rotate(45deg) scale(0.95)"
     assert resolved("animate-spin", "animation") == "spin 1s linear infinite"
     assert resolved("opacity-40", "opacity") == 0.4
     assert resolved("break-words", "overflowWrap") == "break-word"
