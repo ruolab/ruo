@@ -79,7 +79,10 @@ tmp/
 .ruo/
 """,
     "src/global.css": """\
-/* Theme tokens and the Tailwind-style utilities the app uses. */
+/* Tailwind utilities, expanded by Ruo itself: no build step. */
+@import "tailwindcss";
+
+/* Theme tokens: the same file handles light and dark. */
 :root {
     --background: #FFFFFF;
     --foreground: #11181C;
@@ -106,55 +109,6 @@ tmp/
     width: 100%;
     height: 100%;
 }
-
-@layer utilities {
-    .flex { display: flex; }
-    .flex-col { flex-direction: column; }
-    .flex-row { flex-direction: row; }
-    .flex-wrap { flex-wrap: wrap; }
-    .flex-1 { flex: 1; }
-    .items-center { align-items: center; }
-    .justify-between { justify-content: space-between; }
-    .justify-around { justify-content: space-around; }
-    .gap-1 { gap: 4px; }
-    .gap-2 { gap: 8px; }
-    .gap-3 { gap: 12px; }
-    .gap-4 { gap: 16px; }
-    .p-3 { padding: 12px; }
-    .p-4 { padding: 16px; }
-    .p-5 { padding: 20px; }
-    .px-2 { padding-left: 8px; padding-right: 8px; }
-    .px-3 { padding-left: 12px; padding-right: 12px; }
-    .py-1 { padding-top: 4px; padding-bottom: 4px; }
-    .py-2 { padding-top: 8px; padding-bottom: 8px; }
-    .min-w-0 { min-width: 0; }
-    .overflow-auto { overflow: auto; }
-    .w-60 { width: 240px; }
-    .w-full { width: 100%; }
-    .h-full { height: 100%; }
-    .text-xs { font-size: 12px; }
-    .text-sm { font-size: 14px; }
-    .text-lg { font-size: 18px; }
-    .text-2xl { font-size: 24px; }
-    .font-medium { font-weight: 500; }
-    .font-bold { font-weight: bold; }
-    .rounded-md { border-radius: 6px; }
-    .rounded-lg { border-radius: 10px; }
-    .rounded-full { border-radius: 999px; }
-    .border { border: 1px solid var(--border); }
-    .border-r { border-right: 1px solid var(--border); }
-    .border-t { border-top: 1px solid var(--border); }
-    .bg-card { background-color: var(--card); }
-    .bg-accent { background-color: var(--accent); }
-    .text-muted { color: var(--muted); }
-    .text-accent-foreground { color: var(--accent-foreground); }
-    .cursor-pointer { cursor: pointer; }
-}
-
-.w-6 { width: 24px; }
-.h-6 { height: 24px; }
-.mt-auto { margin-top: auto; }
-.uppercase { text-transform: uppercase; }
 
 /* Desktop: a shadcn-style sidebar, soft surfaces and one quiet active item. */
 .sidebar {
