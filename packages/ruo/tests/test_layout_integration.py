@@ -510,7 +510,9 @@ def test_incremental_layout_moves_unchanged_siblings() -> None:
 
     root.render(tree(20))
     column = container.children[0]
+    assert isinstance(column, Node)
     square = column.children[1]
+    assert isinstance(square, Node)
     assert square.frame is not None and square.frame.y == 20
     root.render(tree(50))
     assert square.frame is not None and (square.frame.y, square.frame.height) == (50, 10)
