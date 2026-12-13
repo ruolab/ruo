@@ -501,6 +501,7 @@ def Gallery() -> Element:
     )
     return (
         <View
+            key={dark and "dark" or "light"}
             className={dark and "dark" or ""}
             style={{
                 "flex": 1,
