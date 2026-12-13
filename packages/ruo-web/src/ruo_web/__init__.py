@@ -294,6 +294,10 @@ class WebBackend:
     ) -> None:
         internal = {key: value for key, value in node.props.items() if key.startswith("_")}
         node.props = {**props, **internal}
+        # A custom host node can react to its new props (plugin hook).
+        updater = getattr(node, "update", None)
+        if callable(updater):
+            updater(dict(props))
 
     def appendChild(self, parent: WebNode, child: WebNode | WebText) -> None:
         if isinstance(child, WebNode) and child.parent is not None:
