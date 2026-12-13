@@ -229,10 +229,12 @@ EVENT_DEFAULTS: dict[str, tuple[bool, bool]] = {
 
 def listenersFromProps(props: Mapping[str, Any]) -> dict[str, Handler]:
     """The event listeners declared by host *props*, keyed by event type."""
+    # Props hold a handful of keys while EVENT_PROPS holds ~100, and no two
+    # props share an event type, so walking the props gives the same result.
     listeners: dict[str, Handler] = {}
-    for prop, eventType in EVENT_PROPS.items():
-        handler = props.get(prop)
-        if callable(handler):
+    for prop, handler in props.items():
+        eventType = EVENT_PROPS.get(prop)
+        if eventType is not None and callable(handler):
             listeners[eventType] = handler
     return listeners
 

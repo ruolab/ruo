@@ -163,3 +163,11 @@ def test_touch_tap_and_cancel() -> None:
     assert detector.active
     assert detector.feed(touch("touchcancel"), now=0.3) == []
     assert not detector.active
+
+
+def test_event_props_map_to_distinct_event_types() -> None:
+    from ruo.events import EVENT_PROPS
+
+    # listenersFromProps walks the props instead of EVENT_PROPS: that is only
+    # equivalent while no two props share an event type.
+    assert len(set(EVENT_PROPS.values())) == len(EVENT_PROPS)
