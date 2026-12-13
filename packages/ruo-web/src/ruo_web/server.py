@@ -226,8 +226,13 @@ _HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#09090B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Ruo</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/app.css">
 <style>
   /* @font-face */
@@ -454,6 +459,9 @@ function renderTree(tree) {
   const nodes = tree.kind === "Root" ? tree.children : [tree];
   document.body.replaceChildren();
   document.body.className = "";
+  delete document.body.dataset.ruoPress;
+  delete document.body.dataset.ruoId;
+  delete document.body.dataset.ruoEvents;
   if (!nodes.length) {
     document.body.setAttribute("style", css(tree.css || {}));
     return;
@@ -473,6 +481,11 @@ function connect() {
   };
 }
 connect();
+
+// Installable on a phone: the service worker caches the shell.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 </script>
 </body>
 </html>
@@ -564,6 +577,17 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
                 data = asset.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", _mimeType(asset))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/manifest.webmanifest":
+                self._json(_manifest(webApp.public))
+                return
+            if path == "/sw.js":
+                data = _SERVICE_WORKER.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -677,6 +701,68 @@ _MIME_TYPES = {
     ".webp": "image/webp",
     ".woff2": "font/woff2",
 }
+
+
+def _manifest(public: Path | None) -> dict[str, Any]:
+    """The web app manifest, with the icons found in the public directory."""
+    icons: list[dict[str, Any]] = []
+    if public is not None and public.is_dir():
+        for name in sorted(public.iterdir()):
+            suffix = name.suffix.lower()
+            if suffix not in (".png", ".svg", ".webp"):
+                continue
+            icons.append(
+                {
+                    "src": f"/{name.name}",
+                    "sizes": "any" if suffix == ".svg" else "512x512",
+                    "type": _mimeType(name).split(";")[0],
+                    "purpose": "any",
+                }
+            )
+    if not icons:
+        icons = [{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"}]
+    return {
+        "name": "Ruo",
+        "short_name": "Ruo",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#09090B",
+        "theme_color": "#09090B",
+        "icons": icons,
+    }
+
+
+_SERVICE_WORKER = """\
+// Ruo web shell: cache the page and its styles, never the live stream.
+const CACHE = "ruo-shell-v1";
+const SHELL = ["/", "/app.css"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  // Live data must always hit the server.
+  if (url.pathname === "/events" || url.pathname === "/event") return;
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match("/"))
+    );
+    return;
+  }
+  event.respondWith(
+    caches.match(event.request).then((cached) => cached || fetch(event.request))
+  );
+});
+"""
 
 
 def _mimeType(path: Path) -> str:
