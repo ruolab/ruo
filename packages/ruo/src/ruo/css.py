@@ -3180,6 +3180,18 @@ def _siblingChainKey(node: MatchNode | None) -> _FrozenKey | None:
     return previousKey
 
 
+def _chainsSiblings(previous: MatchNode, siblings: tuple[MatchNode, ...]) -> bool:
+    """Whether *previous* carries exactly the siblings before it (O(1) check).
+
+    The reconciler builds each sibling from the one before, so checking the
+    link with its own predecessor is enough for the whole chain.
+    """
+    before = previous.previousSiblings
+    if len(before) != len(siblings) - 1:
+        return False
+    return not before or before[-1] is siblings[-2]
+
+
 def _ownKey(node: MatchNode) -> tuple[Any, ...]:
     attributes = tuple(
         sorted(
@@ -3187,7 +3199,13 @@ def _ownKey(node: MatchNode) -> tuple[Any, ...]:
             key=lambda pair: pair[0],
         )
     )
-    previous = node.previousSiblings[-1] if node.previousSiblings else None
+    siblings = node.previousSiblings
+    previous = siblings[-1] if siblings else None
+    if previous is not None and not _chainsSiblings(previous, siblings):
+        # Hand-built nodes whose siblings do not chain: fingerprint them all.
+        siblingKey: Any = tuple((s.kind, s.elementId, s.classes) for s in siblings)
+    else:
+        siblingKey = _siblingChainKey(previous)
     return (
         node.kind,
         node.elementId,
@@ -3207,7 +3225,7 @@ def _ownKey(node: MatchNode) -> tuple[Any, ...]:
         node.readOnly,
         node.lang,
         node.direction,
-        _siblingChainKey(previous),
+        siblingKey,
     )
 
 

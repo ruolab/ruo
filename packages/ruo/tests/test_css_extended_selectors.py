@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ruo import Root, Text, View
-from ruo.css import MatchNode, parseSelector, stylesheetFromCss
+from ruo.css import MatchNode, parseSelector, resolveStyleSheet, stylesheetFromCss
 from ruo_test import HeadlessBackend, Node, TextNode, toDict
 
 
@@ -178,3 +178,21 @@ def test_runtime_applies_complex_and_pseudo_element_styles() -> None:
     assert isinstance(detail, Node)
     assert detail.props["style"].color == "#00FF00"
     assert detail.props["style"].height == "1px"
+
+
+def test_style_cache_tells_sibling_positions_apart() -> None:
+    sheet = stylesheetFromCss(".x ~ View { width: 5px; } View:nth-child(2) { height: 7px; }")
+    first = MatchNode(kind="View", classes=frozenset({"x"}), siblingCount=3, typeCount=3)
+    second = MatchNode(kind="View", previousSiblings=(first,), siblingCount=3, typeCount=3)
+    third = MatchNode(kind="View", previousSiblings=(first, second), siblingCount=3, typeCount=3)
+    assert resolveStyleSheet(sheet, kind="View", matchNode=second).height == "7px"
+    assert resolveStyleSheet(sheet, kind="View", matchNode=third).height is None
+    assert resolveStyleSheet(sheet, kind="View", matchNode=third).width == "5px"
+
+    # Hand-built siblings that do not chain must not share a cache entry.
+    plain = MatchNode(kind="View", siblingCount=3, typeCount=3)
+    withX = MatchNode(kind="View", previousSiblings=(first, plain), siblingCount=3, typeCount=3)
+    other = MatchNode(kind="View", siblingCount=3, typeCount=3)
+    withoutX = MatchNode(kind="View", previousSiblings=(other, plain), siblingCount=3, typeCount=3)
+    assert resolveStyleSheet(sheet, kind="View", matchNode=withX).width == "5px"
+    assert resolveStyleSheet(sheet, kind="View", matchNode=withoutX).width is None
