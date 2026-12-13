@@ -35,6 +35,8 @@ from ruo_tailwindcss.engine import (
     utilityStyle as utilityStyle,
 )
 
+from .canonical import KEYFRAMES, canonicalUtilities
+
 _SPACING: dict[str, float] = {
     "0": 0.0,
     "px": 0.25,
@@ -517,8 +519,12 @@ def tailwindCss(arbitrary: list[str] | None = None) -> str:
     rules.extend(_spacingUtilities())
     rules.extend(_sizingUtilities())
     rules.extend(_colorUtilities())
-    rules.extend(_arbitraryRules(arbitrary or [], rules))
-    return "@layer utilities {\n" + "\n".join(rules) + "\n}\n"
+    # Arbitrary values reuse simple single-value templates only: the canonical
+    # transform/ring rules wrap their value in a function and would mislead it.
+    arbitraryRules = _arbitraryRules(arbitrary or [], rules)
+    rules.extend(canonicalUtilities(_cls, _COLORS, _SPACING_PX))
+    rules.extend(arbitraryRules)
+    return "@layer utilities {\n" + "\n".join(rules) + "\n}\n" + KEYFRAMES
 
 
 def css(arbitrary: list[str] | None = None) -> str:

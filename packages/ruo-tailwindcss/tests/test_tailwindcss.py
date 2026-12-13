@@ -476,3 +476,31 @@ def test_apply_expands_tailwind_utilities() -> None:
 
     config = TailwindConfig.fromCss("@utility card { padding: 8px; }")
     assert "padding-top: 8px;" in expandApply(".x { @apply card; }", config=config)
+
+
+def test_canonical_utilities_resolve() -> None:
+    from ruo.css import resolveStyleSheet, stylesheetFromCss
+    from ruo_tailwindcss import css
+
+    sheet = stylesheetFromCss(":root { --primary: #112233; }\n" + css())
+
+    def resolved(name: str, field: str) -> object:
+        return getattr(resolveStyleSheet(sheet, name, "View"), field)
+
+    assert resolved("inline-flex", "display") == "inline-flex"
+    assert resolved("z-50", "zIndex") == 50
+    assert resolved("basis-1/2", "flexBasis") == "50%"
+    assert resolved("rounded-l-none", "borderTopLeftRadius") == "0"
+    assert resolved("-translate-x-1/2", "transform") == "translateX(-50%)"
+    assert resolved("animate-spin", "animation") == "spin 1s linear infinite"
+    assert resolved("opacity-40", "opacity") == 0.4
+    assert resolved("break-words", "overflowWrap") == "break-word"
+    assert "90%" in str(resolved("bg-primary/90", "backgroundColor"))
+    assert "spin" in sheet.keyframes
+
+
+def test_canonical_rules_do_not_leak_into_arbitrary_values() -> None:
+    from ruo_tailwindcss import css
+
+    # rotate-[10deg] has no simple template, so it must not become "transform: 10deg".
+    assert "transform: 10deg" not in css(["rotate-[10deg]"])
