@@ -3,6 +3,7 @@
 @layer base {
     :root {
         font-family: var(--font-sans);
+        line-height: 1.5;
         --background: #FFFFFF;
         --foreground: #18181B;
         --card: #FFFFFF;
