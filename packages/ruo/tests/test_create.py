@@ -13,6 +13,7 @@ from ruo.create import createApp
 def test_create_app(tmp_path: Path) -> None:
     directory = createApp(tmp_path / "demo")
     assert (directory / "pyproject.toml").read_text().startswith('[project]\nname = "demo"')
+    assert (directory / "global.css").is_file()
     assert (directory / "app" / "index.py").is_file()
     assert (directory / "app" / "about.py").is_file()
     assert (directory / "app" / "layout.py").is_file()
@@ -57,8 +58,22 @@ def test_template_apps_are_valid_jsx(tmp_path: Path) -> None:
 
 
 def test_cli_create(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(["create", str(tmp_path / "demo")])
+    main(["new", str(tmp_path / "demo")])
     output = capsys.readouterr().out
     assert "Created" in output
     assert "ruo start" in output
     assert (tmp_path / "demo" / "app" / "index.py").is_file()
+
+
+def test_init_adds_missing_files_without_overwriting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing = tmp_path / "pyproject.toml"
+    existing.write_text("[project]\nname = 'keep'\n")
+    monkeypatch.chdir(tmp_path)
+
+    main(["init"])
+
+    assert existing.read_text() == "[project]\nname = 'keep'\n"
+    assert (tmp_path / "app" / "index.py").is_file()
+    assert (tmp_path / "ruoconfig.py").is_file()
