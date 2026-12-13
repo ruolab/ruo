@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def buildParser() -> argparse.ArgumentParser:
     subcommands = parser.add_subparsers(dest="command", required=True)
 
     new = subcommands.add_parser("new", help="create an application in a new directory")
-    new.add_argument("name", help="application directory")
+    new.add_argument("name", nargs="?", help="application directory (asked when missing)")
 
     init = subcommands.add_parser("init", help="initialize Ruo in the current directory")
     init.add_argument("--force", action="store_true", help="overwrite existing files")
@@ -68,13 +69,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = buildParser().parse_args(argv)
     if args.command in ("new", "init"):
         initializing = args.command == "init"
-        target = "." if initializing else args.name
+        if initializing:
+            target = "."
+        else:
+            name = args.name
+            if not name:
+                # Like Vite's CLI: ask for the project name when it is missing.
+                if not sys.stdin.isatty():
+                    print("ruo new: missing project name", file=sys.stderr)
+                    return 1
+                name = input("Project name: ").strip()
+                if not name:
+                    print("ruo new: a project name is required", file=sys.stderr)
+                    return 1
+            target = name
         directory = createApp(target, skipExisting=initializing and not bool(args.force))
         print(f"Created Ruo app in {directory.resolve()}")
         print()
         print("Next steps:")
         if not initializing:
-            print(f"  cd {args.name}")
+            print(f"  cd {target}")
         print("  uv run ruo start")
         return 0
     if args.command == "add":
