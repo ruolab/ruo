@@ -222,3 +222,23 @@ def test_placeholder_variant_styles_the_input_placeholder() -> None:
     assert isinstance(node, Node)
     placeholder = node.props.get("_placeholderStyle")
     assert placeholder is not None and placeholder.color == "#777777"
+
+
+def test_has_following_sibling_matches_in_the_runtime() -> None:
+    from ruo import View
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(
+        backend,
+        container,
+        styles=stylesheetFromCss(".a:has(+ .b) { opacity: 0.5; } .c { opacity: 1; }"),
+    )
+    root.render(View(children=[View(className="a"), View(className="b"), View(className="a")]))
+    parent = container.children[0]
+    assert isinstance(parent, Node)
+    first, _, last = parent.children
+    assert isinstance(first, Node) and isinstance(last, Node)
+    assert first.props["style"].opacity == 0.5
+    style = last.props.get("style")
+    assert style is None or style.opacity is None

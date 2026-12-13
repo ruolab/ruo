@@ -3311,7 +3311,10 @@ def _reconcileChildren(
         precedingMatchSiblings.append(matchNode)
     orderedMatchNodes = [matchNodes[id(item)] for item in elementItems]
     updatedMatchNodes = list(orderedMatchNodes)
-    for index in range(len(orderedMatchNodes) - 1, -1, -1):
+    # Only ``:has(+ x)`` / ``:has(~ x)`` look at following siblings; linking
+    # them costs O(n²) per parent, so skip it for sheets without ``:has``.
+    usesHas = root.styles is not None and "has" in selectorTraits(root.styles).pseudoClasses
+    for index in range(len(orderedMatchNodes) - 1 if usesHas else -1, -1, -1):
         following = tuple(updatedMatchNodes[index + 1 :])
         updatedMatchNodes[index] = dataclasses.replace(
             orderedMatchNodes[index], followingSiblings=following
