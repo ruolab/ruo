@@ -3311,11 +3311,11 @@ def _chainsSiblings(previous: MatchNode, siblings: tuple[MatchNode, ...]) -> boo
 
 
 def _ownKey(node: MatchNode) -> tuple[Any, ...]:
-    attributes = tuple(
-        sorted(
-            ((str(k), _scalarKey(v)) for k, v in node.attributes.items()),
-            key=lambda pair: pair[0],
-        )
+    # Attribute names are unique, so sorting the pairs never compares values.
+    attributes = (
+        tuple(sorted([(str(k), _scalarKey(v)) for k, v in node.attributes.items()]))
+        if node.attributes
+        else ()
     )
     siblings = node.previousSiblings
     previous = siblings[-1] if siblings else None
