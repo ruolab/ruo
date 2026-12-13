@@ -21,6 +21,7 @@ __all__ = [
     "DragEvent",
     "Event",
     "FocusEvent",
+    "GestureEvent",
     "InputEvent",
     "KeyboardEvent",
     "Listeners",
@@ -111,6 +112,15 @@ EVENT_PROPS: dict[str, str] = {
     "onTouchMoveCapture": "capture:touchmove",
     "onTouchEndCapture": "capture:touchend",
     "onTouchCancelCapture": "capture:touchcancel",
+    # Touch gestures, recognized from the pointer/touch streams by the
+    # backends (see ``ruo.gestures.GestureDetector``).
+    "onTap": "tap",
+    "onDoubleTap": "doubletap",
+    "onLongPress": "longpress",
+    "onPan": "pan",
+    "onSwipe": "swipe",
+    "onPinch": "pinch",
+    "onRotate": "rotate",
     # Clipboard
     "onCopy": "copy",
     "onCut": "cut",
@@ -187,6 +197,13 @@ EVENT_DEFAULTS: dict[str, tuple[bool, bool]] = {
     "touchmove": (True, True),
     "touchend": (True, True),
     "touchcancel": (True, False),
+    "tap": (True, False),
+    "doubletap": (True, False),
+    "longpress": (True, False),
+    "pan": (True, False),
+    "swipe": (True, False),
+    "pinch": (True, False),
+    "rotate": (True, False),
     "copy": (True, True),
     "cut": (True, True),
     "paste": (True, True),
@@ -346,6 +363,23 @@ class TouchEvent(Event):
     changed_touches: tuple[TouchPoint, ...] = ()
     target_touches: tuple[TouchPoint, ...] = ()
     modifiers: frozenset[str] = frozenset()
+
+
+@dataclass
+class GestureEvent(Event):
+    """A recognized touch gesture (tap, longpress, pan, swipe, pinch, rotate)."""
+
+    x: float = 0.0
+    y: float = 0.0
+    delta_x: float = 0.0
+    delta_y: float = 0.0
+    velocity_x: float = 0.0
+    velocity_y: float = 0.0
+    scale: float = 1.0
+    rotation: float = 0.0
+    direction: str = ""
+    duration: float = 0.0
+    pointer_id: int = 0
 
 
 @dataclass
