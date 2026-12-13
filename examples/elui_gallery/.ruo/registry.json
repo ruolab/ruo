@@ -227,7 +227,7 @@
     },
     "tailwind": {
       "files": {
-        "utils/tailwind.py": "0215b04b6e048c287bd20ddd3f3400da0963ac145fe99e4e007daa0101068556"
+        "utils/tailwind.py": "469da8aacc2ae443d2cea640d6489357ae5d56f03a9d93adc3bc31ed1ca0a2be"
       }
     },
     "utils": {
