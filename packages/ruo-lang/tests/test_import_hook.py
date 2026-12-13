@@ -199,3 +199,29 @@ def test_aliases_dotted_names_and_python_imports(tmp_path: Path) -> None:
         uninstall(finder)
         sys.modules.pop("boot", None)
         setAliases({})
+
+
+def test_glob_static_imports(tmp_path: Path) -> None:
+    from ruo.css import clearGlobalStylesheets, globalStylesheets
+
+    clearGlobalStylesheets()
+    (tmp_path / "styles").mkdir()
+    (tmp_path / "styles" / "a.css").write_text(".a { color: red; }\n")
+    (tmp_path / "styles" / "b.css").write_text(".b { color: blue; }\n")
+    (tmp_path / "one.json").write_text('{"x": 1}')
+    (tmp_path / "two.json").write_text('{"x": 2}')
+    (tmp_path / "module.py").write_text(
+        'import "./styles/*.css"\nimport "*.json" as data\n', encoding="utf-8"
+    )
+
+    finder = install([tmp_path])
+    sys.path.insert(0, str(tmp_path))
+    try:
+        module = importlib.import_module("module")
+        assert len(globalStylesheets()) == 2
+        assert module.data == [{"x": 1}, {"x": 2}]
+    finally:
+        sys.path.remove(str(tmp_path))
+        uninstall(finder)
+        sys.modules.pop("module", None)
+        clearGlobalStylesheets()
