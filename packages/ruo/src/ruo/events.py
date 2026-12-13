@@ -12,12 +12,22 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 __all__ = [
+    "AnimationEvent",
+    "ClipboardEvent",
+    "CompositionEvent",
     "DispatchResult",
+    "DragEvent",
     "Event",
+    "FocusEvent",
+    "InputEvent",
     "KeyboardEvent",
     "Listeners",
     "MouseEvent",
     "PointerEvent",
+    "ScrollEvent",
+    "TouchEvent",
+    "TouchPoint",
+    "TransitionEvent",
     "WheelEvent",
     "dispatch",
 ]
@@ -94,6 +104,83 @@ class KeyboardEvent(Event):
     code: str = ""
     repeat: bool = False
     modifiers: frozenset[str] = frozenset()
+
+
+@dataclass
+class TouchPoint:
+    """One finger of a touch event, in the target's local coordinates."""
+
+    identifier: int = 0
+    x: float = 0.0
+    y: float = 0.0
+
+
+@dataclass
+class TouchEvent(Event):
+    """A touch event: every active finger plus the ones that changed."""
+
+    touches: tuple[TouchPoint, ...] = ()
+    changed_touches: tuple[TouchPoint, ...] = ()
+
+
+@dataclass
+class FocusEvent(Event):
+    """A focus/blur/focusin/focusout event."""
+
+    related_target: str | None = None
+
+
+@dataclass
+class InputEvent(Event):
+    """An input/beforeinput event from a text field."""
+
+    data: str | None = None
+    input_type: str = ""
+
+
+@dataclass
+class CompositionEvent(Event):
+    """An IME composition event."""
+
+    data: str = ""
+
+
+@dataclass
+class ClipboardEvent(Event):
+    """A copy/cut/paste event."""
+
+    data: str = ""
+
+
+@dataclass
+class DragEvent(PointerEvent):
+    """An HTML5 drag-and-drop event."""
+
+    data: str = ""
+
+
+@dataclass
+class ScrollEvent(Event):
+    """A scroll event on a scrollable host."""
+
+    scroll_x: float = 0.0
+    scroll_y: float = 0.0
+
+
+@dataclass
+class AnimationEvent(Event):
+    """An animationstart/end/iteration event."""
+
+    animation_name: str = ""
+    elapsed_time: float = 0.0
+
+
+@dataclass
+class TransitionEvent(Event):
+    """A transitionrun/end/cancel event."""
+
+    property_name: str = ""
+    elapsed_time: float = 0.0
 
 
 @dataclass
