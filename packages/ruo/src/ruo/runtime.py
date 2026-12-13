@@ -28,6 +28,7 @@ from ruo.css import (
     styleFromMapping,
 )
 from ruo.element import Component, Element, normalizeChildren
+from ruo.events import DispatchResult, Event, Listeners, dispatch, listenersFromProps
 from ruo.host import HostConfig
 from ruo.layout import Box, Frame, MeasureText, Size, layout, layoutSubtree
 from ruo.motion import (
@@ -1340,6 +1341,7 @@ class Root:
         self.scrollY = 0.0
         self._scrollListeners: list[Callable[[float, float], None]] = []
         self._timers: list[Any] = []
+        self._listeners: Listeners = {}
 
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
@@ -1446,6 +1448,19 @@ class Root:
                 self._scrollListeners.remove(listener)
 
         return unsubscribe
+
+    def dispatch(self, event: Event, path: list[str]) -> DispatchResult:
+        """Dispatch *event* along *path* (target first) to host listeners."""
+        return dispatch(event, path, self._listeners)
+
+    def syncListeners(self, node: Any, props: Mapping[str, Any]) -> None:
+        """Record the event listeners declared by *props* for host *node*."""
+        key = str(id(node))
+        found = listenersFromProps(props)
+        if found:
+            self._listeners[key] = found
+        else:
+            self._listeners.pop(key, None)
 
     def render(self, element: Element | str) -> None:
         """Mount or update the root element.
@@ -1614,7 +1629,13 @@ class Root:
             if start is not None:
                 done = self._relayoutFrom(start, measure)
         if not done:
-            layout(rootBox, self.size, measure, self.theme)
+            layout(
+                rootBox,
+                self.size,
+                measure,
+                self.theme,
+                baseline=getattr(self.host, "measureBaseline", None),
+            )
         self._layoutSignature = signature
         contentWidth = 0.0
         contentHeight = 0.0
@@ -2238,6 +2259,32 @@ def _injectPseudoEvents(
                 root.scheduleUpdate(None)
 
         props["onPress"] = onPress
+
+        def setActive(active: bool) -> None:
+            state = _pseudoStates.setdefault(key, set())
+            if active:
+                state.add("active")
+            else:
+                state.discard("active")
+            root.scheduleUpdate(None)
+
+        originalPointerDown = props.get("onPointerDown")
+        if callable(originalPointerDown):
+
+            def onPointerDown(event: Event) -> None:
+                setActive(True)
+                originalPointerDown(event)
+
+            props["onPointerDown"] = onPointerDown
+        for name in ("onPointerUp", "onPointerCancel"):
+            original = props.get(name)
+            if callable(original):
+
+                def clearActive(event: Event, handler: Any = original) -> None:
+                    setActive(False)
+                    handler(event)
+
+                props[name] = clearActive
     return props
 
 
@@ -2587,6 +2634,14 @@ def _hostProps(
     elif parentStyle is not None:
         props["style"] = _inheritStyle(Style(), parentStyle)
 
+    rawInline = element.props.get("style")
+    if isinstance(rawInline, Style):
+        # The element's own inline style, before the CSS cascade: the web
+        # backend inlines only this and lets the browser apply the classes.
+        props["_inline"] = rawInline
+    elif isinstance(rawInline, Mapping):
+        props["_inline"] = styleFromMapping({"style": rawInline})
+
     finalStyle = props.get("style")
     if (
         styles is not None
@@ -2774,6 +2829,7 @@ def _unmount(instance: Instance, root: Root) -> None:
         for child in list(instance.mounted):
             _unmount(child, root)
         instance.mounted = []
+        root.syncListeners(instance.node, {})
     _removeChildSafe(root, instance.parent, instance.node)
 
 
@@ -2836,6 +2892,7 @@ def _reconcile(
         props = _injectPseudoEvents(
             dict(props), instance.node, root, dynamicPseudoClasses(root.styles)
         )
+        root.syncListeners(instance.node, props)
         # @starting-style only participates in the first style of a mounted node.
         props.pop("_startingStyle", None)
         root.host.updateInstance(instance.node, props, instance.props)
@@ -2886,6 +2943,7 @@ def _mountHost(
     node = root.host.createInstance(kind, props)
     root.host.appendChild(parentNode, node)
     interactive = _injectPseudoEvents(dict(props), node, root, dynamicPseudoClasses(root.styles))
+    root.syncListeners(node, interactive)
     startingStyle = interactive.get("_startingStyle")
     previousProps: Mapping[str, Any] = (
         {**props, "style": startingStyle} if startingStyle is not None else props
