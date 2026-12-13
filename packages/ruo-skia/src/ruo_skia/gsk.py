@@ -2331,7 +2331,11 @@ def run(
                 details = traceback.format_exc()
                 state["overlay"] = ErrorOverlay(details.strip().splitlines()[-1], details)
                 state["errorMode"] = True
-                mount(None, reuse=False)
+                try:
+                    mount(None, reuse=False)
+                except Exception:
+                    # The overlay itself failed: keep the terminal traceback.
+                    traceback.print_exc()
             else:
                 log(f"reloaded in {(time.perf_counter() - started) * 1000:.0f} ms")
             current = state.get("view")
