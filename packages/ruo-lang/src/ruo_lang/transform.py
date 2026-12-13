@@ -85,6 +85,11 @@ _EXPRESSION_START = frozenset(
 )
 
 
+_STATIC_BARE_IMPORT = re.compile(
+    r"^(?P<indent>[ \t]*)import\s+(?P<quote>[\"'])(?P<path>[^\"']+)(?P=quote)"
+    r"(?:\s+as\s+(?P<alias>[A-Za-z_][\w]*))?\s*$",
+    re.MULTILINE,
+)
 _STATIC_IMPORT = re.compile(
     r"^(?P<indent>[ \t]*)from\s+(?P<quote>[\"'])"
     r"(?P<path>[^\"']+)(?P=quote)\s+import\s+(?P<names>.+?)\s*$",
@@ -93,11 +98,14 @@ _STATIC_IMPORT = re.compile(
 
 
 def _rewriteStaticImports(source: str) -> str:
-    """Rewrite ``from "x.css" import styles`` as a static asset load.
+    """Rewrite JS-style static imports as asset loads.
 
-    JS-style static imports let a module pull in a CSS file, an SVG or any
-    asset: ``__ruo_static__`` resolves the path relative to the importing
-    file. Line numbers are preserved (one line in, one line out).
+    - ``from "data.json" import key`` reads one key of the JSON value;
+    - ``from "global.css" import styles`` loads the whole asset;
+    - ``import "data.json" as data`` loads the whole asset.
+
+    ``__ruo_static__`` resolves the path relative to the importing file.
+    Line numbers are preserved (one line in, one line out).
     """
 
     def rewrite(match: re.Match[str]) -> str:
@@ -111,10 +119,21 @@ def _rewriteStaticImports(source: str) -> str:
             if len(words) == 3 and words[1] == "as":
                 targets.append(f"{words[2]} = __ruo_static__({path!r})")
             else:
-                targets.append(f"{words[0]} = __ruo_static__({path!r})")
+                targets.append(f"{words[0]} = __ruo_static__({path!r}, key={words[0]!r})")
         return indent + "; ".join(targets)
 
-    return _STATIC_IMPORT.sub(rewrite, source)
+    source = _STATIC_IMPORT.sub(rewrite, source)
+    return _STATIC_BARE_IMPORT.sub(
+        lambda match: (
+            match.group("indent")
+            + (
+                f"{match.group('alias')} = __ruo_static__({match.group('path')!r})"
+                if match.group("alias")
+                else f"__ruo_static__({match.group('path')!r})"
+            )
+        ),
+        source,
+    )
 
 
 def transform(source: str, filename: str = "<unknown>") -> str:
