@@ -468,7 +468,7 @@ def Gallery() -> Element:
         [
             <View style={{"flexDirection": "row", "gap": 8, "alignItems": "center"}}>
                 <SampleIcon />
-                <Text>elui/icon : 2 725 icônes en composants PascalCase.</Text>
+                <Text className="text-[11px]">elui/icon : 2 725 icônes en composants PascalCase.</Text>
             </View>,
         ],
     )
