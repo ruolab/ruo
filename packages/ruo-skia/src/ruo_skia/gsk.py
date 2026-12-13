@@ -15,7 +15,7 @@ import re
 import socket
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -26,6 +26,7 @@ from ruo.events import (
     CompositionEvent,
     DragEvent,
     FocusEvent,
+    GestureEvent,
     InputEvent,
     KeyboardEvent,
     MouseEvent,
@@ -36,6 +37,7 @@ from ruo.events import (
     TouchPoint,
     WheelEvent,
 )
+from ruo.gestures import GestureDetector
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
@@ -153,6 +155,9 @@ def _gskBlendMode(name: Any) -> Any:
 
 def _rounded(rect: Any, radii: tuple[float, float, float, float]) -> Any:
     """Gsk.RoundedRect with per-corner radii."""
+    import gi
+
+    gi.require_version("Graphene", "1.0")
     from gi.repository import Graphene, Gsk
 
     rounded = Gsk.RoundedRect()
@@ -2383,6 +2388,62 @@ _TOUCH_EVENTS = {
 }
 
 
+_TOUCH_AXIS_FIELDS = {
+    "force": "force",
+    "pressure": "force",
+    "rotation": "rotation",
+    "radius": "radius",
+    "radiusx": "radiusX",
+    "radiusy": "radiusY",
+}
+
+
+def _axisName(axis: Any) -> str:
+    """Lowercase bare name of an axis identifier (``Gdk.AxisUse`` or string)."""
+    name = getattr(axis, "name", None)
+    if not isinstance(name, str):
+        name = str(axis)
+    return name.rsplit(".", 1)[-1].strip().lower()
+
+
+def _touchAxes(values: Mapping[Any, float]) -> dict[str, float]:
+    """TouchPoint fields for raw axis values, keyed by axis identifier.
+
+    Pressure maps to ``force`` and rotation to ``rotation``; a single
+    ``radius`` fills both ``radiusX`` and ``radiusY``. Absent axes are left
+    out so ``TouchPoint`` keeps its own defaults (zero, and 0.5 for force).
+    """
+    axes: dict[str, float] = {}
+    for axis, value in values.items():
+        field = _TOUCH_AXIS_FIELDS.get(_axisName(axis))
+        if field is not None:
+            axes[field] = float(value)
+    radius = axes.pop("radius", None)
+    if radius is not None:
+        axes.setdefault("radiusX", radius)
+        axes.setdefault("radiusY", radius)
+    return axes
+
+
+def _eventAxes(event: Any) -> dict[str, float]:
+    """TouchPoint fields from the Gdk axes *event* actually carries.
+
+    Every axis ``Gdk.AxisUse`` exposes at runtime is queried, so a future
+    contact-radius axis is mapped as soon as GDK defines it.
+    """
+    if event is None:
+        return {}
+    from gi.repository import Gdk
+
+    values: dict[str, float] = {}
+    for axis in Gdk.AxisUse:
+        with contextlib.suppress(Exception):
+            found, value = event.get_axis(axis)
+            if found:
+                values[_axisName(axis)] = float(value)
+    return _touchAxes(values)
+
+
 def _touchEvent(
     pointerKind: str,
     pointerId: int,
@@ -2391,18 +2452,32 @@ def _touchEvent(
     active: dict[int, TouchPoint],
     targets: dict[int, str],
     target: str,
+    *,
+    force: float = 0.5,
+    rotation: float = 0.0,
+    radiusX: float = 0.0,
+    radiusY: float = 0.0,
 ) -> TouchEvent | None:
     """Legacy touch counterpart of a touch pointer event.
 
     GTK normalizes touch input into pointer events; this maps them back so
     ``onTouchStart``/``Move``/``End``/``Cancel`` still receive ``TouchPoint``
     payloads. *active* holds the fingers currently down and *targets* the node
-    id each one started on.
+    id each one started on. *force*, *rotation* and *radiusX*/*radiusY* come
+    from the Gdk axes the event carries (see :func:`_eventAxes`).
     """
     kind = _TOUCH_EVENTS.get(pointerKind)
     if kind is None:
         return None
-    point = TouchPoint(identifier=pointerId, x=float(x), y=float(y))
+    point = TouchPoint(
+        identifier=pointerId,
+        x=float(x),
+        y=float(y),
+        radius_x=radiusX,
+        radius_y=radiusY,
+        force=force,
+        rotation_angle=rotation,
+    )
     if kind == "touchstart":
         active[pointerId] = point
         targets[pointerId] = target
@@ -2490,6 +2565,13 @@ def run(
         "touchTargets": {},
         "touchIds": {},
         "touchSequence": 0,
+        # Multi-touch is tracked from raw Gdk touch sequences: the click
+        # gesture only ever normalizes one contact into a pointer.
+        "multiTouches": {},
+        "multiTouch": False,
+        # High-level gestures recognized from the pointer/touch streams.
+        "gestures": GestureDetector(),
+        "gesturePath": None,
     }
 
     def currentStyles() -> StyleSheet:
@@ -2540,6 +2622,10 @@ def run(
             state["touches"].clear()
             state["touchTargets"].clear()
             state["touchIds"].clear()
+            state["multiTouches"].clear()
+            state["multiTouch"] = False
+            state["gestures"].reset()
+            state["gesturePath"] = None
             state["pointerType"] = "mouse"
             state["composing"] = False
         previousRoot = state.get("root")
@@ -3058,13 +3144,8 @@ def run(
                     return "touch"
             return "mouse"
 
-        def touchPointerId(gesture: Any) -> int:
-            """Stable touch identifier for one GTK event sequence."""
-            sequence = None
-            with contextlib.suppress(Exception):
-                sequence = gesture.get_current_sequence()
-            if sequence is None:
-                return 1
+        def sequenceId(sequence: Any) -> int:
+            """Stable touch identifier for one Gdk event sequence."""
             ids: dict[int, int] = state["touchIds"]
             key = id(sequence)
             if key not in ids:
@@ -3072,14 +3153,51 @@ def run(
                 ids[key] = state["touchSequence"]
             return ids[key]
 
+        def touchPointerId(gesture: Any) -> int:
+            """Stable touch identifier for one GTK event sequence."""
+            sequence = None
+            with contextlib.suppress(Exception):
+                sequence = gesture.get_current_sequence()
+            if sequence is None:
+                return 1
+            return sequenceId(sequence)
+
         def releaseTouchId(gesture: Any) -> None:
             with contextlib.suppress(Exception):
                 sequence = gesture.get_current_sequence()
                 if sequence is not None:
                     state["touchIds"].pop(id(sequence), None)
 
-        def sendTouch(pointerKind: str, item: Any, x: float, y: float) -> None:
+        def feedGestures(event: Any, item: Any) -> None:
+            """Recognize gestures in *event* and dispatch them where they began."""
+            if state.get("gesturePath") is None:
+                state["gesturePath"] = nodePath(item)
+            path = state.get("gesturePath") or nodePath(item)
+            for gesture in state["gestures"].feed(event):
+                dispatchEvent(gesture, path)
+            if not state["gestures"].active:
+                state["gesturePath"] = None
+
+        def sendTouch(
+            pointerKind: str,
+            item: Any,
+            x: float,
+            y: float,
+            source: Any = None,
+        ) -> None:
             """Dispatch the legacy touch event matching a touch pointer event."""
+            if state.get("multiTouch"):
+                # Raw touch sequences own the fingers during a multi-touch
+                # gesture; the click gesture only tracks one of them.
+                return
+            axes: dict[str, float] = {}
+            with contextlib.suppress(Exception):
+                getter = getattr(source, "get_last_event", None) or getattr(
+                    source, "get_current_event", None
+                )
+                event = getter() if getter is not None else None
+                if event is not None:
+                    axes = _eventAxes(event)
             event = _touchEvent(
                 pointerKind,
                 state["pointerId"],
@@ -3088,9 +3206,14 @@ def run(
                 state["touches"],
                 state["touchTargets"],
                 str(id(item)),
+                force=axes.get("force", 0.5),
+                rotation=axes.get("rotation", 0.0),
+                radiusX=axes.get("radiusX", 0.0),
+                radiusY=axes.get("radiusY", 0.0),
             )
             if event is not None:
                 dispatchEvent(event, nodePath(item))
+                feedGestures(event, item)
 
         def sendPointer(
             kind: str,
@@ -3101,25 +3224,25 @@ def run(
             buttons: int,
             detail: int = 0,
             pointerType: str = "mouse",
+            source: Any = None,
         ) -> None:
             """Dispatch a pointer event and its DOM mouse/touch counterpart."""
             path = nodePath(item)
             pointerId = state["pointerId"]
-            dispatchEvent(
-                PointerEvent(
-                    kind,
-                    x=x,
-                    y=y,
-                    button=button,
-                    buttons=buttons,
-                    pointer_id=pointerId,
-                    pointer_type=pointerType,
-                ),
-                path,
+            pointer = PointerEvent(
+                kind,
+                x=x,
+                y=y,
+                button=button,
+                buttons=buttons,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
             )
+            dispatchEvent(pointer, path)
             if pointerType == "touch":
-                sendTouch(kind, item, x, y)
+                sendTouch(kind, item, x, y, source)
                 return
+            feedGestures(pointer, item)
             mouse = {
                 "pointerdown": "mousedown",
                 "pointermove": "mousemove",
@@ -3243,7 +3366,14 @@ def run(
                 state["captureNode"] = item
                 state["captureOrigin"] = (docX - localX, docY - localY)
                 sendPointer(
-                    "pointerdown", item, localX, localY, button, mask, pointerType=pointerType
+                    "pointerdown",
+                    item,
+                    localX,
+                    localY,
+                    button,
+                    mask,
+                    pointerType=pointerType,
+                    source=gesture,
                 )
                 if button == 2:
                     dispatchEvent(
@@ -3536,6 +3666,7 @@ def run(
                     0,
                     state["buttons"],
                     pointerType=state.get("pointerType", "mouse"),
+                    source=_controller,
                 )
             else:
                 movePoints = _hitPoints(node, docX, docY)
@@ -3549,6 +3680,7 @@ def run(
                         0,
                         state["buttons"],
                         pointerType=state.get("pointerType", "mouse"),
+                        source=_controller,
                     )
             painter = Painter(view, state["scrollY"], state["scrollX"])
             dragging = state.get("dragging")
@@ -3616,22 +3748,21 @@ def run(
             pointerId = state["pointerId"]
             pointerType = state.get("pointerType", "mouse")
             path = state["capture"].route(pointerId, nodePath(item))
-            dispatchEvent(
-                PointerEvent(
-                    "pointerup",
-                    x=localX,
-                    y=localY,
-                    button=0,
-                    buttons=0,
-                    pointer_id=pointerId,
-                    pointer_type=pointerType,
-                ),
-                path,
+            pointer = PointerEvent(
+                "pointerup",
+                x=localX,
+                y=localY,
+                button=0,
+                buttons=0,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
             )
+            dispatchEvent(pointer, path)
             if pointerType == "touch":
-                sendTouch("pointerup", item, localX, localY)
+                sendTouch("pointerup", item, localX, localY, gesture)
                 releaseTouchId(gesture)
             else:
+                feedGestures(pointer, item)
                 dispatchEvent(
                     MouseEvent(
                         "mouseup",
@@ -3655,13 +3786,13 @@ def run(
                 return
             pointerId = state["pointerId"]
             pointerType = state.get("pointerType", "mouse")
-            dispatchEvent(
-                PointerEvent("pointercancel", pointer_id=pointerId, pointer_type=pointerType),
-                nodePath(item),
-            )
+            pointer = PointerEvent("pointercancel", pointer_id=pointerId, pointer_type=pointerType)
+            dispatchEvent(pointer, nodePath(item))
             if pointerType == "touch":
-                sendTouch("pointercancel", item, 0.0, 0.0)
+                sendTouch("pointercancel", item, 0.0, 0.0, gesture)
                 releaseTouchId(gesture)
+            else:
+                feedGestures(pointer, item)
             state["capture"].release(pointerId)
             state["captureNode"] = None
             state["buttons"] = 0
@@ -3774,6 +3905,136 @@ def run(
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", onMotion)
         view.add_controller(motion)
+
+        def hitItem(x: float, y: float) -> Any:
+            node = state["node"]
+            if node is None:
+                return None
+            hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
+            return hits[-1] if hits else None
+
+        def onLegacyTouch(_controller: Any, event: Any) -> bool:
+            """Track every raw Gdk touch sequence: multi-touch and axes.
+
+            A single finger keeps using the click gesture path (press, capture,
+            legacy touch events); once a second finger lands the raw sequences
+            own the touch events so every finger is reported at once, with the
+            pressure/rotation axes the event carries.
+            """
+            # GTK sends a null event for some cross-device legacy events.
+            if event is None:
+                return False
+            kinds = {
+                Gdk.EventType.TOUCH_BEGIN: "touchstart",
+                Gdk.EventType.TOUCH_UPDATE: "touchmove",
+                Gdk.EventType.TOUCH_END: "touchend",
+                Gdk.EventType.TOUCH_CANCEL: "touchcancel",
+            }
+            kind = kinds.get(event.get_event_type())
+            if kind is None:
+                return False
+            sequence = event.get_event_sequence()
+            if sequence is None:
+                return False
+            found, x, y = event.get_position()
+            if not found:
+                return False
+            identifier = sequenceId(sequence)
+            axes = _eventAxes(event)
+            point = TouchPoint(
+                identifier=identifier,
+                x=float(x),
+                y=float(y),
+                force=axes.get("force", 0.5),
+                rotation_angle=axes.get("rotation", 0.0),
+                radius_x=axes.get("radiusX", 0.0),
+                radius_y=axes.get("radiusY", 0.0),
+            )
+            active: dict[int, TouchPoint] = state["multiTouches"]
+            item = hitItem(x, y)
+            if kind == "touchstart":
+                active[identifier] = point
+                if item is not None:
+                    state["touchTargets"][identifier] = str(id(item))
+                if len(active) >= 2:
+                    state["multiTouch"] = True
+            elif identifier in active:
+                if kind == "touchmove":
+                    active[identifier] = point
+                else:
+                    active.pop(identifier, None)
+                    state["touchTargets"].pop(identifier, None)
+                    state["touchIds"].pop(id(sequence), None)
+            if not state.get("multiTouch"):
+                return False
+            target = str(id(item)) if item is not None else ""
+            dispatchEvent(
+                TouchEvent(
+                    kind,
+                    touches=tuple(active.values()),
+                    changed_touches=(point,),
+                    target_touches=tuple(
+                        touch
+                        for touchId, touch in active.items()
+                        if state["touchTargets"].get(touchId) == target
+                    ),
+                ),
+                nodePath(item) if item is not None else [],
+            )
+            if not active:
+                state["multiTouch"] = False
+                state["gestures"].reset()
+                state["gesturePath"] = None
+            return False
+
+        touchController = Gtk.EventControllerLegacy()
+        touchController.connect("event", onLegacyTouch)
+        view.add_controller(touchController)
+
+        def centeredItem(gesture: Any) -> tuple[Any, float, float]:
+            node = state["node"]
+            if node is None:
+                return None, 0.0, 0.0
+            with contextlib.suppress(Exception):
+                success, bounds = gesture.get_bounding_box()
+                if success and bounds is not None:
+                    x = bounds.get_x() + bounds.get_width() / 2
+                    y = bounds.get_y() + bounds.get_height() / 2
+                    hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
+                    if hits:
+                        return hits[-1], x, y
+            return None, 0.0, 0.0
+
+        zoom = Gtk.GestureZoom()
+
+        def onScaleChanged(gesture: Any, scale: float) -> None:
+            item, x, y = centeredItem(gesture)
+            if item is not None:
+                dispatchEvent(GestureEvent("pinch", x=x, y=y, scale=scale), nodePath(item))
+
+        zoom.connect("scale-changed", onScaleChanged)
+        view.add_controller(zoom)
+        rotate = Gtk.GestureRotate()
+
+        def onAngleChanged(gesture: Any, angle: float, _delta: float) -> None:
+            item, x, y = centeredItem(gesture)
+            if item is not None:
+                dispatchEvent(
+                    GestureEvent("rotate", x=x, y=y, rotation=math.degrees(angle)),
+                    nodePath(item),
+                )
+
+        rotate.connect("angle-changed", onAngleChanged)
+        view.add_controller(rotate)
+
+        def tickGestures() -> bool:
+            path = state.get("gesturePath")
+            if path:
+                for gesture in state["gestures"].tick():
+                    dispatchEvent(gesture, path)
+            return True
+
+        state["gestureTimer"] = GLib.timeout_add(50, tickGestures)
 
         def onScroll(controller: Any, dx: float, dy: float) -> bool:
             unit = Gdk.ScrollUnit.WHEEL
@@ -3979,6 +4240,10 @@ def run(
         if caretTimer:
             GLib.source_remove(caretTimer)
             state["caretTimer"] = 0
+        gestureTimer = int(state.get("gestureTimer", 0))
+        if gestureTimer:
+            GLib.source_remove(gestureTimer)
+            state["gestureTimer"] = 0
         state["window"] = None
         state["view"] = None
 

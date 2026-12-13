@@ -233,6 +233,43 @@ def test_touch_events_map_pointer_phases() -> None:
     assert _touchEvent("wheel", 9, 0.0, 0.0, active, targets, "child") is None
 
 
+def test_touch_points_carry_force_and_rotation_from_gdk_axes() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gdk", "4.0")
+
+    from gi.repository import Gdk
+
+    from ruo.events import TouchPoint
+    from ruo_skia.gsk import _eventAxes, _touchEvent
+
+    class FakeEvent:
+        def __init__(self, axes: dict[Any, tuple[bool, float]]) -> None:
+            self.axes = axes
+
+        def get_axis(self, axis: Any) -> tuple[bool, float]:
+            return self.axes.get(axis, (False, 0.0))
+
+    axes = _eventAxes(
+        FakeEvent(
+            {
+                Gdk.AxisUse.PRESSURE: (True, 0.8),
+                Gdk.AxisUse.ROTATION: (True, 45.0),
+            }
+        )
+    )
+    assert axes == {"force": 0.8, "rotation": 45.0}
+    assert _eventAxes(FakeEvent({})) == {}
+
+    active: dict[int, TouchPoint] = {}
+    targets: dict[int, str] = {}
+    event = _touchEvent(
+        "pointerdown", 3, 1.0, 2.0, active, targets, "child", force=0.8, rotation=45.0
+    )
+    assert event is not None
+    point = event.touches[0]
+    assert (point.force, point.rotation_angle) == (0.8, 45.0)
+
+
 def test_gsk_blend_mode_mapping() -> None:
     gi = pytest.importorskip("gi")
     gi.require_version("Gsk", "4.0")
