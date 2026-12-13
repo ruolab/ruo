@@ -193,7 +193,7 @@ class WebApp:
     def handleEvent(self, payload: dict[str, Any]) -> None:
         nodeId = payload.get("id")
         kind = payload.get("type")
-        if kind in {"press", "change"}:
+        if kind in {"press", "change"} and not payload.get("dom"):
             if not isinstance(nodeId, int):
                 return
             changed = False
@@ -313,6 +313,7 @@ function renderNode(node) {
   el.dataset.ruoKind = node.kind.toLowerCase();
   if (node.kind === "Text") el.dataset.ruoText = "";
   if (node.role) el.dataset.ruoRole = node.role;
+  for (const [name, value] of Object.entries(node.aria || {})) el.setAttribute(name, value);
   if (node.className) el.className = node.className;
   if (node.press || node.events) {
     // One delegated listener per event type handles the whole document.
@@ -440,6 +441,184 @@ document.addEventListener("dblclick", (event) => {
     detail: event.detail,
   });
 });
+
+function ruoModifiers(event) {
+  return {
+    ctrlKey: event.ctrlKey, shiftKey: event.shiftKey,
+    altKey: event.altKey, metaKey: event.metaKey,
+  };
+}
+
+function ruoRelated(event) {
+  const related = event.relatedTarget;
+  if (!related || !related.closest) return null;
+  const node = related.closest("[data-ruo-id]");
+  return node ? Number(node.dataset.ruoId) : null;
+}
+
+for (const type of ["keydown", "keyup"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      key: event.key, code: event.code, repeat: event.repeat,
+      location: event.location, isComposing: event.isComposing,
+      ...ruoModifiers(event),
+    });
+  }, true);
+}
+
+for (const type of ["focus", "blur", "focusin", "focusout"]) {
+  // focus/blur do not bubble: capture sees every target.
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      relatedTarget: ruoRelated(event),
+    });
+  }, true);
+}
+
+for (const type of ["input", "beforeinput", "change"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    const field = event.target;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      dom: true,
+      data: event.data,
+      value: field && "value" in field ? field.value : undefined,
+      inputType: event.inputType,
+      isComposing: event.isComposing,
+    });
+  }, true);
+}
+
+for (const type of ["submit", "reset", "invalid"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    if (type !== "invalid" && ruoListens(target, type)) event.preventDefault();
+    sendEvent(Number(target.dataset.ruoId), type, { path: ruoPath(target), dom: true });
+  }, true);
+}
+
+for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target), data: event.data,
+    });
+  });
+}
+
+function ruoTouchPoints(list, target) {
+  const rect = target.getBoundingClientRect();
+  return Array.from(list || []).map((touch) => ({
+    identifier: touch.identifier,
+    x: touch.clientX - rect.left, y: touch.clientY - rect.top,
+    radiusX: touch.radiusX, radiusY: touch.radiusY, force: touch.force,
+    rotationAngle: touch.rotationAngle, touchType: touch.touchType,
+  }));
+}
+
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      touches: ruoTouchPoints(event.touches, target),
+      changedTouches: ruoTouchPoints(event.changedTouches, target),
+      targetTouches: ruoTouchPoints(event.targetTouches, target),
+      ...ruoModifiers(event),
+    });
+    if (ruoListens(target, type)) event.preventDefault();
+  }, { passive: false });
+}
+
+for (const type of ["copy", "cut", "paste"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    const clipboard = event.clipboardData;
+    const selection = window.getSelection();
+    const data = type === "paste"
+      ? (clipboard ? clipboard.getData("text/plain") : "")
+      : (selection ? selection.toString() : "");
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      data,
+      types: clipboard ? Array.from(clipboard.types) : [],
+    });
+    if (ruoListens(target, type)) event.preventDefault();
+  });
+}
+
+for (const type of ["dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    const transfer = event.dataTransfer;
+    if ((type === "dragover" || type === "dragenter") && ruoListens(target, type)) {
+      event.preventDefault();
+    }
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      ...ruoPoint(target, event),
+      button: event.button, buttons: event.buttons,
+      relatedTarget: ruoRelated(event),
+      data: transfer ? transfer.getData("text/plain") : "",
+      types: transfer ? Array.from(transfer.types) : [],
+      dropEffect: transfer ? transfer.dropEffect : "",
+      effectAllowed: transfer ? transfer.effectAllowed : "",
+    });
+  }, true);
+}
+
+function sendScroll(type, event) {
+  const target = ruoTarget(event);
+  if (!target) return;
+  const scroller = event.target === document ? document.scrollingElement : event.target;
+  sendEvent(Number(target.dataset.ruoId), type, {
+    path: ruoPath(target),
+    scrollX: scroller ? scroller.scrollLeft : window.scrollX,
+    scrollY: scroller ? scroller.scrollTop : window.scrollY,
+  });
+}
+
+document.addEventListener("scroll", (event) => sendScroll("scroll", event), true);
+document.addEventListener("scrollend", (event) => sendScroll("scrollend", event), true);
+
+for (const type of ["animationstart", "animationend", "animationiteration", "animationcancel"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      animationName: event.animationName,
+      elapsedTime: event.elapsedTime,
+      pseudoElement: event.pseudoElement,
+    });
+  }, true);
+}
+
+for (const type of ["transitionrun", "transitionstart", "transitionend", "transitioncancel"]) {
+  document.addEventListener(type, (event) => {
+    const target = ruoTarget(event);
+    if (!target) return;
+    sendEvent(Number(target.dataset.ruoId), type, {
+      path: ruoPath(target),
+      propertyName: event.propertyName,
+      elapsedTime: event.elapsedTime,
+      pseudoElement: event.pseudoElement,
+    });
+  }, true);
+}
 
 function applyToBody(node, baseCss) {
   // The app root is <body> itself (body.app), not a child div.
