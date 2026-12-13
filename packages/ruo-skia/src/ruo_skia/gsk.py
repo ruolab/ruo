@@ -31,6 +31,8 @@ from ruo.events import (
     PointerCapture,
     PointerEvent,
     ScrollEvent,
+    TouchEvent,
+    TouchPoint,
     WheelEvent,
 )
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
@@ -750,7 +752,7 @@ class Painter:
 
             self._borders(snapshot, style, frame)
 
-            outlineWidth, outlineColor, outlineOffset = _outlineParts(style)
+            outlineWidth, outlineColor, outlineOffset, _outlineStyle = _outlineParts(style)
             if outlineWidth > 0:
                 outline = _rgba(outlineColor or style.color or "#FAFAFA")
                 outer = outlineWidth + outlineOffset
@@ -1506,6 +1508,11 @@ def _make_view_class() -> Any:
 
         onResize: Any = None
 
+        def do_get_first_accessible_child(self) -> Any:
+            # The accessible mirror of the focused node (a real GTK widget,
+            # the only kind AT-SPI can traverse from Python).
+            return getattr(self, "_ruoAccessibleChild", None)
+
         def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
             Gtk.Widget.do_size_allocate(self, width, height, baseline)
             if self.onResize is not None:
@@ -1877,6 +1884,25 @@ def _link(url: str) -> str:
     return f"\x1b[4;36m{url}\x1b[0m"
 
 
+def _accessibleWidget(role: str, text: str) -> Any:
+    """A GTK widget mirroring a semantic role (AT-SPI only sees widgets)."""
+    from gi.repository import Gtk
+
+    kinds: dict[str, Any] = {"button": Gtk.Button, "link": Gtk.Button, "textbox": Gtk.Entry}
+    widgetClass = kinds.get(role, Gtk.Label)
+    try:
+        widget = widgetClass()
+    except TypeError:  # a role this GTK build lacks
+        return Gtk.Label(label=text)
+    if isinstance(widget, Gtk.Label):
+        widget.set_text(text)
+    elif isinstance(widget, Gtk.Button):
+        widget.set_label(text)
+    else:
+        widget.set_text(text)
+    return widget
+
+
 def _lanAddress() -> str:
     """The local network address, for other devices on the same network."""
     with contextlib.suppress(OSError):
@@ -2071,6 +2097,55 @@ def _texts(node: Any) -> str:
     return "".join(_texts(c) for c in node.children if hasattr(c, "kind"))
 
 
+#: Pointer phase -> legacy touch event type.
+_TOUCH_EVENTS = {
+    "pointerdown": "touchstart",
+    "pointermove": "touchmove",
+    "pointerup": "touchend",
+    "pointercancel": "touchcancel",
+}
+
+
+def _touchEvent(
+    pointerKind: str,
+    pointerId: int,
+    x: float,
+    y: float,
+    active: dict[int, TouchPoint],
+    targets: dict[int, str],
+    target: str,
+) -> TouchEvent | None:
+    """Legacy touch counterpart of a touch pointer event.
+
+    GTK normalizes touch input into pointer events; this maps them back so
+    ``onTouchStart``/``Move``/``End``/``Cancel`` still receive ``TouchPoint``
+    payloads. *active* holds the fingers currently down and *targets* the node
+    id each one started on.
+    """
+    kind = _TOUCH_EVENTS.get(pointerKind)
+    if kind is None:
+        return None
+    point = TouchPoint(identifier=pointerId, x=float(x), y=float(y))
+    if kind == "touchstart":
+        active[pointerId] = point
+        targets[pointerId] = target
+    elif kind == "touchmove":
+        if pointerId not in active:
+            return None
+        active[pointerId] = point
+    if kind in ("touchend", "touchcancel"):
+        active.pop(pointerId, None)
+        targets.pop(pointerId, None)
+    return TouchEvent(
+        kind,
+        touches=tuple(active.values()),
+        changed_touches=(point,),
+        target_touches=tuple(
+            item for identifier, item in active.items() if targets.get(identifier) == target
+        ),
+    )
+
+
 def run(
     app: Element | Callable[[], Element],
     *,
@@ -2132,6 +2207,12 @@ def run(
         "captureOrigin": (0.0, 0.0),
         "buttons": 0,
         "pointerId": 1,
+        "pointerType": "mouse",
+        # Touch input arrives as pointer events; these keep the fingers down.
+        "touches": {},
+        "touchTargets": {},
+        "touchIds": {},
+        "touchSequence": 0,
     }
 
     def currentStyles() -> StyleSheet:
@@ -2179,6 +2260,10 @@ def run(
             state["devtools"] = False
             state["overlay"] = None
             state["errorMode"] = False
+            state["touches"].clear()
+            state["touchTargets"].clear()
+            state["touchIds"].clear()
+            state["pointerType"] = "mouse"
         previousRoot = state.get("root")
         currentSize = previousRoot.size if isinstance(previousRoot, Root) else Size(width, height)
         if reuse and isinstance(previousRoot, Root) and state.get("node") is not None:
@@ -2650,7 +2735,12 @@ def run(
             view.queue_draw()
 
         def announce(target: Any) -> None:
-            """Expose the focused node to ATK (screen readers read it)."""
+            """Expose the focused node to ATK (screen readers read it).
+
+            The node becomes a real GTK widget child (label, button, entry),
+            the accessible mirror AT-SPI can traverse, and the view's own label
+            summarizes it.
+            """
             from ruo.a11y import semanticsOf
 
             if target is None:
@@ -2667,6 +2757,22 @@ def run(
                 [Gtk.AccessibleProperty.LABEL],
                 [" : ".join(parts)],
             )
+            role = semantics.role if semantics is not None else "text"
+            text = label or ""
+            if semantics is not None and semantics.value:
+                text = f"{text} {semantics.value}".strip()
+            child = getattr(view, "_ruoAccessibleChild", None)
+            expected = _accessibleWidget(role, text)
+            if child is None or type(child) is not type(expected):
+                view._ruoAccessibleChild = expected
+            else:
+                expected = child
+                if isinstance(expected, Gtk.Label):
+                    expected.set_text(text)
+                elif isinstance(expected, Gtk.Button):
+                    expected.set_label(text)
+                else:
+                    expected.set_text(text)
 
         def nodePath(item: Any) -> list[str]:
             """Target-first path of a node, as the runtime dispatch expects."""
@@ -2683,6 +2789,48 @@ def run(
                 return None
             return root.dispatch(event, path)
 
+        def pointerTypeOf(gesture: Any) -> str:
+            """DOM pointerType: touch screens are normalized to pointers by GTK."""
+            with contextlib.suppress(Exception):
+                device = gesture.get_device()
+                if device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN:
+                    return "touch"
+            return "mouse"
+
+        def touchPointerId(gesture: Any) -> int:
+            """Stable touch identifier for one GTK event sequence."""
+            sequence = None
+            with contextlib.suppress(Exception):
+                sequence = gesture.get_current_sequence()
+            if sequence is None:
+                return 1
+            ids: dict[int, int] = state["touchIds"]
+            key = id(sequence)
+            if key not in ids:
+                state["touchSequence"] += 1
+                ids[key] = state["touchSequence"]
+            return ids[key]
+
+        def releaseTouchId(gesture: Any) -> None:
+            with contextlib.suppress(Exception):
+                sequence = gesture.get_current_sequence()
+                if sequence is not None:
+                    state["touchIds"].pop(id(sequence), None)
+
+        def sendTouch(pointerKind: str, item: Any, x: float, y: float) -> None:
+            """Dispatch the legacy touch event matching a touch pointer event."""
+            event = _touchEvent(
+                pointerKind,
+                state["pointerId"],
+                x,
+                y,
+                state["touches"],
+                state["touchTargets"],
+                str(id(item)),
+            )
+            if event is not None:
+                dispatchEvent(event, nodePath(item))
+
         def sendPointer(
             kind: str,
             item: Any,
@@ -2691,8 +2839,9 @@ def run(
             button: int,
             buttons: int,
             detail: int = 0,
+            pointerType: str = "mouse",
         ) -> None:
-            """Dispatch a pointer event and its DOM mouse counterpart."""
+            """Dispatch a pointer event and its DOM mouse/touch counterpart."""
             path = nodePath(item)
             pointerId = state["pointerId"]
             dispatchEvent(
@@ -2703,10 +2852,13 @@ def run(
                     button=button,
                     buttons=buttons,
                     pointer_id=pointerId,
-                    pointer_type="mouse",
+                    pointer_type=pointerType,
                 ),
                 path,
             )
+            if pointerType == "touch":
+                sendTouch(kind, item, x, y)
+                return
             mouse = {
                 "pointerdown": "mousedown",
                 "pointermove": "mousemove",
@@ -2721,7 +2873,7 @@ def run(
                         button=button,
                         buttons=buttons,
                         pointer_id=pointerId,
-                        pointer_type="mouse",
+                        pointer_type=pointerType,
                         detail=detail,
                     ),
                     path,
@@ -2822,11 +2974,16 @@ def run(
             if points:
                 item, localX, localY = points[-1]
                 state["buttons"] = mask
-                state["pointerId"] = 1
-                state["capture"].press(1, nodePath(item))
+                pointerType = pointerTypeOf(gesture)
+                state["pointerType"] = pointerType
+                state["pointerId"] = touchPointerId(gesture) if pointerType == "touch" else 1
+                pointerId = state["pointerId"]
+                state["capture"].press(pointerId, nodePath(item))
                 state["captureNode"] = item
                 state["captureOrigin"] = (docX - localX, docY - localY)
-                sendPointer("pointerdown", item, localX, localY, button, mask)
+                sendPointer(
+                    "pointerdown", item, localX, localY, button, mask, pointerType=pointerType
+                )
                 if button == 2:
                     dispatchEvent(
                         MouseEvent(
@@ -3094,12 +3251,21 @@ def run(
                     docY - origin[1],
                     0,
                     state["buttons"],
+                    pointerType=state.get("pointerType", "mouse"),
                 )
             else:
                 movePoints = _hitPoints(node, docX, docY)
                 if movePoints:
                     item, localX, localY = movePoints[-1]
-                    sendPointer("pointermove", item, localX, localY, 0, state["buttons"])
+                    sendPointer(
+                        "pointermove",
+                        item,
+                        localX,
+                        localY,
+                        0,
+                        state["buttons"],
+                        pointerType=state.get("pointerType", "mouse"),
+                    )
             painter = Painter(view, state["scrollY"], state["scrollX"])
             dragging = state.get("dragging")
             if dragging is not None:
@@ -3155,7 +3321,7 @@ def run(
                 target.props["onHover"](True)
             view.queue_draw()
 
-        def onReleased(_gesture: Any, _pressCount: int, x: float, y: float) -> None:
+        def onReleased(gesture: Any, _pressCount: int, x: float, y: float) -> None:
             state["dragging"] = None
             item = state.get("captureNode")
             if item is None:
@@ -3164,6 +3330,7 @@ def run(
             localX = x + state["scrollX"] - origin[0]
             localY = y + state["scrollY"] - origin[1]
             pointerId = state["pointerId"]
+            pointerType = state.get("pointerType", "mouse")
             path = state["capture"].route(pointerId, nodePath(item))
             dispatchEvent(
                 PointerEvent(
@@ -3173,38 +3340,48 @@ def run(
                     button=0,
                     buttons=0,
                     pointer_id=pointerId,
-                    pointer_type="mouse",
+                    pointer_type=pointerType,
                 ),
                 path,
             )
-            dispatchEvent(
-                MouseEvent(
-                    "mouseup",
-                    x=localX,
-                    y=localY,
-                    button=0,
-                    buttons=0,
-                    pointer_id=pointerId,
-                    pointer_type="mouse",
-                ),
-                path,
-            )
+            if pointerType == "touch":
+                sendTouch("pointerup", item, localX, localY)
+                releaseTouchId(gesture)
+            else:
+                dispatchEvent(
+                    MouseEvent(
+                        "mouseup",
+                        x=localX,
+                        y=localY,
+                        button=0,
+                        buttons=0,
+                        pointer_id=pointerId,
+                        pointer_type=pointerType,
+                    ),
+                    path,
+                )
             state["capture"].release(pointerId)
             state["captureNode"] = None
             state["buttons"] = 0
+            state["pointerType"] = "mouse"
 
-        def onCancel(_gesture: Any, _sequence: Any = None) -> None:
+        def onCancel(gesture: Any, _sequence: Any = None) -> None:
             item = state.get("captureNode")
             if item is None:
                 return
             pointerId = state["pointerId"]
+            pointerType = state.get("pointerType", "mouse")
             dispatchEvent(
-                PointerEvent("pointercancel", pointer_id=pointerId, pointer_type="mouse"),
+                PointerEvent("pointercancel", pointer_id=pointerId, pointer_type=pointerType),
                 nodePath(item),
             )
+            if pointerType == "touch":
+                sendTouch("pointercancel", item, 0.0, 0.0)
+                releaseTouchId(gesture)
             state["capture"].release(pointerId)
             state["captureNode"] = None
             state["buttons"] = 0
+            state["pointerType"] = "mouse"
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
