@@ -306,3 +306,39 @@ def test_class_name_nodes_inline_only_their_own_style() -> None:
     plain = serialize(backend.createInstance("View", {"className": "card"}))
     assert plain["className"] == "card"
     assert "css" not in plain
+
+
+def test_manifest_and_service_worker_make_the_app_installable() -> None:
+    from ruo_web.server import _manifest, _SERVICE_WORKER
+
+    manifest = _manifest(None)
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    assert manifest["icons"][0]["src"] == "/favicon.svg"
+    assert "/events" in _SERVICE_WORKER  # the live stream is never cached
+    assert "caches.open" in _SERVICE_WORKER
+
+
+def test_manifest_uses_public_icons(tmp_path: Path) -> None:
+    from ruo_web.server import _manifest
+
+    public = tmp_path / "public"
+    public.mkdir()
+    (public / "icon.png").write_bytes(b"png")
+    (public / "logo.svg").write_text("<svg/>")
+
+    icons = _manifest(public)["icons"]
+    assert [icon["src"] for icon in icons] == ["/icon.png", "/logo.svg"]
+    assert icons[0]["type"] == "image/png"
+
+
+def test_ruo_url_becomes_the_web_address() -> None:
+    from ruo_web.go import RuoGoSession, parseRuoUrl
+
+    assert parseRuoUrl("ruo://192.168.1.72:43537") == "http://192.168.1.72:43537/"
+    assert parseRuoUrl("http://127.0.0.1:8000/") == "http://127.0.0.1:8000/"
+    session = RuoGoSession("ruo://192.168.1.72:43537")
+    assert session.webUrl == "http://192.168.1.72:43537/"
+    assert session.eventsUrl == "http://192.168.1.72:43537/events"
+    with pytest.raises(ValueError):
+        parseRuoUrl("ftp://example.com")
