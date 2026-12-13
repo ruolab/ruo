@@ -32,7 +32,7 @@ def ScrollArea(
     return (
         <View
             className={cn(
-                "flex flex-col",
+                "flex flex-col transition-colors",
                 SCROLL_ORIENTATIONS.get(orientation, SCROLL_ORIENTATIONS["vertical"]),
                 SCROLL_AREA_VARIANTS.get(variant, SCROLL_AREA_VARIANTS["default"]),
                 className,

@@ -29,7 +29,7 @@ CELL_VARIANTS = {
 
 def Table(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
-        <View className={cn("flex w-full flex-col text-sm", TABLE_VARIANTS.get(variant, ""), className)}>
+        <View className={cn("flex w-full flex-col overflow-x-auto text-sm", TABLE_VARIANTS.get(variant, ""), className)}>
             {renderChildren(children)}
         </View>
     )
@@ -77,8 +77,8 @@ def TableRow(
 
 def TableHead(children: Any, className: str = "") -> Element:
     return (
-        <View className={cn("flex flex-1 flex-row items-center px-3 py-2", className)}>
-            <Text className="text-xs font-medium text-muted-foreground">
+        <View className={cn("flex h-10 flex-1 flex-row items-center px-2", className)}>
+            <Text className="text-sm font-medium">
                 {renderChildren(children)}
             </Text>
         </View>
@@ -89,7 +89,7 @@ def TableCell(children: Any, variant: str = "default", className: str = "") -> E
     return (
         <View
             className={cn(
-                "flex flex-1 flex-row items-center px-3 py-2",
+                "flex flex-1 flex-row items-center p-2",
                 CELL_VARIANTS.get(variant, CELL_VARIANTS["default"]),
                 className,
             )}
@@ -101,7 +101,7 @@ def TableCell(children: Any, variant: str = "default", className: str = "") -> E
 
 def TableCaption(children: Any, className: str = "") -> Element:
     return (
-        <Text className={cn("py-2 text-xs text-muted-foreground", className)}>
+        <Text className={cn("mt-4 py-2 text-sm text-muted-foreground", className)}>
             {renderChildren(children)}
         </Text>
     )

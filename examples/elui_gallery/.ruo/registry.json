@@ -157,7 +157,7 @@
     },
     "elui/scroll-area": {
       "files": {
-        "component/ui/scroll_area.py": "a4639d6d864eeb90d6203bb5845bb4c1ef065420eac326576a634dcf7c02c8e9"
+        "component/ui/scroll_area.py": "bd6822c803ab77099c7085eca0c6c1e6633a2df0dcf8e0cbef50043931edc32e"
       }
     },
     "elui/segmented-control": {
@@ -187,7 +187,7 @@
     },
     "elui/table": {
       "files": {
-        "component/ui/table.py": "4843298ae23271c7fc699917bafb8addc98366c6305ca5278180b7ec7b4e7fec"
+        "component/ui/table.py": "cd5ca9114c3ee329b6361523d762e702dc0a545d052b6b0add60d578fea43aad"
       }
     },
     "elui/tabs": {
