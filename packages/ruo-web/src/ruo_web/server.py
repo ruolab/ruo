@@ -210,11 +210,9 @@ function renderNode(node) {
   if (node.css) el.setAttribute("style", css(node.css));
   if (node.kind === "Text") el.dataset.ruoText = "";
   if (node.press) {
+    // One delegated listener on <body> handles every press.
     el.dataset.ruoPress = "";
-    el.addEventListener("click", (event) => {
-      event.stopPropagation();
-      sendEvent(node.id, "press");
-    });
+    el.dataset.ruoId = node.id;
   }
   if (node.kind === "Input" || node.kind === "TextInput") {
     el.value = node.value || "";
@@ -227,10 +225,36 @@ function renderNode(node) {
   return el;
 }
 
+document.body.addEventListener("click", (event) => {
+  const pressed = event.target.closest("[data-ruo-press]");
+  if (!pressed) return;
+  event.stopPropagation();
+  sendEvent(Number(pressed.dataset.ruoId), "press");
+});
+
+function applyToBody(node, baseCss) {
+  // The app root is <body> itself (body.app), not a child div.
+  const merged = { ...(baseCss || {}), ...(node.css || {}) };
+  document.body.setAttribute("style", css(merged));
+  if (node.press) {
+    document.body.dataset.ruoPress = "";
+    document.body.dataset.ruoId = node.id;
+  }
+}
+
 function renderTree(tree) {
-  // The root node is the app itself: it maps to <body>, no extra wrapper.
+  // Root -> body; its first child is the app root, also mapped onto body.
   const nodes = tree.kind === "Root" ? tree.children : [tree];
-  document.body.replaceChildren(...nodes.map(renderNode));
+  document.body.replaceChildren();
+  document.body.className = "";
+  if (!nodes.length) {
+    document.body.setAttribute("style", css(tree.css || {}));
+    return;
+  }
+  const first = nodes[0];
+  applyToBody(first, tree.kind === "Root" ? tree.css : null);
+  for (const child of first.children || []) document.body.appendChild(renderNode(child));
+  for (const extra of nodes.slice(1)) document.body.appendChild(renderNode(extra));
 }
 
 function connect() {
