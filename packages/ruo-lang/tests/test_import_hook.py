@@ -6,6 +6,8 @@ import importlib
 import sys
 from pathlib import Path
 
+import pytest
+
 from ruo_lang import JsxFinder, install, uninstall
 
 MODULE_SOURCE = """\
@@ -62,3 +64,48 @@ def test_import_hook_is_scoped_to_roots(tmp_path: Path) -> None:
         sys.path.remove(str(tmp_path))
         uninstall(finder)
         sys.modules.pop("plain_app", None)
+
+
+def test_static_import_loads_assets_relative_to_the_module(tmp_path: Path) -> None:
+    (tmp_path / "global.css").write_text(".card { padding: 8px; }\n", encoding="utf-8")
+    (tmp_path / "icon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (tmp_path / "screen.py").write_text(
+        'from "../global.css" import styles\n'
+        if False
+        else 'from "global.css" import styles\nfrom "./icon.svg" import icon\n',
+        encoding="utf-8",
+    )
+
+    finder = install([tmp_path])
+    sys.path.insert(0, str(tmp_path))
+    try:
+        module = importlib.import_module("screen")
+        assert len(module.styles.rules) == 1
+        assert module.icon.strip().startswith("<svg")
+    finally:
+        sys.path.remove(str(tmp_path))
+        uninstall(finder)
+        sys.modules.pop("screen", None)
+
+
+def test_static_import_cannot_escape_the_project(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "outside.css").write_text("", encoding="utf-8")
+    app = project / "app"
+    app.mkdir()
+    (app / "screen.py").write_text('from "../../outside.css" import styles\n', encoding="utf-8")
+    (project / "ok.css").write_text(".x { color: red; }\n", encoding="utf-8")
+    (app / "nested.py").write_text('from "../ok.css" import styles\n', encoding="utf-8")
+
+    finder = install([project])
+    sys.path.insert(0, str(project))
+    try:
+        nested = importlib.import_module("app.nested")
+        assert len(nested.styles.rules) == 1
+        with pytest.raises(ValueError, match="escapes"):
+            importlib.import_module("app.screen")
+    finally:
+        sys.path.remove(str(project))
+        uninstall(finder)
+        sys.modules.pop("app.nested", None)
