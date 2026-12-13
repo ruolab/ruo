@@ -112,32 +112,108 @@ def _card(children: list[Element], *, width: str | None = None) -> Element:
 
 
 def ErrorOverlay(message: str, details: str = "") -> Element:
-    """A Next.js-like unhandled-error card over a dimmed app."""
+    """Next.js-style error sheet over a dimmed app.
+
+    On a narrow screen the sheet takes the full width of its parent, like the
+    new Next.js overlay on mobile; on wider screens it is capped and centered.
+    """
     path, line = errorLocation(details)
     frame = codeFrame(path, line)
-    stack = details.splitlines()[-12:]
+    stack = details.splitlines()[-10:]
     location = f"{Path(path).name}:{line}" if path and line else "unknown source"
+
+    def sectionLabel(label: str, hint: str = "") -> Element:
+        return View(
+            style=Style(flexDirection="row", alignItems="center", gap=8),
+            children=[
+                Text(
+                    children=[label],
+                    style=Style(color="#FAFAFA", fontSize=13, fontWeight="600", flex=1),
+                ),
+                Text(
+                    children=[hint],
+                    style=Style(color="#52525B", fontSize=11),
+                )
+                if hint
+                else Text(children=[""], style=Style(fontSize=11)),
+            ],
+        )
+
     return View(
         style=Style(
             position="absolute",
             inset=0,
-            backgroundColor="#000000E6",
+            backgroundColor="#000000D9",
             display="flex",
+            flexDirection="column",
+            justifyContent="flex-end",
             alignItems="center",
-            justifyContent="center",
-            padding=24,
             zIndex=9999,
         ),
         children=[
-            _card(
-                [
-                    Text(
-                        children=["Runtime Error"],
-                        style=Style(color=_RED, fontSize=13, fontWeight="600"),
+            View(
+                style=Style(
+                    width="100%",
+                    maxWidth=760,
+                    maxHeight="92%",
+                    overflow="auto",
+                    backgroundColor="#0A0A0A",
+                    borderTopLeftRadius=16,
+                    borderTopRightRadius=16,
+                    borderWidth=1,
+                    borderColor="#27272A",
+                    boxShadow="0 -16px 48px #00000099",
+                    paddingTop=10,
+                    paddingHorizontal=20,
+                    paddingBottom=28,
+                    gap=14,
+                ),
+                children=[
+                    View(
+                        style=Style(
+                            width=40,
+                            height=4,
+                            borderRadius=2,
+                            backgroundColor="#3F3F46",
+                            alignSelf="center",
+                            marginBottom=8,
+                        )
+                    ),
+                    View(
+                        style=Style(flexDirection="row", alignItems="center", gap=8),
+                        children=[
+                            View(
+                                style=Style(
+                                    width=16,
+                                    height=16,
+                                    borderRadius=8,
+                                    backgroundColor=_RED,
+                                    display="flex",
+                                    alignItems="center",
+                                    justifyContent="center",
+                                ),
+                                children=[
+                                    Text(
+                                        children=["!"],
+                                        style=Style(
+                                            color="#0A0A0A", fontSize=11, fontWeight="bold"
+                                        ),
+                                    )
+                                ],
+                            ),
+                            Text(
+                                children=["Runtime Error"],
+                                style=Style(color=_RED, fontSize=13, fontWeight="600", flex=1),
+                            ),
+                            Text(
+                                children=["esc to dismiss"],
+                                style=Style(color="#52525B", fontSize=11),
+                            ),
+                        ],
                     ),
                     Text(
                         children=[message],
-                        style=Style(color="#FAFAFA", fontSize=20, fontWeight="bold"),
+                        style=Style(color="#FDA4AF", fontSize=22, fontWeight="600", lineHeight=30),
                     ),
                     Text(
                         children=[location],
@@ -145,42 +221,61 @@ def ErrorOverlay(message: str, details: str = "") -> Element:
                     ),
                     View(
                         style=Style(
-                            backgroundColor=_BACKGROUND,
-                            borderRadius=8,
-                            padding=12,
-                            gap=2,
+                            backgroundColor="#111113",
+                            borderRadius=10,
                             borderWidth=1,
                             borderColor=_BORDER,
+                            overflow="hidden",
                         ),
                         children=[
-                            Text(
-                                children=[row],
+                            View(
                                 style=Style(
-                                    color=_RED if row.startswith(">") else "#D4D4D8",
-                                    fontSize=12,
-                                    fontFamily=_MONO,
-                                    whiteSpace="pre",
+                                    flexDirection="row",
+                                    gap=2,
+                                    borderLeftWidth=3,
+                                    borderLeftColor=_RED if row.startswith(">") else "transparent",
+                                    paddingVertical=3,
+                                    paddingHorizontal=8,
+                                    backgroundColor="#2A0F14" if row.startswith(">") else None,
                                 ),
+                                children=[
+                                    Text(
+                                        children=[row],
+                                        style=Style(
+                                            color="#FECDD3" if row.startswith(">") else "#A1A1AA",
+                                            fontSize=12,
+                                            fontFamily=_MONO,
+                                            whiteSpace="pre",
+                                        ),
+                                    )
+                                ],
                             )
                             for row in frame
                         ]
-                        or [Text(children=["(source unavailable)"], style=Style(color=_DIM))],
+                        or [
+                            View(
+                                style=Style(padding=10),
+                                children=[
+                                    Text(
+                                        children=["(source unavailable)"],
+                                        style=Style(color=_DIM, fontSize=12),
+                                    )
+                                ],
+                            )
+                        ],
                     ),
+                    sectionLabel("Call Stack", f"{len(stack)} frames"),
                     View(
                         style=Style(gap=2),
                         children=[
                             Text(
-                                children=[row],
+                                children=[row.strip()],
                                 style=Style(color=_DIM, fontSize=11, fontFamily=_MONO),
                             )
                             for row in stack
                         ],
                     ),
-                    Text(
-                        children=["Press Esc or click anywhere to dismiss"],
-                        style=Style(color="#52525B", fontSize=11),
-                    ),
-                ]
+                ],
             )
         ],
     )
