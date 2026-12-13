@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import operator
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any, Literal
@@ -351,16 +352,40 @@ _STYLE_FIELDS = operator.attrgetter(
 )
 
 
+#: id -> (weak style, hash). Styles are immutable once shared, so their hash is
+#: computed once; the weak reference keeps a reused id from matching.
+_styleHashes: dict[int, tuple[weakref.ref[Style], int]] = {}
+
+
+def _cachedHash(style: Style) -> int | None:
+    entry = _styleHashes.get(id(style))
+    if entry is not None and entry[0]() is style:
+        return entry[1]
+    return None
+
+
 def _styleEq(self: Style, other: object) -> Any:
     if self is other:
         return True
     if other.__class__ is not self.__class__:
         return NotImplemented
+    mine = _cachedHash(self)
+    if mine is not None:
+        theirs = _cachedHash(other)
+        if theirs is not None and theirs != mine:
+            return False
     return bool(_STYLE_FIELDS(self) == _STYLE_FIELDS(other))
 
 
 def _styleHash(self: Style) -> int:
-    return hash(_STYLE_FIELDS(self))
+    cached = _cachedHash(self)
+    if cached is not None:
+        return cached
+    value = hash(_STYLE_FIELDS(self))
+    if len(_styleHashes) >= 1 << 15:
+        _styleHashes.clear()
+    _styleHashes[id(self)] = (weakref.ref(self), value)
+    return value
 
 
 Style.__eq__ = _styleEq  # type: ignore[assignment,method-assign]
