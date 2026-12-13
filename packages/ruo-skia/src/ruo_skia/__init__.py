@@ -780,6 +780,10 @@ class SkiaBackend:
         # Backend-only state (focus, caret) uses "_" keys and survives updates.
         internal = {key: value for key, value in node.props.items() if key.startswith("_")}
         node.props = {**newProps, **internal}
+        # A custom host node can react to its new props (plugin hook).
+        updater = getattr(node, "update", None)
+        if callable(updater):
+            updater(newProps)
         self._ensureCssAnimation(node)
         self._invalidate(self._paintBounds(node))
 
@@ -2100,6 +2104,8 @@ class SkiaBackend:
         colorMatrix = _filterMatrix(filters)
         blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
         maskLayers = _parseMaskLayers(style.maskImage)
+        blendMode = _skiaBlendMode(style.mixBlendMode)
+        isolate = str(style.isolation or "").strip().lower() == "isolate"
         needsLayer = (
             opacity < 1.0
             or clipsX
@@ -2107,9 +2113,13 @@ class SkiaBackend:
             or colorMatrix is not None
             or blur > 0
             or bool(maskLayers)
+            or blendMode is not None
+            or isolate
         )
         if needsLayer:
             paint = skia.Paint(Alphaf=opacity)
+            if blendMode is not None:
+                paint.setBlendMode(blendMode)
             if colorMatrix is not None:
                 paint.setColorFilter(skia.ColorFilters.Matrix(list(colorMatrix)))
             if blur > 0 and hasattr(skia.ImageFilters, "Blur"):
@@ -3412,6 +3422,65 @@ class SkiaBackend:
         canvas.drawImageRect(image, dst)
         canvas.restore()
 
+    def _drawInputAffordance(
+        self, canvas: Any, node: _Node, style: Style, frame: Frame, typeName: str
+    ) -> None:
+        """Small visual hints for the remaining input types."""
+        assert skia is not None
+        paint = skia.Paint(
+            AntiAlias=True,
+            Color=self._skColor(style.color or "#71717A", 0.8),
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=1.2,
+        )
+        if typeName == "number":
+            x = frame.x + frame.width - 10
+            for direction in (-1, 1):
+                y = frame.y + frame.height / 2 + direction * 5
+                path = skia.Path()
+                path.moveTo(x - 3, y)
+                path.lineTo(x, y + 3 * direction)
+                path.lineTo(x + 3, y)
+                canvas.drawPath(path, paint)
+        elif typeName == "search":
+            centerX = frame.x + 9
+            centerY = frame.y + frame.height / 2 - 1
+            radius = 4
+            canvas.drawCircle(centerX, centerY, radius, paint)
+            canvas.drawLine(
+                centerX + radius * 0.7,
+                centerY + radius * 0.7,
+                centerX + radius * 1.8,
+                centerY + radius * 1.8,
+                paint,
+            )
+        elif typeName in ("date", "time"):
+            x = frame.x + frame.width - 14
+            y = frame.y + frame.height / 2 - 6
+            if typeName == "date":
+                canvas.drawRect(skia.Rect.MakeXYWH(x, y, 10, 9), paint)
+                canvas.drawLine(x, y + 3, x + 10, y + 3, paint)
+            else:
+                canvas.drawCircle(x + 5, y + 5, 5, paint)
+                canvas.drawLine(x + 5, y + 5, x + 5, y + 2, paint)
+                canvas.drawLine(x + 5, y + 5, x + 7.5, y + 6, paint)
+        elif typeName == "email":
+            x, y = frame.x + 6, frame.y + frame.height / 2 - 5
+            canvas.drawRect(skia.Rect.MakeXYWH(x, y, 12, 9), paint)
+            path = skia.Path()
+            path.moveTo(x, y)
+            path.lineTo(x + 6, y + 5)
+            path.lineTo(x + 12, y)
+            canvas.drawPath(path, paint)
+        elif typeName == "url":
+            centerX, centerY = frame.x + 12, frame.y + frame.height / 2
+            canvas.drawCircle(centerX, centerY, 5, paint)
+            canvas.drawLine(centerX - 5, centerY, centerX + 5, centerY, paint)
+            canvas.drawOval(skia.Rect.MakeXYWH(centerX - 2.5, centerY - 5, 5, 10), paint)
+        elif typeName == "tel":
+            x, y = frame.x + 8, frame.y + frame.height / 2 - 5
+            canvas.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(x, y, 5, 10), 2, 2), paint)
+
     def _drawFileInput(self, canvas: Any, node: _Node, style: Style, frame: Frame) -> None:
         """A file picker renders as a labelled box, not a text field."""
         assert skia is not None
@@ -3445,6 +3514,32 @@ class SkiaBackend:
             font,
             skia.Paint(AntiAlias=True, Color=self._skColor(style.color or "#111827", 1.0)),
         )
+
+    def renderInputControlPng(
+        self,
+        style: Style,
+        frame: Frame,
+        typeName: str,
+        props: Mapping[str, Any] | None = None,
+    ) -> bytes | None:
+        """Offscreen PNG of a non-text Input widget, for other backends."""
+        if skia is None:
+            return None
+        width = max(int(frame.width), 1)
+        height = max(int(frame.height), 1)
+        surface = skia.Surface(width, height)
+        canvas = surface.getCanvas()
+        canvas.clear(skia.ColorTRANSPARENT)
+        node = _Node(kind="Input", props={**(props or {}), "type": typeName})
+        localFrame = Frame(0, 0, float(width), float(height))
+        if typeName == "file":
+            self._drawFileInput(canvas, node, style, localFrame)
+        elif typeName in ("checkbox", "radio", "range", "color"):
+            self._drawInputControl(canvas, node, style, localFrame, typeName)
+        else:
+            self._drawInputAffordance(canvas, node, style, localFrame, typeName)
+        data = surface.makeImageSnapshot().encodeToData()
+        return bytes(data) if data is not None else None
 
     def _drawInputControl(
         self, canvas: Any, node: _Node, style: Style, frame: Frame, typeName: str
@@ -3541,6 +3636,7 @@ class SkiaBackend:
         if typeName in ("checkbox", "radio", "range", "color"):
             self._drawInputControl(canvas, node, style, frame, typeName)
             return
+        self._drawInputAffordance(canvas, node, style, frame, typeName)
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
         text = value or placeholder
@@ -3990,7 +4086,7 @@ class SkiaBackend:
         if clip is not None and not transforms and not _intersects(frame, clip):
             # Outside the damaged region: skip this node's own painting but
             # keep walking, children may still overlap the clip.
-            for child in node.children:
+            for child in _stacked(node.children, self._style):
                 if isinstance(child, _Node):
                     self._drawNodeCairo(ctx, child)
             return
@@ -4014,9 +4110,12 @@ class SkiaBackend:
         blur = next((entry.value for entry in filters if entry.kind == "blur"), 0.0)
         if filters:
             self._filterStack.append(filters)
-        useGroup = opacity < 1.0 or bool(maskLayers)
+        blendOperator = _cairoBlendOperator(style.mixBlendMode)
+        isolate = str(style.isolation or "").strip().lower() == "isolate"
+        useGroup = opacity < 1.0 or bool(maskLayers) or blendOperator is not None or isolate
         if useGroup:
-            # CSS opacity and masks are groups: draw the subtree, composite once.
+            # CSS opacity, masks, blending and isolation are groups: draw the
+            # subtree, then composite it once.
             ctx.push_group()
         if blur > 0:
             ctx.push_group()
@@ -4198,32 +4297,32 @@ class SkiaBackend:
                 outlineColor or style.color or "#FAFAFA", 1.0
             )
             ctx.set_source_rgba(red, green, blue, alpha)
-            outer = outlineWidth + outlineOffset
-            ctx.rectangle(
-                frame.x - outer,
-                frame.y - outer,
-                frame.width + 2 * outer,
-                outlineWidth,
+            if outlineStyle in ("dashed", "dotted"):
+                dash = outlineWidth * (3 if outlineStyle == "dashed" else 1)
+                gap = outlineWidth * (2 if outlineStyle == "dashed" else 1)
+                ctx.set_dash([dash, gap])
+            else:
+                ctx.set_dash([])
+            strokes = (
+                ((outlineWidth / 3, outlineWidth / 6), (outlineWidth / 3, outlineWidth * 5 / 6))
+                if outlineStyle == "double" and outlineWidth >= 3
+                else ((outlineWidth, outlineWidth / 2),)
             )
-            ctx.rectangle(
-                frame.x - outer,
-                frame.y + frame.height + outlineOffset,
-                frame.width + 2 * outer,
-                outlineWidth,
-            )
-            ctx.rectangle(
-                frame.x - outer,
-                frame.y - outlineOffset,
-                outlineWidth,
-                frame.height + 2 * outlineOffset,
-            )
-            ctx.rectangle(
-                frame.x + frame.width + outlineOffset,
-                frame.y - outlineOffset,
-                outlineWidth,
-                frame.height + 2 * outlineOffset,
-            )
-            ctx.fill()
+            for strokeWidth, center in strokes:
+                ctx.set_line_width(strokeWidth)
+                outer = center + outlineOffset
+                ctx.new_path()
+                self._roundedRect(
+                    ctx,
+                    frame.x - outer,
+                    frame.y - outer,
+                    frame.width + 2 * outer,
+                    frame.height + 2 * outer,
+                    max(radius + outer, 0.0),
+                    style.cornerShape,
+                )
+                ctx.stroke()
+            ctx.set_dash([])
 
         if style.position == "sticky":
             stickyX, stickyY = _stickyOffset(
@@ -4286,10 +4385,18 @@ class SkiaBackend:
             self._paintMaskCairo(ctx, style, frame, maskLayers)
         if useGroup:
             ctx.pop_group_to_source()
+            if blendOperator is not None:
+                import cairo
+
+                ctx.set_operator(getattr(cairo, blendOperator))
             if opacity < 1.0:
                 ctx.paint_with_alpha(opacity)
             else:
                 ctx.paint()
+            if blendOperator is not None:
+                import cairo
+
+                ctx.set_operator(cairo.OPERATOR_OVER)
         if filters:
             self._filterStack.pop()
         self._paintClip = previousClip
@@ -4413,7 +4520,7 @@ class SkiaBackend:
                     ctx.set_dash([])
                 positions = []
                 if "underline" in tokens:
-                    positions.append(lineY + 2)
+                    positions.append(lineY + 2 + _underlineOffset(style))
                 if "line-through" in tokens:
                     positions.append(lineY - ascent / 2)
                 if "overline" in tokens:
@@ -4545,6 +4652,35 @@ class SkiaBackend:
     def _drawInputCairo(
         self, ctx: Any, node: _Node, style: Style, frame: Frame, opacity: float
     ) -> None:
+        typeName = str(node.props.get("type") or "text").strip().lower()
+        if typeName in (
+            "checkbox",
+            "radio",
+            "range",
+            "color",
+            "file",
+            "number",
+            "search",
+            "date",
+            "time",
+            "email",
+            "url",
+            "tel",
+        ):
+            png = self.renderInputControlPng(style, frame, typeName, node.props)
+            if png is not None:
+                import io
+
+                import cairo
+
+                ctx.save()
+                ctx.set_source_surface(
+                    cairo.ImageSurface.create_from_png(io.BytesIO(png)), frame.x, frame.y
+                )
+                ctx.paint()
+                ctx.restore()
+                if typeName in ("checkbox", "radio", "range", "color", "file"):
+                    return
         value = str(node.props.get("value") or "")
         placeholder = str(node.props.get("placeholder") or "")
         focused = bool(node.props.get("_focused"))
@@ -6676,6 +6812,41 @@ def _unicodeRanges(value: Any) -> tuple[tuple[int, int], ...]:
     return tuple(ranges) or ((0, 0x10FFFF),)
 
 
+_KEY_NAMES: dict[int, str] = {
+    0x20: " ",
+    0xFF09: "Tab",
+    0xFF0D: "Enter",
+    0xFF1B: "Escape",
+    0xFF50: "Home",
+    0xFF51: "ArrowLeft",
+    0xFF52: "ArrowUp",
+    0xFF53: "ArrowRight",
+    0xFF54: "ArrowDown",
+    0xFF57: "End",
+}
+
+
+def _keyName(keyval: int) -> str | None:
+    named = _KEY_NAMES.get(keyval)
+    if named is not None:
+        return named
+    if 32 <= keyval < 0x110000:
+        return chr(keyval)
+    return None
+
+
+def _dispatchKey(node: Any, key: str) -> bool:
+    """Bubble a key event to the nearest ancestor with ``onKeyDown``."""
+    current = node
+    while current is not None:
+        handler = current.props.get("onKeyDown")
+        if callable(handler):
+            handler(key)
+            return True
+        current = getattr(current, "parent", None)
+    return False
+
+
 _DRAG_HANDLER_PROPS = ("onDragStart", "onDrag", "onDragEnd")
 
 
@@ -8068,7 +8239,13 @@ def _textLines(
 def _stacked(children: list[Any], styleOf: Callable[[Any], Style]) -> list[Any]:
     """Children in paint order: document order, then z-index (CSS stacking)."""
     nodes = [child for child in children if hasattr(child, "kind")]
-    return sorted(nodes, key=lambda child: styleOf(child).zIndex or 0)
+    return sorted(
+        nodes,
+        key=lambda child: (
+            bool(child.props.get("_topLayer")),
+            styleOf(child).zIndex or 0,
+        ),
+    )
 
 
 def _zIndex(node: _Node) -> int:
@@ -8172,6 +8349,63 @@ def _stickyOffset(
             bottom,
         ),
     )
+
+
+_BLEND_MODE_NAMES = {
+    "multiply": "kMultiply",
+    "screen": "kScreen",
+    "overlay": "kOverlay",
+    "darken": "kDarken",
+    "lighten": "kLighten",
+    "color-dodge": "kColorDodge",
+    "color-burn": "kColorBurn",
+    "hard-light": "kHardLight",
+    "soft-light": "kSoftLight",
+    "difference": "kDifference",
+    "exclusion": "kExclusion",
+    "hue": "kHue",
+    "saturation": "kSaturation",
+    "color": "kColor",
+    "luminosity": "kLuminosity",
+    "plus-lighter": "kPlus",
+}
+
+
+def _skiaBlendMode(name: Any) -> Any:
+    """Skia blend mode for a CSS ``mix-blend-mode`` keyword, or ``None``."""
+    if skia is None or not isinstance(name, str):
+        return None
+    key = name.strip().lower()
+    attribute = _BLEND_MODE_NAMES.get(key)
+    if attribute is None:
+        return None
+    return getattr(skia.BlendMode, attribute, None)
+
+
+_CAIRO_BLEND_OPERATORS = {
+    "multiply": "OPERATOR_MULTIPLY",
+    "screen": "OPERATOR_SCREEN",
+    "overlay": "OPERATOR_OVERLAY",
+    "darken": "OPERATOR_DARKEN",
+    "lighten": "OPERATOR_LIGHTEN",
+    "color-dodge": "OPERATOR_COLOR_DODGE",
+    "color-burn": "OPERATOR_COLOR_BURN",
+    "hard-light": "OPERATOR_HARD_LIGHT",
+    "soft-light": "OPERATOR_SOFT_LIGHT",
+    "difference": "OPERATOR_DIFFERENCE",
+    "exclusion": "OPERATOR_EXCLUSION",
+    "hue": "OPERATOR_HSL_HUE",
+    "saturation": "OPERATOR_HSL_SATURATION",
+    "color": "OPERATOR_HSL_COLOR",
+    "luminosity": "OPERATOR_HSL_LUMINOSITY",
+}
+
+
+def _cairoBlendOperator(name: Any) -> str | None:
+    """Cairo operator name for a CSS ``mix-blend-mode`` keyword, or ``None``."""
+    if not isinstance(name, str):
+        return None
+    return _CAIRO_BLEND_OPERATORS.get(name.strip().lower())
 
 
 def _underlineOffset(style: Style) -> float:
@@ -8880,6 +9114,14 @@ def run(
             if pressed is not None and pressed.default_prevented:
                 return True
             focused = state["focused"]
+            keyName = _keyName(keyval)
+            if (
+                keyName is not None
+                and isinstance(focused, _Node)
+                and focused.kind != "Input"
+                and _dispatchKey(focused, keyName)
+            ):
+                return True
             if keyval == Gdk.KEY_Tab:
                 scope = _nearestScope(focused) if isinstance(focused, _Node) else None
                 if scope is None and state["node"] is not None:

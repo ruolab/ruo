@@ -18,7 +18,7 @@ SCREEN = """
 from ruo import Text, component
 
 
-def Screen(params, router):
+def Screen(params):
     return Text(children=["hello"])
 """
 
@@ -133,7 +133,7 @@ from ruo import Text, component, useState
 bump = None
 
 
-def Screen(params, router):
+def Screen(params):
     global bump
     count, setCount = useState(0)
     bump = lambda: setCount(count + 1)
@@ -181,7 +181,27 @@ def test_reload_with_a_renamed_component_remounts(tmp_path: Path) -> None:
     bump(tmp_path)
 
     (tmp_path / "app" / "index.py").write_text(
-        counterSource("value", name="Other") + "\nScreen = Other\n"
+        counterSource("value", name="Other") + "\n_Screen = Other\n"
     )
     preview.render()
     assert treeText(preview.testModule.toDict(preview.container)) == "value 0"
+
+
+def test_stop_previous_instance_terminates_the_recorded_process(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    from ruo.start import _stopPreviousInstance
+
+    pidFile = tmp_path / ".ruo" / "dev.pid"
+    pidFile.parent.mkdir(parents=True)
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        pidFile.write_text(str(process.pid))
+        _stopPreviousInstance(tmp_path)
+        assert pidFile.read_text() == str(os.getpid())
+        process.wait(timeout=5)
+    finally:
+        if process.poll() is None:
+            process.kill()

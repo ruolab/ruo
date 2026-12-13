@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ruo import Button, Text, View
 from ruo.a11y import Semantics, semanticsOf, webAria
 from ruo.element import el
 
 
-def childrenOf(element):
+def childrenOf(element: Any) -> Any:
     return element.children
 
 
@@ -76,3 +78,51 @@ def test_web_aria_attributes() -> None:
         "aria-checked": "false",
         "aria-expanded": "true",
     }
+
+
+def test_input_widget_roles() -> None:
+    checkbox = semanticsOf("Input", {"type": "checkbox", "checked": True}, ())
+    assert checkbox is not None
+    assert checkbox.role == "checkbox"
+    assert webAria(checkbox)["aria-checked"] == "true"
+    slider = semanticsOf("Input", {"type": "range", "value": "5"}, ())
+    assert slider is not None
+    assert slider.role == "slider"
+
+
+def test_live_regions_are_exposed() -> None:
+    polite = semanticsOf("View", {"aria-live": "polite"}, ())
+    assert polite is not None
+    assert polite.role == "status"
+    assert polite.live == "polite"
+    assert webAria(polite)["aria-live"] == "polite"
+    assertive = semanticsOf("View", {"aria-live": "assertive"}, ())
+    assert assertive is not None
+    assert assertive.role == "alert"
+
+
+def test_aria_labelledby_resolves_the_referenced_text() -> None:
+    from ruo.a11y import accessibleName
+    from ruo.element import Element
+
+    title = Element("View", {"id": "title"}, ("Hello",))
+    assert accessibleName({"aria-labelledby": "title"}, (title,)) == "Hello"
+    assert accessibleName({"aria-label": "Direct"}, (title,)) == "Direct"
+    assert accessibleName({}, ("Fallback",)) == "Fallback"
+    region = semanticsOf("View", {"role": "region", "aria-labelledby": "title"}, (title,))
+    assert region is not None
+    assert region.label == "Hello"
+
+
+def test_accessible_description_from_describedby_and_errormessage() -> None:
+    from ruo.a11y import accessibleDescription
+    from ruo.element import Element
+
+    hint = Element("View", {"id": "hint"}, ("Enter a valid email",))
+    assert accessibleDescription({"aria-describedby": "hint"}, (hint,)) == "Enter a valid email"
+    assert accessibleDescription({"aria-errormessage": "hint"}, (hint,)) == "Enter a valid email"
+    assert accessibleDescription({"title": "Fallback"}, ()) == "Fallback"
+    semantics = semanticsOf("Input", {"role": "textbox", "aria-describedby": "hint"}, (hint,))
+    assert semantics is not None
+    assert semantics.description == "Enter a valid email"
+    assert webAria(semantics)["aria-description"] == "Enter a valid email"

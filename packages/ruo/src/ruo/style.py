@@ -179,6 +179,11 @@ class Style:
     # Hint for the UI (and the window decorations): "light", "dark" or both.
     colorScheme: Literal["normal", "light", "dark", "light dark", "dark light"] | None = None
     backgroundImage: str | None = None
+    backgroundSize: str | None = None
+    backgroundPosition: str | None = None
+    backgroundRepeat: str | None = None
+    backgroundClip: str | None = None
+    backgroundOrigin: str | None = None
     color: str | None = None
     borderRadius: LengthInput = None
     # Per-corner radius; CSS accepts one value or two (horizontal / vertical).
@@ -211,11 +216,14 @@ class Style:
     backdropBlur: float | None = None
     backdropFilter: str | None = None
     filter: str | None = None
+    mixBlendMode: str | None = None
+    isolation: str | None = None
     boxShadow: str | None = None
     outline: str | None = None
     outlineColor: str | None = None
     outlineWidth: LengthInput = None
     outlineOffset: LengthInput = None
+    outlineStyle: str | None = None
     overflow: Overflow | None = None
     overflowX: Overflow | None = None
     overflowY: Overflow | None = None
@@ -387,13 +395,35 @@ class Theme:
                 "fit-content": FIT_CONTENT,
             }[lower]
         if lower.endswith("px"):
-            return float(lower[:-2])
+            try:
+                return float(lower[:-2])
+            except ValueError:
+                return None
         if lower.endswith("rem"):
             return float(lower[:-3]) * 16
         if lower.endswith("em"):
             return float(lower[:-2]) * 16
         # CSS functions/viewport/container units are accepted but resolved later by layout.
-        if lower.startswith(("calc(", "clamp(", "min(", "max(", "env(", "var(")):
+        if lower.startswith(
+            (
+                "calc(",
+                "clamp(",
+                "min(",
+                "max(",
+                "env(",
+                "var(",
+                "round(",
+                "mod(",
+                "rem(",
+                "pow(",
+                "sqrt(",
+                "hypot(",
+                "log(",
+                "exp(",
+                "abs(",
+                "sign(",
+            )
+        ):
             return None
         if lower.endswith(
             (

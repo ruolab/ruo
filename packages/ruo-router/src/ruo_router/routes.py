@@ -245,10 +245,10 @@ def scanRoutes(
 
 # File name -> (Route/RoutedApp attribute, preferred component name).
 _SPECIAL_FILES = {
-    "loading.py": ("loading", "Loading"),
-    "error.py": ("error", "Error"),
-    "errors.py": ("errors", "Errors"),
-    "notfound.py": ("notfound", "NotFound"),
+    "loading.py": "loading",
+    "error.py": "error",
+    "errors.py": "errors",
+    "notfound.py": "notfound",
 }
 
 
@@ -291,12 +291,12 @@ def _walk(
 ) -> None:
     layoutFile = directory / "layout.py"
     if layoutFile.is_file():
-        layouts = (*layouts, _componentFrom(layoutFile, load, "Layout"))
-    for name, (attr, preferred) in _SPECIAL_FILES.items():
+        layouts = (*layouts, _componentFrom(layoutFile, load))
+    for name, attr in _SPECIAL_FILES.items():
         specialFile = directory / name
         if not specialFile.is_file():
             continue
-        value = _componentFrom(specialFile, load, preferred)
+        value = _componentFrom(specialFile, load)
         if attr == "loading":
             loading = value
         elif attr == "error":
@@ -352,7 +352,7 @@ def _walk(
                 routeSegments = segments
             else:
                 routeSegments = (*segments, _segmentFromName(entry.stem))
-            component = _componentFrom(entry, load, "Screen")
+            component = _componentFrom(entry, load)
             routes.append(
                 Route(
                     routeSegments,
@@ -376,13 +376,55 @@ def _segmentFromName(name: str) -> Segment:
     return Segment("static", name)
 
 
-def _componentFrom(path: Path, load: Callable[[Path], ModuleType], preferred: str) -> Component:
+def _definedIn(value: Any, moduleName: str) -> bool:
+    """Whether *value* is a callable defined by the module itself."""
+    function = getattr(value, "fn", value)
+    origin = getattr(function, "__module__", None)
+    if origin is None:
+        origin = getattr(type(value), "__module__", None)
+    return origin == moduleName
+
+
+def _marker(role: str) -> Any:
+    """A decorator naming the role of a route module's component."""
+
+    def mark(component: Any) -> Any:
+        if getattr(component, "__ruo_default__", False):
+            raise ValueError("a module can only have one marked component")
+        try:
+            component.__ruo_default__ = True
+            component.__ruo_role__ = role
+        except AttributeError:
+            raise TypeError(f"cannot mark {component!r} as @{role}") from None
+        return component
+
+    mark.__name__ = role
+    mark.__qualname__ = role
+    return mark
+
+
+# Two markers only: a layout renders differently from a screen, and every
+# other file (loading, error, notfound...) is just a screen.
+screen = _marker("screen")
+layout = _marker("layout")
+
+
+def _componentFrom(path: Path, load: Callable[[Path], ModuleType]) -> Component:
+    """The component of *path*: the @default one, or the only one defined."""
     module = load(path)
-    for name in (preferred, "default"):
-        value = getattr(module, name, None)
-        if isinstance(value, Component) or callable(value):
-            return value
-    raise ValueError(f"{path} must define a {preferred} component")
+    candidates = [
+        value
+        for name, value in vars(module).items()
+        if not name.startswith("_") and callable(value) and _definedIn(value, module.__name__)
+    ]
+    marked = [value for value in candidates if getattr(value, "__ruo_default__", False)]
+    if len(marked) > 1:
+        raise ValueError(f"{path} can only have one marked component")
+    if marked:
+        return cast(Component, marked[0])
+    if len(candidates) == 1:
+        return cast(Component, candidates[0])
+    raise ValueError(f"{path} must mark its component with @screen or @layout")
 
 
 def _loadModule(path: Path) -> ModuleType:

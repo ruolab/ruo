@@ -759,6 +759,53 @@ def test_tailwind_import_expands_the_utilities() -> None:
     assert any("card" in rule.selector.classes for rule in sheet.rules)
 
 
+def test_aspect_ratio_accepts_css_ratio_and_auto() -> None:
+    ratio = styleFromMapping({"style": {"aspect-ratio": "16 / 9"}})
+    assert ratio is not None
+    assert ratio.aspectRatio == pytest.approx(16 / 9)
+
+    compact = styleFromMapping({"style": {"aspectRatio": "4/3"}})
+    assert compact is not None
+    assert compact.aspectRatio == pytest.approx(4 / 3)
+
+    automatic = styleFromMapping({"style": {"aspect-ratio": "auto"}})
+    assert automatic is not None
+    assert automatic.aspectRatio is None
+
+
+def test_font_shorthand_expands_to_longhands() -> None:
+    style = styleFromMapping({"style": {"font": "italic bold 16px/1.5 Inter, sans-serif"}})
+    assert style is not None
+    assert style.fontStyle == "italic"
+    assert style.fontWeight == "bold"
+    assert style.fontSize == 16
+    assert style.lineHeight == "1.5"
+    assert style.fontFamily == "Inter, sans-serif"
+
+
+def test_font_shorthand_accepts_split_line_height() -> None:
+    style = styleFromMapping({"style": {"font": "small-caps 12px / 2 'JetBrains Mono'"}})
+    assert style is not None
+    assert style.fontVariant == "small-caps"
+    assert style.fontSize == 12
+    assert style.lineHeight == "2"
+    assert style.fontFamily == "'JetBrains Mono'"
+
+
+def test_list_style_shorthand_expands_to_longhands() -> None:
+    style = styleFromMapping({"style": {"list-style": "inside square url(marker.png)"}})
+    assert style is not None
+    assert style.listStylePosition == "inside"
+    assert style.listStyleType == "square"
+    assert style.listStyleImage == "url(marker.png)"
+
+
+def test_css_sheet_accepts_font_and_list_style_shorthands() -> None:
+    rules = parseCss(".x { font: 12px Inter; list-style: outside disc; }")
+    assert len(rules) == 1
+    assert rules[0].declarations == {"font": "12px Inter", "list-style": "outside disc"}
+
+
 def test_unknown_css_module_import_is_ignored() -> None:
     sheet = stylesheetFromCss('@import "not-a-css-module";\n.card { padding: 8px; }')
     assert len(sheet.rules) == 1

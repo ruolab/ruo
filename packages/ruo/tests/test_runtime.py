@@ -527,3 +527,14 @@ def test_rendering_a_similar_tree_reuses_host_nodes() -> None:
     # Hydration-like update: the host node is matched and reused in place.
     assert second is first
     assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]
+
+
+def test_text_inherits_the_parent_cursor() -> None:
+    root, container = makeRoot()
+    root.render(View(style=Style(cursor="pointer"), children=[Text(children=["x"])]))
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    text = view.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].cursor == "pointer"

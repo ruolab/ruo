@@ -23,6 +23,7 @@ from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
 from ruo.devkeys import installKeyCommands as _installKeyCommands
 from ruo.events import (
     ClipboardEvent,
+    CompositionEvent,
     DragEvent,
     FocusEvent,
     InputEvent,
@@ -44,6 +45,7 @@ from ruo_skia import (
     _contentExtent,
     _cornerRadii,
     _cursorFor,
+    _dispatchKey,
     _dragHandler,
     _filterMatrix,
     _fontSize,
@@ -51,6 +53,7 @@ from ruo_skia import (
     _hitPoints,
     _insetValue,
     _isSvgSource,
+    _keyName,
     _lengthValue,
     _objectFitRect,
     _objectPosition,
@@ -73,6 +76,7 @@ from ruo_skia import (
     _textSelectable,
     _transformMatrix,
     _transformOrigin,
+    _underlineOffset,
     _zIndex,
 )
 
@@ -812,7 +816,10 @@ class Painter:
 
         children = sorted(
             (child for child in node.children if hasattr(child, "kind")),
-            key=lambda child: self._style(child).zIndex or 0,
+            key=lambda child: (
+                bool(child.props.get("_topLayer")),
+                self._style(child).zIndex or 0,
+            ),
         )
         for child in children:
             if getattr(child, "kind", "") == "#text":
@@ -863,7 +870,12 @@ class Painter:
                         frame.width + 2 * outer,
                         frame.height + 2 * outer,
                     ),
-                    tuple(radius + outer for radius in corners),
+                    (
+                        corners[0] + outer,
+                        corners[1] + outer,
+                        corners[2] + outer,
+                        corners[3] + outer,
+                    ),
                 )
                 builder = Gsk.PathBuilder.new()
                 builder.add_rounded_rect(rounded)
@@ -883,7 +895,12 @@ class Painter:
                 frame.width + 2 * offset,
                 frame.height + 2 * offset,
             ),
-            tuple(radius + offset for radius in corners),
+            (
+                corners[0] + offset,
+                corners[1] + offset,
+                corners[2] + offset,
+                corners[3] + offset,
+            ),
         )
         snapshot.append_border(rounded, [width] * 4, [rgba] * 4)
 
@@ -1295,6 +1312,79 @@ class Painter:
         default = _defaultTextColor(self.backgrounds[-1] if self.backgrounds else None)
         snapshot.append_layout(layout, _rgba(style.color or default))
         snapshot.translate(Graphene.Point().init(-x, -y))
+        self._textDecorations(snapshot, style, layout, x, y, style.color or default)
+
+    def _textDecorations(
+        self,
+        snapshot: Any,
+        style: Style,
+        layout: Any,
+        x: float,
+        y: float,
+        defaultColor: str,
+    ) -> None:
+        """Paint underline / overline / line-through for every layout line."""
+        line = style.textDecorationLine
+        if not line:
+            return
+        from gi.repository import Pango
+
+        tokens = str(line).lower().split()
+        color = style.textDecorationColor or defaultColor
+        size = _px(style.fontSize) or 14
+        thickness = max(size / 14, 1.0)
+        offset = _underlineOffset(style)
+        decoration = str(style.textDecorationStyle or "solid").strip().lower()
+        for index in range(layout.get_line_count()):
+            _ink, logical = layout.get_line(index).get_extents()
+            left = x + logical.x / Pango.SCALE
+            top = y + logical.y / Pango.SCALE
+            width = logical.width / Pango.SCALE
+            height = logical.height / Pango.SCALE
+            positions: list[float] = []
+            if "underline" in tokens:
+                positions.append(top + height * 0.8 + offset)
+            if "overline" in tokens:
+                positions.append(top)
+            if "line-through" in tokens:
+                positions.append(top + height * 0.55)
+            for position in positions:
+                self._appendDecoration(
+                    snapshot, _rgba(color), left, position, width, thickness, decoration
+                )
+
+    def _appendDecoration(
+        self,
+        snapshot: Any,
+        color: Any,
+        x: float,
+        y: float,
+        width: float,
+        thickness: float,
+        decoration: str,
+    ) -> None:
+        """Append one decoration line, segmenting dashed/dotted/wavy styles."""
+        if width <= 0:
+            return
+        if decoration == "double":
+            for shift in (-thickness, thickness):
+                snapshot.append_color(
+                    color, self._rect(x, y + shift, width, max(thickness / 2, 1.0))
+                )
+            return
+        if decoration in {"dashed", "dotted", "wavy"}:
+            segment = thickness * (4 if decoration == "dashed" else 2)
+            gap = thickness * 2
+            cursor = 0.0
+            index = 0
+            while cursor < width:
+                length = min(segment, width - cursor)
+                shift = (thickness if index % 2 else -thickness) if decoration == "wavy" else 0.0
+                snapshot.append_color(color, self._rect(x + cursor, y + shift, length, thickness))
+                cursor += segment + gap
+                index += 1
+            return
+        snapshot.append_color(color, self._rect(x, y, width, thickness))
 
     def _textInputLayout(
         self, node: Any, style: Style, frame: Frame
@@ -1338,6 +1428,35 @@ class Painter:
         return layout, display, value, multiline, x, y
 
     def _textInput(self, snapshot: Any, node: Any, style: Style, frame: Frame) -> None:
+        typeName = str(node.props.get("type") or "text").strip().lower()
+        if typeName in (
+            "checkbox",
+            "radio",
+            "range",
+            "color",
+            "file",
+            "number",
+            "search",
+            "date",
+            "time",
+            "email",
+            "url",
+            "tel",
+        ):
+            backend = getattr(self.widget, "backend", None)
+            renderer = getattr(backend, "renderInputControlPng", None)
+            if callable(renderer):
+                png = renderer(style, frame, typeName, node.props)
+                if png is not None:
+                    from gi.repository import Gdk, GLib, Graphene
+
+                    texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+                    snapshot.append_texture(
+                        texture,
+                        self._rect(frame.x, frame.y, frame.width, frame.height),
+                    )
+                    if typeName in ("checkbox", "radio", "range", "color", "file"):
+                        return
         focused = bool(node.props.get("_focused"))
         placeholder = str(node.props.get("placeholder") or "")
         if not placeholder and not str(node.props.get("value") or "") and not focused:
@@ -1961,6 +2080,30 @@ def _link(url: str) -> str:
     return f"\x1b[4;36m{url}\x1b[0m"
 
 
+def _imeEvents(kind: str, text: str, composing: bool) -> tuple[bool, tuple[tuple[str, str], ...]]:
+    """DOM events for an IMContext signal, and the composition state after.
+
+    ``preedit`` opens the composition on its first text, updates it while it
+    lasts, and ends it when GTK clears it (a cancelled composition).
+    ``commit`` ends an open composition with the committed text, then inputs
+    that text. Pure, so the mapping is testable without a display.
+    """
+    if kind == "preedit":
+        if not text:
+            return False, (("compositionend", ""),) if composing else ()
+        events: list[tuple[str, str]] = []
+        if not composing:
+            events.append(("compositionstart", ""))
+        events.append(("compositionupdate", text))
+        return True, tuple(events)
+    if kind == "commit":
+        events = [("input", text)]
+        if composing:
+            events.insert(0, ("compositionend", text))
+        return False, tuple(events)
+    return composing, ()
+
+
 class _Ime:
     """GTK input-method context wired to the focused input."""
 
@@ -2398,6 +2541,7 @@ def run(
             state["touchTargets"].clear()
             state["touchIds"].clear()
             state["pointerType"] = "mouse"
+            state["composing"] = False
         previousRoot = state.get("root")
         currentSize = previousRoot.size if isinstance(previousRoot, Root) else Size(width, height)
         if reuse and isinstance(previousRoot, Root) and state.get("node") is not None:
@@ -3150,28 +3294,57 @@ def run(
                     break
             view.queue_draw()
 
+        def applyIme(kind: str, text: str) -> None:
+            """Route an IMContext signal as composition events then input."""
+            focused = state.get("focused")
+            composing, events = _imeEvents(kind, text, bool(state.get("composing")))
+            state["composing"] = composing
+            editable = focused if focused is not None and focused.kind == "Input" else None
+            if kind == "commit" and editable is not None:
+                # The committed text is in the value before compositionend
+                # listeners run, like in the DOM.
+                editable.props["_preedit"] = ""
+                if text:
+                    _editInput(editable, 0, text=text)
+            path = nodePath(focused) if focused is not None else None
+            for eventType, data in events:
+                if editable is not None and eventType == "compositionupdate":
+                    editable.props["_preedit"] = data
+                elif editable is not None and eventType != "input":
+                    editable.props["_preedit"] = ""
+                if path is None:
+                    continue
+                if eventType == "input":
+                    dispatchEvent(
+                        InputEvent("input", data=data, input_type="insertCompositionText"),
+                        path,
+                    )
+                else:
+                    dispatchEvent(CompositionEvent(eventType, data=data), path)
+            view.queue_draw()
+
         def applyImeCommit(text: str) -> None:
             """Composed text (é, CJK...) replaces the preedit."""
-            focused = state.get("focused")
-            if focused is None or focused.kind != "Input" or not text:
-                return
-            focused.props["_preedit"] = ""
-            _editInput(focused, 0, text=text)
-            view.queue_draw()
+            applyIme("commit", text)
 
         def applyImePreedit(text: str) -> None:
             """The composition in progress is shown, not inserted yet."""
-            focused = state.get("focused")
-            if focused is None or focused.kind != "Input":
-                return
-            focused.props["_preedit"] = text
-            view.queue_draw()
+            applyIme("preedit", text)
 
         state["ime"] = _Ime(view, applyImeCommit, applyImePreedit)
 
         def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
             pressed = sendKey("keydown", keyval, mods)
             if pressed is not None and pressed.default_prevented:
+                return True
+            focused = state.get("focused")
+            keyName = _keyName(keyval)
+            if (
+                keyName is not None
+                and focused is not None
+                and getattr(focused, "kind", "") != "Input"
+                and _dispatchKey(focused, keyName)
+            ):
                 return True
             if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
                 node = state.get("node")

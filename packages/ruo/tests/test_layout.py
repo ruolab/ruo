@@ -63,6 +63,184 @@ def test_block_float_right_and_both_sides() -> None:
     assert frameOf(content) == Frame(50, 0, 110, 10)
 
 
+def test_vertical_writing_mode_stacks_blocks_horizontally() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100, writingMode="vertical-rl"),
+        children=[Box(Style(width=20, height=10)), Box(Style(width=20, height=10))],
+    )
+    run(root)
+    first, second = root.children
+    assert frameOf(first) == Frame(80, 0, 20, 100)
+    assert frameOf(second) == Frame(60, 0, 20, 100)
+
+    leftToRight = Box(
+        Style(display="block", width=100, height=100, writingMode="vertical-lr"),
+        children=[Box(Style(width=20, height=10)), Box(Style(width=20, height=10))],
+    )
+    run(leftToRight)
+    first, second = leftToRight.children
+    assert frameOf(first) == Frame(0, 0, 20, 100)
+    assert frameOf(second) == Frame(20, 0, 20, 100)
+
+
+def test_inline_line_boxes_wrap_and_align_on_the_baseline() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[
+            Box(Style(display="inline-block", width=30, height=20)),
+            Box(Style(display="inline-block", width=30, height=40)),
+            Box(Style(display="inline-block", width=60, height=10)),
+        ],
+    )
+    run(root)
+    first, second, third = root.children
+    assert (frameOf(first).x, frameOf(first).y) == (0, 16)
+    assert (frameOf(second).x, frameOf(second).y) == (30, 0)
+    assert frameOf(third).y >= 40
+
+
+def test_vertical_align_bottom_and_middle_in_a_line_box() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[
+            Box(Style(display="inline-block", width=10, height=40)),
+            Box(Style(display="inline-block", width=10, height=20, verticalAlign="bottom")),
+            Box(Style(display="inline-block", width=10, height=20, verticalAlign="middle")),
+        ],
+    )
+    run(root)
+    _tall, bottom, middle = root.children
+    assert frameOf(bottom).y == 20
+    assert frameOf(middle).y == 10
+
+
+def test_anchor_length_resolves_left_and_right() -> None:
+    from ruo.layout import _anchorLength
+
+    containing = Frame(0, 0, 100, 100)
+    anchor = Frame(0, 0, 20, 10)
+    assert _anchorLength("anchor(--a right)", "left", containing, anchor) == "20px"
+    assert _anchorLength("anchor(--a left)", "left", containing, anchor) == "0px"
+    assert _anchorLength("anchor(--a right)", "right", containing, anchor) == "80px"
+    assert _anchorLength("anchor(--a bottom)", "top", containing, anchor) == "10px"
+    assert _anchorLength("anchor(--a top)", "bottom", containing, anchor) == "100px"
+    assert _anchorLength("12px", "left", containing, anchor) == "12px"
+    assert _anchorLength("anchor(--a right)", "left", containing, None) == "0px"
+
+    from ruo.layout import _anchorSize
+
+    assert _anchorSize("anchor-size(--a width)", "width", anchor) == "20px"
+    assert _anchorSize("anchor-size(--a height)", "height", anchor) == "10px"
+    assert _anchorSize("anchor-size(--a inline)", "width", anchor) == "20px"
+    assert _anchorSize("anchor-size(--a block)", "height", anchor) == "10px"
+    assert _anchorSize("30px", "width", anchor) == "30px"
+    assert _anchorSize("anchor-size(--a width)", "width", None) == "0px"
+
+
+def test_named_anchor_positions_an_absolute_box() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[
+            Box(Style(anchorName="--a", width=20, height=10)),
+            Box(
+                Style(
+                    position="absolute",
+                    positionAnchor="--a",
+                    top="anchor(--a bottom)",
+                    left="anchor(--a right)",
+                    width="anchor-size(--a width)",
+                    height="anchor-size(--a height)",
+                )
+            ),
+        ],
+    )
+    run(root)
+    _anchorBox, target = root.children
+    assert frameOf(target) == Frame(20, 10, 20, 10)
+
+
+def test_rtl_inline_flow_places_items_from_the_right() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100, direction="rtl"),
+        children=[
+            Box(Style(display="inline-block", width=30, height=10)),
+            Box(Style(display="inline-block", width=20, height=10)),
+        ],
+    )
+    run(root)
+    first, second = root.children
+    assert frameOf(first).x == 70
+    assert frameOf(second).x == 50
+
+    ltr = Box(
+        Style(display="block", width=100, height=100),
+        children=[
+            Box(Style(display="inline-block", width=30, height=10)),
+            Box(Style(display="inline-block", width=20, height=10)),
+        ],
+    )
+    run(ltr)
+    first, second = ltr.children
+    assert frameOf(first).x == 0
+    assert frameOf(second).x == 30
+
+
+def test_inline_flex_and_inline_grid_participate_in_line_boxes() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[
+            Box(Style(display="inline-flex", width=20, height=10)),
+            Box(Style(display="inline-grid", width=30, height=10)),
+        ],
+    )
+    run(root)
+    first, second = root.children
+    assert frameOf(first) == Frame(0, 0, 20, 10)
+    assert frameOf(second) == Frame(20, 0, 30, 10)
+
+
+def test_mixed_bidi_runs_are_reordered_in_an_rtl_line() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100, direction="rtl"),
+        children=[
+            Box(Style(display="inline-block", width=30, height=10)),
+            Box(Style(display="inline-block", width=20, height=10, direction="ltr")),
+            Box(Style(display="inline-block", width=10, height=10)),
+        ],
+    )
+    run(root)
+    first, second, third = root.children
+    # Visual left-to-right order is third, second, first, flush to the right.
+    assert frameOf(third).x == 40
+    assert frameOf(second).x == 50
+    assert frameOf(first).x == 70
+
+
+def test_inline_flow_uses_a_baseline_measurer() -> None:
+    from ruo.layout import _Engine
+    from ruo.style import DEFAULT_THEME
+
+    text = Box(Style(fontSize=10, height=20), text="x")
+    block = Box(Style(display="inline-block", width=10, height=20))
+    root = Box(Style(display="block", width=100, height=100), children=[text, block])
+
+    engine = _Engine(measure, DEFAULT_THEME)
+    engine.baseline = lambda value, style, width: (5.0, 15.0)
+    engine.run(root, Size(100, 100))
+
+    assert frameOf(text).y == 11
+    assert frameOf(block).y == 0
+
+
+def test_layout_forwards_the_baseline_measurer() -> None:
+    text = Box(Style(fontSize=10, height=20), text="x")
+    block = Box(Style(display="inline-block", width=10, height=20))
+    root = Box(Style(display="block", width=100, height=100), children=[text, block])
+    layout(root, Size(100, 100), measure, baseline=lambda value, style, width: (5.0, 15.0))
+    assert frameOf(text).y == 11
+    assert frameOf(block).y == 0
+
+
 def test_multi_column_balances_blocks() -> None:
     root = Box(
         Style(display="block", width=220, height=200, columnCount=2, columnGap=20),
@@ -464,6 +642,44 @@ def test_calc_and_viewport_lengths() -> None:
     assert widths == [180.0, 80.0, 90.0, 100.0, 25.0]
 
 
+def test_css_math_functions() -> None:
+    root = Box(
+        Style(width=200),
+        children=[
+            Box(Style(width="round(nearest, 9px, 4px)", height=10)),
+            Box(Style(width="round(up, 9px, 4px)", height=10)),
+            Box(Style(width="round(down, 9px, 4px)", height=10)),
+            Box(Style(width="calc(10px + mod(-10px, 3px))", height=10)),
+            Box(Style(width="calc(10px + rem(-10px, 3px))", height=10)),
+            Box(Style(width="pow(2, 3) * 1px", height=10)),
+            Box(Style(width="sqrt(9) * 1px", height=10)),
+            Box(Style(width="hypot(3px, 4px)", height=10)),
+            Box(Style(width="abs(-10px)", height=10)),
+            Box(Style(width="sign(10px) * 5px", height=10)),
+            Box(Style(width="log(8) * 1px", height=10)),
+        ],
+    )
+    run(root, 200, 100)
+
+    widths = [frameOf(child).width for child in root.children]
+    assert widths[:10] == [8.0, 12.0, 8.0, 12.0, 9.0, 8.0, 3.0, 5.0, 10.0, 5.0]
+    assert widths[10] == pytest.approx(math.log(8))
+
+
+def test_env_uses_fallback_until_the_platform_provides_a_value() -> None:
+    root = Box(
+        Style(width=200),
+        children=[
+            Box(Style(width="env(safe-area-inset-left, 24px)", height=10)),
+            Box(Style(width="calc(env(safe-area-inset-left) + 10px)", height=10)),
+        ],
+    )
+    run(root, 200, 100)
+
+    widths = [frameOf(child).width for child in root.children]
+    assert widths == [24.0, 10.0]
+
+
 def test_flex_order() -> None:
     root = Box(
         Style(width=100),
@@ -571,3 +787,41 @@ def test_flex_row_distributes_space_after_per_side_border_and_padding() -> None:
     padding = 40
     border = 60
     assert childrenWidth + gap + padding + border == frameOf(root).width
+
+
+def test_direct_inset_field_positions_an_absolute_box() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[Box(Style(position="absolute", inset="10px", width=20, height=20))],
+    )
+    run(root)
+    assert frameOf(root.children[0]) == Frame(10, 10, 20, 20)
+
+
+def test_absolute_bottom_and_right_anchor_with_auto_size() -> None:
+    root = Box(
+        Style(display="block", width=100, height=100),
+        children=[Box(Style(position="absolute", bottom=0, right=0), text="x")],
+    )
+    run(root)
+    child = root.children[0]
+    assert frameOf(child) == Frame(90, 80, 10, 20)
+
+
+def test_per_side_border_widths_affect_content_size() -> None:
+    root = Box(
+        Style(
+            width=100,
+            height=100,
+            borderWidth=1,
+            borderTopWidth=10,
+            borderRightWidth=4,
+            borderBottomWidth=6,
+            borderLeftWidth=2,
+            padding=5,
+        ),
+        children=[Box(Style(width="100%", height="100%"))],
+    )
+    run(root)
+    child = root.children[0]
+    assert frameOf(child) == Frame(7, 15, 84, 74)

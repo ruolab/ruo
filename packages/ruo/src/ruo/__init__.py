@@ -3,7 +3,9 @@
 import importlib
 from typing import TYPE_CHECKING, Any
 
+from ruo.accordion import Accordion
 from ruo.canvas import Canvas, Scene
+from ruo.disclosure import Disclosure
 from ruo.element import Component, Element, HostComponent, component, normalizeChildren
 from ruo.forms import Form, Label
 from ruo.host import HostConfig, registerHostComponent
@@ -16,6 +18,9 @@ from ruo.motion import (
     motion,
     motionComponent,
 )
+from ruo.pickers import DateField, DatePicker, TimeField, TimePicker
+from ruo.popover import Menu, Popover, Tooltip
+from ruo.portal import Portal, TopLayer
 from ruo.runtime import (
     AnimatePresence,
     Context,
@@ -48,7 +53,9 @@ from ruo.runtime import (
     useStore,
     useTransform,
 )
+from ruo.select import Combobox, Select
 from ruo.style import DEFAULT_THEME, Style, StyleSheet, Theme, defineStyles, mergeStyles
+from ruo.tabs import Tabs
 
 View = HostComponent("View")
 Text = HostComponent("Text")
@@ -58,38 +65,51 @@ Button = HostComponent("Button")
 
 __all__ = [
     "DEFAULT_THEME",
+    "Accordion",
     "AnimatePresence",
     "AnimationControls",
     "Button",
     "Canvas",
+    "Combobox",
     "Component",
     "Context",
+    "DateField",
+    "DatePicker",
+    "Disclosure",
     "Element",
     "ErrorBoundary",
     "Form",
     "HostComponent",
     "HostConfig",
-    "registerHostComponent",
     "Image",
     "Input",
     "Label",
     "LayoutGroup",
     "LazyMotion",
+    "Menu",
     "MotionConfig",
     "MotionValue",
+    "Popover",
+    "Portal",
     "Ref",
     "Reorder",
     "Root",
     "Scene",
     "ScrollValues",
+    "Select",
     "Signal",
     "Store",
     "Style",
     "StyleSheet",
     "Suspense",
     "SuspenseList",
+    "Tabs",
     "Text",
     "Theme",
+    "TimeField",
+    "TimePicker",
+    "Tooltip",
+    "TopLayer",
     "View",
     "component",
     "createContext",
@@ -101,6 +121,7 @@ __all__ = [
     "motion",
     "motionComponent",
     "normalizeChildren",
+    "registerHostComponent",
     "shallowEqual",
     "useAnimation",
     "useCallback",

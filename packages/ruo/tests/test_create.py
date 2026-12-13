@@ -79,7 +79,7 @@ def test_init_adds_missing_files_without_overwriting(
     assert (tmp_path / "ruoconfig.py").is_file()
 
 
-def test_new_asks_for_the_project_name(tmp_path: Path, monkeypatch) -> None:
+def test_new_asks_for_the_project_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda prompt="": "asked-app")
@@ -89,7 +89,9 @@ def test_new_asks_for_the_project_name(tmp_path: Path, monkeypatch) -> None:
     assert (tmp_path / "asked-app" / "src" / "app" / "index.py").is_file()
 
 
-def test_new_without_a_name_outside_a_terminal_fails(tmp_path: Path, monkeypatch) -> None:
+def test_new_without_a_name_outside_a_terminal_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
 

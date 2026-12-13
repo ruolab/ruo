@@ -40,7 +40,7 @@ def test_error_location_prefers_the_application_file(tmp_path: Path) -> None:
 
     app_file = tmp_path / "screen.py"
     app_file.write_text("x = 1\n")
-    framework = Path(__import__("ruo").__file__).parent / "runtime.py"
+    framework = Path(__import__("ruo").__file__ or "").parent / "runtime.py"
     details = (
         "Traceback (most recent call last):\n"
         f'  File "{app_file}", line 3, in Home\n'

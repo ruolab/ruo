@@ -33,9 +33,9 @@ def RouterView(router: Router) -> Element:
         fallback = router.notFound
         if fallback is None:
             return _provideRouter(router, Text(children=[f"Not found: {pathname}"]))
-        return _provideRouter(router, el(fallback, router=router, params={}, key=pathname))
+        return _provideRouter(router, el(fallback, params={}, key=pathname))
 
-    element = el(match.route.component, router=router, params=match.params, key=pathname)
+    element = el(match.route.component, params=match.params, key=pathname)
     layouts = list(match.route.layouts)
     layoutCount = len(layouts)
     slotsByLayout, orphanSlots = _matchSlots(router, pathname, layoutCount)
@@ -48,12 +48,7 @@ def RouterView(router: Router) -> Element:
     for index in range(layoutCount - 1, -1, -1):
         layout = layouts[index]
         namedSlots = slotsByLayout.get(index, {})
-        element = el(
-            layout,
-            router=router,
-            children=(element,),
-            **namedSlots,
-        )
+        element = el(layout, children=(element,), **namedSlots)
     return _provideRouter(router, element)
 
 
@@ -85,13 +80,12 @@ def _matchSlots(
 
         slotElement = el(
             slotMatch.route.component,
-            router=router,
             params=slotMatch.params,
             key=f"{pathname}@{name}",
         )
         slotLayouts = slotMatch.route.layouts[slotMatch.route.slotDepth :]
         for slotLayout in reversed(slotLayouts):
-            slotElement = el(slotLayout, router=router, children=(slotElement,))
+            slotElement = el(slotLayout, children=(slotElement,))
         if not layoutCount:
             orphanSlots[name] = slotElement
             continue

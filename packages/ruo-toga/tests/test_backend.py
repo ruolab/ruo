@@ -129,3 +129,39 @@ def test_press_attaches_a_gesture() -> None:
     if hasattr(gesture, "emit"):
         gesture.emit("pressed", 1, 0.0, 0.0)
         assert pressed == [True]
+
+
+def test_css_rules_map_text_decoration_and_word_spacing() -> None:
+    backend = TogaBackend()
+    rules = backend._cssRules(
+        Style(
+            textDecorationLine="underline",
+            textDecorationStyle="dashed",
+            textDecorationColor="#FF0000",
+            wordSpacing="4px",
+            fontStyle="italic",
+            fontWeight="bold",
+        )
+    )
+    joined = " ".join(rules)
+    assert "text-decoration-line: underline;" in joined
+    assert "text-decoration-style: dashed;" in joined
+    assert "text-decoration-color: #FF0000;" in joined
+    assert "word-spacing: 4px;" in joined
+    assert "font-style: italic;" in joined
+    assert "font-weight: bold;" in joined
+
+
+def test_css_rules_map_per_side_borders() -> None:
+    backend = TogaBackend()
+    rules = backend._cssRules(
+        Style(
+            borderWidth=1,
+            borderTopWidth=3,
+            borderTopColor="#FF0000",
+            borderRightStyle="dashed",
+        )
+    )
+    joined = " ".join(rules)
+    assert "border-top: 3px solid" in joined
+    assert "border-right: 1px dashed" in joined

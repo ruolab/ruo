@@ -23,7 +23,7 @@ def test_custom_host_component_mounts_and_updates() -> None:
         seen.append(props)
         return Node("Chart", props)
 
-    registerHostComponent("Chart", chartFactory)
+    registerHostComponent("Chart", chartFactory)  # type: ignore[arg-type]
     try:
         root, container = makeRoot()
         root.render(el("Chart", value=1, label="visits"))

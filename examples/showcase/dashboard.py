@@ -209,7 +209,7 @@ def Sidebar(activePage, onNavigate):
                 "borderColor": SIDEBAR_BORDER,
                 "paddingVertical": 14,
                 "flexShrink": 0,
-                "height":100,
+                "height": "100%",
             }}
         >
             <View

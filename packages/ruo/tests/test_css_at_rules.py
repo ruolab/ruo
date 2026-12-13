@@ -275,6 +275,55 @@ def test_position_try_fallback_keeps_an_absolute_box_inside() -> None:
     assert popover.frame.y == 80
 
 
+def test_font_feature_values_resolve_into_alternates() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @font-feature-values "My Font" {
+            @styleset { nice-style: 12; }
+            @swash { fancy: 1; }
+        }
+        .card {
+            font-family: "My Font";
+            font-variant-alternates: styleset(nice-style) swash(fancy);
+        }
+        """
+    )
+    assert sheet.fontFeatureValues["my font"]["styleset"]["nice-style"] == "12"
+    root, container = makeRoot(sheet)
+    root.render(View(className="card"))
+    node = container.children[0]
+    assert isinstance(node, Node)
+    settings = node.props["style"].fontFeatureSettings
+    assert '"ss12" 1' in settings
+    assert '"swsh" 1' in settings
+
+
+def test_position_try_order_picks_the_widest_fitting_fallback() -> None:
+    sheet = stylesheetFromCss(
+        """
+        @position-try --narrow { top: 0; width: 10px; }
+        @position-try --wide { top: 0; width: 90px; }
+        .popover {
+            position: absolute;
+            top: 90px;
+            left: 0;
+            width: 50px;
+            height: 20px;
+            position-try-fallbacks: --narrow, --wide;
+            position-try-order: most-width;
+        }
+        """
+    )
+    root, container = makeRoot(sheet)
+    root.render(View(style=Style(width=100, height=100), children=[View(className="popover")]))
+    outer = container.children[0]
+    assert isinstance(outer, Node)
+    popover = outer.children[0]
+    assert isinstance(popover, Node)
+    assert popover.frame is not None
+    assert popover.frame.width == 90
+
+
 def test_first_line_and_first_letter_styles_are_exposed() -> None:
     sheet = stylesheetFromCss(
         """

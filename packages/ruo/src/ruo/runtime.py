@@ -2061,6 +2061,23 @@ def _matchNodeForElement(
     classes = frozenset(str(className or "").split())
     rawId = props.get("id")
     elementId = rawId if isinstance(rawId, str) else None
+    inputValid: bool | None = None
+    if kind == "Input":
+        from ruo.validation import validateValue
+
+        value = props.get("value")
+        if isinstance(value, str) or props.get("required"):
+            inputValid = validateValue(
+                str(props.get("type") or "text"),
+                str(value or ""),
+                required=bool(props.get("required")),
+                pattern=props.get("pattern") if isinstance(props.get("pattern"), str) else None,
+                minimum=props.get("min"),
+                maximum=props.get("max"),
+                step=props.get("step"),
+                minLength=props.get("minLength"),
+                maxLength=props.get("maxLength"),
+            )
     attributes = (
         {name: value for name, value in props.items() if name != "key"} if withAttributes else {}
     )
@@ -2108,7 +2125,15 @@ def _matchNodeForElement(
         disabled=bool(props.get("disabled")) or "disabled" in pseudo,
         required=bool(props.get("required")) or "required" in pseudo,
         readOnly=bool(props.get("readOnly") or props.get("read-only")) or "read-only" in pseudo,
-        valid=False if props.get("invalid") else True if props.get("valid") else None,
+        valid=(
+            inputValid
+            if inputValid is not None
+            else False
+            if props.get("invalid")
+            else True
+            if props.get("valid")
+            else None
+        ),
         placeholderShown=bool(props.get("placeholderShown") or props.get("placeholder-shown")),
         lang=str(props["lang"]) if props.get("lang") is not None else None,
         direction=str(props["dir"]) if props.get("dir") is not None else None,

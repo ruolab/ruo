@@ -99,6 +99,7 @@ STYLE_ALIASES = {
     "font-weight": "fontWeight",
     "font-family": "fontFamily",
     "line-height": "lineHeight",
+    "list-style": "listStyle",
     "text-align": "textAlign",
     "text-indent": "textIndent",
     "text-shadow": "textShadow",
@@ -246,6 +247,7 @@ _SHORTHAND_INPUT_KEYS = {
     "borderRightRadius",
     "borderBottomRadius",
     "borderLeftRadius",
+    "font",
 }
 _STYLE_INPUT_KEYS = frozenset(STYLE_ALIASES) | STYLE_FIELDS | _SHORTHAND_INPUT_KEYS
 
@@ -377,6 +379,85 @@ def _splitValues(value: str) -> list[str]:
     if current:
         parts.append(current)
     return parts
+
+
+_FONT_STYLES = {"italic", "oblique"}
+_FONT_WEIGHTS = {"bold", "bolder", "lighter", *(str(weight) for weight in range(100, 1000, 100))}
+_FONT_VARIANTS = {"small-caps"}
+_FONT_STRETCHES = {
+    "condensed",
+    "expanded",
+    "extra-condensed",
+    "extra-expanded",
+    "semi-condensed",
+    "semi-expanded",
+    "ultra-condensed",
+    "ultra-expanded",
+}
+
+
+def _expandFont(parts: list[str]) -> dict[str, str]:
+    """Expand the CSS ``font`` shorthand into its longhand fields."""
+    result: dict[str, str] = {}
+    index = 0
+    while index < len(parts) - 1:
+        token = parts[index].lower()
+        if token in _FONT_STYLES:
+            result.setdefault("fontStyle", token)
+        elif token in _FONT_WEIGHTS:
+            result.setdefault("fontWeight", token)
+        elif token in _FONT_VARIANTS:
+            result.setdefault("fontVariant", token)
+        elif token in _FONT_STRETCHES:
+            result.setdefault("fontStretch", token)
+        elif token != "normal":
+            break
+        index += 1
+    if index >= len(parts) - 1:
+        return {}
+    size = parts[index]
+    index += 1
+    if "/" in size:
+        size, _, lineHeight = size.partition("/")
+        result["fontSize"] = size
+        if lineHeight:
+            result["lineHeight"] = lineHeight
+    else:
+        result["fontSize"] = size
+        if index < len(parts) and parts[index] == "/":
+            index += 1
+            if index < len(parts):
+                result["lineHeight"] = parts[index]
+                index += 1
+        elif index < len(parts) and parts[index].startswith("/"):
+            result["lineHeight"] = parts[index][1:]
+            index += 1
+    family = " ".join(parts[index:]).strip()
+    if not family:
+        return {}
+    result["fontFamily"] = family
+    return result
+
+
+def _expandListStyle(parts: list[str]) -> dict[str, str]:
+    """Expand the CSS ``list-style`` shorthand into its longhand fields."""
+    result: dict[str, str] = {}
+    noneCount = 0
+    for part in parts:
+        lower = part.lower()
+        if lower in {"inside", "outside"}:
+            result.setdefault("listStylePosition", lower)
+        elif lower.startswith(("url(", "image(")):
+            result.setdefault("listStyleImage", part)
+        elif lower == "none":
+            noneCount += 1
+            if noneCount == 1:
+                result.setdefault("listStyleType", "none")
+            else:
+                result.setdefault("listStyleImage", "none")
+        else:
+            result.setdefault("listStyleType", part)
+    return result
 
 
 def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -520,6 +601,14 @@ def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
                 if logicalName in expanded:
                     expanded.setdefault(f"{prefix}{side}", expanded.pop(logicalName))
 
+    font = expanded.pop("font", None)
+    if isinstance(font, str):
+        expanded.update(_expandFont(_splitValues(font)))
+
+    listStyle = expanded.pop("listStyle", None)
+    if isinstance(listStyle, str):
+        expanded.update(_expandListStyle(_splitValues(listStyle)))
+
     direction = expanded.get("direction")
     if isinstance(direction, str) and direction.strip().lower() == "rtl":
         for first, second in _DIRECTION_PAIRS:
@@ -556,6 +645,15 @@ def _normalizeValue(name: str, value: Any) -> Any:
     text = value.strip().lower()
     if text.endswith("px"):
         text = text[:-2]
+    if name == "aspectRatio":
+        if text == "auto":
+            return None
+        if "/" in text:
+            width, _, height = text.partition("/")
+            try:
+                return float(width) / float(height)
+            except (ValueError, ZeroDivisionError):
+                return value
     try:
         number = float(text)
     except ValueError:
@@ -1821,7 +1919,7 @@ def _isSupportedProperty(name: str) -> bool:
         name in STYLE_FIELDS
         or name in STYLE_ALIASES
         or name in _SHORTHAND_FIELDS
-        or name == "border"
+        or name in _SHORTHAND_INPUT_KEYS
     )
 
 

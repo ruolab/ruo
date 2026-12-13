@@ -432,6 +432,21 @@ def test_raw_text_frame_is_inset_by_the_parent_padding() -> None:
     assert text.frame.width == 64
 
 
+def test_aspect_ratio_ratio_string_sizes_the_other_axis() -> None:
+    from ruo.css import styleFromMapping
+
+    style = styleFromMapping({"style": {"width": "160px", "aspect-ratio": "16 / 9"}})
+    assert style is not None
+    root, container = makeRoot()
+    root.render(View(style=Style(alignItems="flex-start"), children=[View(style=style)]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    box = page.children[0]
+    assert isinstance(box, Node)
+    assert box.frame == Frame(0, 0, 160, 90)
+
+
 def test_text_input_has_an_intrinsic_height() -> None:
     root, container = makeRoot()
     root.render(View(children=[Input()]))

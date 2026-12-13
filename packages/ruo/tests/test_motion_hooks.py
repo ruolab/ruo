@@ -7,6 +7,8 @@ from ruo import (
     Element,
     LazyMotion,
     MotionValue,
+    Root,
+    Style,
     Text,
     View,
     component,
@@ -15,6 +17,7 @@ from ruo import (
     useSpring,
     useTransform,
 )
+from ruo.layout import Size
 from ruo_test import HeadlessBackend, Node
 
 
@@ -126,3 +129,26 @@ def test_use_scroll_tracks_root_scroll() -> None:
 def test_lazy_motion_wrapper_returns_children() -> None:
     child = Text(children=["x"])
     assert LazyMotion(children=[child]) == [child]
+
+
+class LayoutBackend(HeadlessBackend):
+    """Headless backend recording FLIP layout animations."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.layoutCalls: list[tuple[object, object]] = []
+
+    def animateLayout(self, node: object, previous: object, current: object) -> None:
+        self.layoutCalls.append((previous, current))
+
+
+def test_layout_prop_flip_animates_frame_changes() -> None:
+    backend = LayoutBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(100, 100))
+    root.render(View(style=Style(width=10, height=10), layout=True))
+    root.render(View(style=Style(width=20, height=10), layout=True))
+    assert backend.layoutCalls
+    previous, current = backend.layoutCalls[-1]
+    assert previous.width == 10  # type: ignore[attr-defined]
+    assert current.width == 20  # type: ignore[attr-defined]

@@ -89,7 +89,9 @@ class HeadlessBackend:
         factory = hostFactory(kind)
         if factory is not None:
             # A plugin provides the node for a kind this backend lacks.
-            return factory(dict(props))
+            from typing import cast
+
+            return cast(Node, factory(dict(props)))
         node = Node(kind, dict(props))
         self._index()[id(node)] = node
         return node

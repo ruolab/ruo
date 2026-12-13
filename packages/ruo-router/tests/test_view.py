@@ -14,7 +14,7 @@ HOME = """
 from ruo import Text, component
 
 
-def Screen(params, router):
+def Screen(params):
     return Text(children=["home"])
 """
 
@@ -22,7 +22,7 @@ ABOUT = """
 from ruo import Text, component
 
 
-def Screen(params, router):
+def Screen(params):
     return Text(children=["about"])
 """
 
@@ -30,7 +30,7 @@ POST = """
 from ruo import Text, component
 
 
-def Screen(params, router):
+def Screen(params):
     return Text(children=[f"post {params['id']}"])
 """
 
@@ -38,7 +38,7 @@ LAYOUT = """
 from ruo import View, component
 
 
-def Layout(children, router):
+def Layout(children):
     return View(children=children)
 """
 
@@ -109,7 +109,7 @@ def test_parallel_named_slots_render_in_shared_layout(tmp_path: Path) -> None:
 from ruo import Text, View
 
 
-def Layout(children, router, team=None, analytics=None):
+def Layout(children, team=None, analytics=None):
     return View(
         children=[
             children[0],
@@ -122,28 +122,28 @@ def Layout(children, router, team=None, analytics=None):
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["home"])
 """,
         "members/[id].py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["page " + params["id"]])
 """,
         "@team/members/[id].py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["team " + params["id"]])
 """,
         "@analytics/members/[id].py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["analytics " + params["id"]])
 """,
     }
@@ -174,28 +174,28 @@ def test_parallel_slot_can_have_its_own_layout(tmp_path: Path) -> None:
 from ruo import View
 
 
-def Layout(children, router, team=None):
+def Layout(children, team=None):
     return View(children=[children[0], team or View(children=[])])
 """,
         "index.py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["home"])
 """,
         "@team/layout.py": """
 from ruo import Text, View
 
 
-def Layout(children, router):
+def Layout(children):
     return View(children=[Text(children=["team layout"]), children[0]])
 """,
         "@team/index.py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["team home"])
 """,
     }
@@ -222,28 +222,28 @@ def test_parallel_slot_default_is_used_when_no_slot_route_matches(tmp_path: Path
 from ruo import Text, View
 
 
-def Layout(children, router, team=None):
+def Layout(children, team=None):
     return View(children=[children[0], team or Text(children=["no team"])])
 """,
         "index.py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["home"])
 """,
         "about.py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["about"])
 """,
         "@team/default.py": """
 from ruo import Text
 
 
-def Screen(router, params):
+def Screen(params):
     return Text(children=["team default"])
 """,
     }
@@ -274,7 +274,7 @@ def test_not_found_screen_is_rendered(tmp_path: Path) -> None:
 from ruo import Text
 
 
-def NotFound(params, router):
+def NotFound(params):
     return Text(children=["404 page"])
 """
     )

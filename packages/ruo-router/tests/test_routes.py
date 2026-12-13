@@ -16,22 +16,26 @@ from ruo_router.routes import (
 )
 
 SCREEN = """
-from ruo import Text, component
+from ruo import Text
+from ruo_router import screen
 
 
-def Screen(params, router):
+@screen
+def Screen(params):
     return Text(children=["screen"])
 """
 
 LAYOUT = """
-from ruo import View, component
+from ruo import View
+from ruo_router import layout
 
 
 def Header():
     return None
 
 
-def Layout(children, router):
+@layout
+def Layout(children):
     return View(children=children)
 
 
@@ -104,22 +108,22 @@ def test_route_file_can_contain_multiple_components(tmp_path: Path) -> None:
     assert name == "Screen"
 
 
-def test_default_component_is_used_when_preferred_name_is_absent(tmp_path: Path) -> None:
+def test_marked_component_wins_over_helpers(tmp_path: Path) -> None:
     app = writeApp(
         tmp_path,
         {
             "index.py": (
-                "def default(router, params):\n"
-                "    return None\n\n\n"
-                "def Header():\n"
-                "    return None\n"
+                "from ruo_router import screen\n\n\n"
+                "def Header():\n    return None\n\n\n"
+                "@screen\n"
+                "def Entry(params):\n    return None\n"
             ),
         },
     )
     routes = scanRoutes(app)
     screen = routes[0].component
     name = getattr(getattr(screen, "fn", screen), "__name__", "")
-    assert name == "default"
+    assert name == "Entry"
 
 
 def test_dynamic_segment_wins_over_catch_all(tmp_path: Path) -> None:
@@ -205,10 +209,27 @@ def test_missing_directory() -> None:
         scanRoutes("does-not-exist")
 
 
-def test_route_file_must_define_a_screen(tmp_path: Path) -> None:
+def test_route_file_must_define_a_component(tmp_path: Path) -> None:
     app = writeApp(tmp_path, {"index.py": "value = 1"})
-    with pytest.raises(ValueError, match="Screen"):
+    with pytest.raises(ValueError, match="component"):
         scanRoutes(app)
+
+
+def test_route_component_name_is_free(tmp_path: Path) -> None:
+    app = writeApp(
+        tmp_path,
+        {
+            "index.py": """
+from ruo import Text
+
+
+def Whatever():
+    return Text(children=["any name"])
+"""
+        },
+    )
+    routes = scanRoutes(app)
+    assert len(routes) == 1
 
 
 def test_jsx_route_files(tmp_path: Path) -> None:

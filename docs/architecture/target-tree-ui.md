@@ -52,7 +52,7 @@ ruo/
 │   └── project.py               # projection
 ├── components/                  # composants fournis
 │   ├── __init__.py
-│   ├── host.py                  # View, Text, TextInput, Input, Image, Button
+│   ├── host.py                  # View, Text, Input, Input, Image, Button
 │   ├── forms.py                 # Form, FormState, Label
 │   ├── dialog.py                # Dialog, Sheet
 │   ├── controls/
@@ -66,7 +66,7 @@ ruo/
 ├── devtools/                    # CLI et scaffolding
 │   ├── __init__.py
 │   ├── cli.py                   # `ruo`
-│   ├── create.py                # `ruo create`
+│   ├── create.py                # `ruo new` / `ruo init`
 │   ├── start.py                 # `ruo start`
 │   └── registry.py              # `ruo add/remove/docs`
 └── registry_templates/          # templates shadcn-style (non-Python)

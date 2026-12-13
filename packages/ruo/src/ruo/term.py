@@ -20,7 +20,8 @@ _FIXES = (
     ),
     (
         "hooks can only be called inside a component",
-        "Call hooks from a component rendered by Ruo (or el(Component)), not from a plain function.",
+        "Call hooks from a component rendered by Ruo (or el(Component)), "
+        "not from a plain function.",
     ),
     (
         "invalid syntax",
