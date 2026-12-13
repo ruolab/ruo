@@ -1509,9 +1509,17 @@ def _make_view_class() -> Any:
         onResize: Any = None
 
         def do_get_first_accessible_child(self) -> Any:
-            # The accessible mirror of the focused node (a real GTK widget,
-            # the only kind AT-SPI can traverse from Python).
-            return getattr(self, "_ruoAccessibleChild", None)
+            # A hidden box mirroring the semantic tree: real GTK widgets are
+            # the only accessible children AT-SPI can traverse from Python.
+            node = getattr(self, "node", None)
+            if node is None:
+                return None
+            mirror = getattr(self, "_ruoAccessibleMirror", None)
+            if mirror is None or getattr(self, "_ruoAccessibleSource", None) is not node:
+                mirror = _accessibleMirror(node)
+                self._ruoAccessibleMirror = mirror
+                self._ruoAccessibleSource = node
+            return mirror
 
         def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
             Gtk.Widget.do_size_allocate(self, width, height, baseline)
@@ -1882,6 +1890,27 @@ def _link(url: str) -> str:
     if "NO_COLOR" in os.environ:
         return url
     return f"\x1b[4;36m{url}\x1b[0m"
+
+
+def _accessibleMirror(node: Any) -> Any:
+    """A hidden GTK box with one role-mirroring widget per semantic node."""
+    from gi.repository import Gtk
+
+    from ruo.a11y import semanticsOf
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+
+    def walk(item: Any) -> None:
+        semantics = semanticsOf(item.kind, item.props, getattr(item, "children", ()))
+        if semantics is not None:
+            text = semantics.label or semantics.value or ""
+            box.append(_accessibleWidget(semantics.role, text))
+        for child in getattr(item, "children", ()) or ():
+            if hasattr(child, "kind"):
+                walk(child)
+
+    walk(node)
+    return box
 
 
 def _accessibleWidget(role: str, text: str) -> Any:
@@ -2737,9 +2766,8 @@ def run(
         def announce(target: Any) -> None:
             """Expose the focused node to ATK (screen readers read it).
 
-            The node becomes a real GTK widget child (label, button, entry),
-            the accessible mirror AT-SPI can traverse, and the view's own label
-            summarizes it.
+            The view's own accessible label summarizes the node; the full
+            semantic tree is mirrored by the accessible children.
             """
             from ruo.a11y import semanticsOf
 
@@ -2757,22 +2785,6 @@ def run(
                 [Gtk.AccessibleProperty.LABEL],
                 [" : ".join(parts)],
             )
-            role = semantics.role if semantics is not None else "text"
-            text = label or ""
-            if semantics is not None and semantics.value:
-                text = f"{text} {semantics.value}".strip()
-            child = getattr(view, "_ruoAccessibleChild", None)
-            expected = _accessibleWidget(role, text)
-            if child is None or type(child) is not type(expected):
-                view._ruoAccessibleChild = expected
-            else:
-                expected = child
-                if isinstance(expected, Gtk.Label):
-                    expected.set_text(text)
-                elif isinstance(expected, Gtk.Button):
-                    expected.set_label(text)
-                else:
-                    expected.set_text(text)
 
         def nodePath(item: Any) -> list[str]:
             """Target-first path of a node, as the runtime dispatch expects."""
