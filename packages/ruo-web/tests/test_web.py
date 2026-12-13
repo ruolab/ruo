@@ -57,6 +57,50 @@ def test_backend_press_and_change_dispatch_handlers() -> None:
     assert not backend.press(field.id)
 
 
+def test_serialize_lists_pointer_mouse_and_wheel_events() -> None:
+    backend = WebBackend()
+    node = backend.createInstance(
+        "View",
+        {
+            "onPointerDown": lambda event: None,
+            "onPointerDownCapture": lambda event: None,
+            "onWheel": lambda event: None,
+        },
+    )
+
+    tree = serialize(node)
+
+    assert tree["events"] == ["pointerdown", "wheel"]
+
+
+def test_pointer_mouse_and_wheel_payloads_dispatch_locally() -> None:
+    from ruo_web.server import WebApp
+
+    seen: list[tuple[str, float, float, float, float]] = []
+    webApp = WebApp(
+        View(
+            onPointerDown=lambda event: seen.append((event.type, event.x, event.y, 0, 0)),
+            onMouseDown=lambda event: seen.append((event.type, event.x, event.y, 0, 0)),
+            onWheel=lambda event: seen.append(
+                (event.type, event.x, event.y, event.delta_x, event.delta_y)
+            ),
+        )
+    )
+    webApp.render()
+    node = _find(webApp.currentTree(), lambda item: "events" in item)
+    assert node
+    base = {"id": node["id"], "path": [node["id"]]}
+
+    webApp.handleEvent({**base, "type": "pointerdown", "x": 5, "y": 7})
+    webApp.handleEvent({**base, "type": "wheel", "x": 1, "y": 2, "deltaX": 1.5, "deltaY": -2})
+
+    assert seen == [
+        ("pointerdown", 5, 7, 0, 0),
+        ("mousedown", 5, 7, 0, 0),
+        ("wheel", 1, 2, 1.5, -2),
+    ]
+
+
 def _readEvent(stream: Any) -> dict[str, Any]:
     """Next SSE event payload, skipping the blank separator lines."""
     while True:
@@ -241,3 +285,24 @@ def test_public_files_are_served_by_name_or_under_public(tmp_path: Path) -> None
     assert _publicFile(public, "/../secret.txt") is None
     assert _publicFile(public, "/missing.svg") is None
     assert _publicFile(None, "/logo.svg") is None
+
+
+def test_class_name_nodes_inline_only_their_own_style() -> None:
+    backend = WebBackend()
+    node = backend.createInstance(
+        "View",
+        {
+            "className": "card",
+            # The resolved cascade stays out of the inline style: the browser
+            # applies the class CSS itself.
+            "style": Style(padding=4, backgroundColor="#FFF"),
+            "_inline": Style(padding=4),
+        },
+    )
+    tree = serialize(node)
+    assert tree["className"] == "card"
+    assert tree["css"] == {"padding": "4px"}
+
+    plain = serialize(backend.createInstance("View", {"className": "card"}))
+    assert plain["className"] == "card"
+    assert "css" not in plain
