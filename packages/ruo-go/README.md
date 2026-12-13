@@ -14,19 +14,22 @@ tool-independent part:
 - `MobileHost`: the contract a native shell implements;
 - `RuoGoApp`: resolves the address and hands it to the host.
 
-## Native host plan
+## Native host
 
-A native shell embeds Python and a web view:
+The iOS shell lives in `ios/`: a SwiftUI app with a `WKWebView`, built with
+[xtool](https://github.com/xtool-org/xtool) on Linux (`xtool dev build`).
+It shows the Ruo app served by `ruo start`; the address is entered in the app
+and kept across launches.
 
 | Platform | Python | UI |
 | --- | --- | --- |
-| Android | Chaquopy (or BeeWare's `briefcase`) | Android WebView |
-| iOS | BeeWare `Python-Apple-support` | `WKWebView` |
+| iOS | none needed (the web view runs the app) | `WKWebView` (`ios/`) |
+| Android | planned | Android WebView |
 | Desktop fallback | the system Python | `ruo-web` in the browser |
 
 The host implements `MobileHost.openUrl` with its web view, and keeps the
 `ruo-web` server reachable (same network as the dev machine). Deep links
-(`ruo://` intent / URL scheme) feed `RuoGoApp.connect`.
+(`ruo://` URL scheme) feed `RuoGoApp.connect`.
 
 ## Develop
 
