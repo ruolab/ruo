@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
     Environment,
@@ -745,3 +747,18 @@ def test_escaped_class_names_resolve() -> None:
     sheet = stylesheetFromCss(".h-1\\.5 { height: 6px; }\n.w-1\\/2 { width: 50%; }")
     assert resolveStyleSheet(sheet, "h-1.5").height == "6px"
     assert resolveStyleSheet(sheet, "w-1/2").width == "50%"
+
+
+def test_tailwind_import_expands_the_utilities() -> None:
+    pytest.importorskip("ruo_tailwindcss")
+    sheet = stylesheetFromCss('@import "tailwindcss";\n.card { padding: 8px; }')
+
+    assert "tailwindcss" in sheet.imports
+    flex = next(rule for rule in sheet.rules if "flex" in rule.selector.classes)
+    assert flex.declarations == {"display": "flex"}
+    assert any("card" in rule.selector.classes for rule in sheet.rules)
+
+
+def test_unknown_css_module_import_is_ignored() -> None:
+    sheet = stylesheetFromCss('@import "not-a-css-module";\n.card { padding: 8px; }')
+    assert len(sheet.rules) == 1
