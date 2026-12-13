@@ -96,7 +96,9 @@ class WebApp:
                 # next successful rebuild replaces it.
                 details = traceback.format_exc()
                 message = details.strip().splitlines()[-1]
-                print(details, file=sys.stderr, flush=True)
+                from ruo.term import printError
+
+                printError(message, details)
                 from ruo.inspector import ErrorOverlay
 
                 root.render(ErrorOverlay(message, details))
@@ -176,6 +178,18 @@ _HTML = """<!doctype html>
     border: none; outline: none; background: transparent; text-decoration: none;
   }
   input::placeholder { color: inherit; opacity: 0.6; }
+  /* The error overlay is a sheet on phones and a dialog on wide screens. */
+  @media (min-width: 680px) {
+    [data-ruo="error-overlay"] {
+      justify-content: center !important;
+      padding: 24px !important;
+    }
+    [data-ruo="error-sheet"] {
+      border-radius: 16px !important;
+      max-width: 640px !important;
+      max-height: 85% !important;
+    }
+  }
 </style>
 </head>
 <body>
@@ -217,6 +231,7 @@ function renderNode(node) {
   }
   if (node.css) el.setAttribute("style", css(node.css));
   if (node.kind === "Text") el.dataset.ruoText = "";
+  if (node.role) el.dataset.ruo = node.role;
   if (node.press) {
     // One delegated listener on <body> handles every press.
     el.dataset.ruoPress = "";
@@ -244,6 +259,7 @@ function applyToBody(node, baseCss) {
   // The app root is <body> itself (body.app), not a child div.
   const merged = { ...(baseCss || {}), ...(node.css || {}) };
   document.body.setAttribute("style", css(merged));
+  if (node.role) document.body.dataset.ruo = node.role;
   if (node.press) {
     document.body.dataset.ruoPress = "";
     document.body.dataset.ruoId = node.id;
