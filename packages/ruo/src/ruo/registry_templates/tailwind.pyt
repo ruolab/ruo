@@ -227,45 +227,57 @@ def _colorUtilities() -> list[str]:
     return rules
 
 
+#: Extra utilities: class name -> CSS body. Add a line here when a template
+#: needs a utility that the core subset does not generate.
+_EXTRA_UTILITIES: dict[str, str] = {
+    "inline-flex": "display: inline-flex;",
+    "inline-block": "display: inline-block;",
+    "outline-none": "outline: none;",
+    "top-full": "top: 100%;",
+    "bottom-full": "bottom: 100%;",
+    "left-full": "left: 100%;",
+    "right-full": "right: 100%;",
+    "z-10": "z-index: 10;",
+    "z-20": "z-index: 20;",
+    "z-30": "z-index: 30;",
+    "z-40": "z-index: 40;",
+    "z-50": "z-index: 50;",
+    "border-dashed": "border-style: dashed;",
+    "border-solid": "border-style: solid;",
+    "object-cover": "object-fit: cover;",
+    "object-contain": "object-fit: contain;",
+    "rounded-t-sm": "border-top-left-radius: 6px; border-top-right-radius: 6px;",
+    "rounded-t-md": "border-top-left-radius: 8px; border-top-right-radius: 8px;",
+    "rounded-t-lg": "border-top-left-radius: 10px; border-top-right-radius: 10px;",
+    "rounded-t-xl": "border-top-left-radius: 14px; border-top-right-radius: 14px;",
+    "rounded-b-md": "border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;",
+    "underline-offset-4": "text-underline-offset: 4px;",
+    "opacity-40": "opacity: 0.4;",
+    "opacity-60": "opacity: 0.6;",
+}
+
+#: State variants as raw escaped selectors. The class token must stay identical
+#: to what templates write in ``className`` (``hover:bg-primary/90``).
+_STATE_VARIANTS: tuple[str, ...] = (
+    ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
+    ".hover\\:underline:hover { text-decoration-line: underline; }",
+    ".hover\\:bg-primary\\/90:hover { background-color: color-mix(in srgb, var(--primary) 90%, transparent); }",
+    ".hover\\:bg-destructive\\/90:hover { background-color: color-mix(in srgb, var(--destructive) 90%, transparent); }",
+    ".hover\\:bg-secondary\\/80:hover { background-color: color-mix(in srgb, var(--secondary) 80%, transparent); }",
+    ".hover\\:bg-accent:hover { background-color: var(--accent); }",
+    ".hover\\:text-accent-foreground:hover { color: var(--accent-foreground); }",
+    ".focus-visible\\:border-ring:focus-visible { border-color: var(--ring); }",
+    ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
+    ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
+    ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
+)
+
+
 def _extraUtilities() -> list[str]:
     """Utilities used by the ELUI registry that the core subset lacked."""
-    return [
-        _cls("inline-flex", "display: inline-flex;"),
-        _cls("inline-block", "display: inline-block;"),
-        _cls("top-full", "top: 100%;"),
-        _cls("bottom-full", "bottom: 100%;"),
-        _cls("left-full", "left: 100%;"),
-        _cls("right-full", "right: 100%;"),
-        _cls("z-10", "z-index: 10;"),
-        _cls("z-20", "z-index: 20;"),
-        _cls("z-30", "z-index: 30;"),
-        _cls("z-40", "z-index: 40;"),
-        _cls("z-50", "z-index: 50;"),
-        _cls("border-dashed", "border-style: dashed;"),
-        _cls("border-solid", "border-style: solid;"),
-        _cls("object-cover", "object-fit: cover;"),
-        _cls("object-contain", "object-fit: contain;"),
-        _cls("rounded-t-sm", "border-top-left-radius: 6px; border-top-right-radius: 6px;"),
-        _cls("rounded-t-md", "border-top-left-radius: 8px; border-top-right-radius: 8px;"),
-        _cls("rounded-t-lg", "border-top-left-radius: 10px; border-top-right-radius: 10px;"),
-        _cls("rounded-t-xl", "border-top-left-radius: 14px; border-top-right-radius: 14px;"),
-        _cls("rounded-b-md", "border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;"),
-        _cls("underline-offset-4", "text-underline-offset: 4px;"),
-        _cls("opacity-40", "opacity: 0.4;"),
-        _cls("opacity-60", "opacity: 0.6;"),
-        ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
-        # shadcn-style state variants.
-        ".hover\\:underline:hover { text-decoration-line: underline; }",
-        ".hover\\:bg-primary\\/90:hover { background-color: color-mix(in srgb, var(--primary) 90%, transparent); }",
-        ".hover\\:bg-destructive\\/90:hover { background-color: color-mix(in srgb, var(--destructive) 90%, transparent); }",
-        ".hover\\:bg-secondary\\/80:hover { background-color: color-mix(in srgb, var(--secondary) 80%, transparent); }",
-        ".hover\\:bg-accent:hover { background-color: var(--accent); }",
-        ".hover\\:text-accent-foreground:hover { color: var(--accent-foreground); }",
-        ".focus-visible\\:border-ring:focus-visible { border-color: var(--ring); }",
-        ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
-        ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
-        ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
-    ]
+    rules = [_cls(name, body) for name, body in _EXTRA_UTILITIES.items()]
+    rules.extend(_STATE_VARIANTS)
+    return rules
 
 
 def tailwindCss() -> str:
