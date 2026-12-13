@@ -51,7 +51,16 @@ FIT_CONTENT = _ContentSize("fit-content")
 Length = float | Percent | _Auto | _ContentSize
 LengthInput = Length | str | int | None
 
-Display = Literal["flex", "block", "grid", "none"]
+Display = Literal[
+    "flex",
+    "block",
+    "grid",
+    "none",
+    "inline",
+    "inline-block",
+    "inline-flex",
+    "inline-grid",
+]
 Position = Literal["relative", "static", "absolute", "fixed", "sticky"]
 FlexDirection = Literal["row", "column", "row-reverse", "column-reverse"]
 Justify = Literal[
@@ -217,6 +226,15 @@ class Style:
     scrollbarRadius: LengthInput = None
     scrollbarGutter: str | None = None
     clipPath: str | None = None
+    maskImage: str | None = None
+    maskSize: str | None = None
+    maskPosition: str | None = None
+    maskRepeat: str | None = None
+    maskComposite: str | None = None
+    maskMode: str | None = None
+    maskOrigin: str | None = None
+    maskClip: str | None = None
+    maskType: str | None = None
     scrollSnapType: str | None = None
     scrollSnapAlign: str | None = None
     zIndex: int | None = None
@@ -225,6 +243,14 @@ class Style:
     userSelect: Literal["auto", "none", "text", "all", "contain"] | None = None
     visibility: Literal["visible", "hidden", "collapse"] | None = None
     fontFamily: str | None = None
+    fontStyle: Literal["normal", "italic", "oblique"] | str | None = None
+    fontVariant: str | None = None
+    fontStretch: str | int | None = None
+    fontKerning: str | None = None
+    fontFeatureSettings: str | None = None
+    fontVariantAlternates: str | None = None
+    fontVariationSettings: str | None = None
+    wordSpacing: LengthInput = None
     fontSize: float | None = None
     fontWeight: int | str | None = None
     lineHeight: float | int | str | None = None
@@ -237,8 +263,10 @@ class Style:
     textDecorationLine: str | None = None
     textDecorationColor: str | None = None
     textDecorationStyle: str | None = None
+    textUnderlineOffset: LengthInput = None
     textTransform: Literal["none", "uppercase", "lowercase", "capitalize"] | None = None
     whiteSpace: str | None = None
+    textWrap: str | None = None
     wordBreak: str | None = None
     overflowWrap: str | None = None
     textOverflow: Literal["clip", "ellipsis"] | str | None = None
@@ -452,6 +480,7 @@ class StyleSheet:
     scrollTimelines: Mapping[str, Any] = field(default_factory=dict)
     viewTimelines: Mapping[str, Any] = field(default_factory=dict)
     positionTries: Mapping[str, Any] = field(default_factory=dict)
+    fontFeatureValues: Mapping[str, Any] = field(default_factory=dict)
 
     def resolve(self, className: str | None) -> Style:
         """Merge the classes of *className* in order."""

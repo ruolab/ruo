@@ -102,6 +102,7 @@ STYLE_ALIASES = {
     "text-decoration-line": "textDecorationLine",
     "text-decoration-color": "textDecorationColor",
     "text-decoration-style": "textDecorationStyle",
+    "text-underline-offset": "textUnderlineOffset",
     "text-transform": "textTransform",
     "white-space": "whiteSpace",
     "word-break": "wordBreak",
