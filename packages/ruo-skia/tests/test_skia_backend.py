@@ -40,6 +40,7 @@ from ruo_skia import (
     _parseTransforms,
     _resolveTransforms,
     _scrollbar,
+    _skiaBlendMode,
     _snapOffset,
     _snapTargets,
     _stickyOffset,
@@ -50,12 +51,16 @@ from ruo_skia import (
     _topScope,
     _transformMatrix,
     _transformOrigin,
+    _transitionDelay,
     _transitionDuration,
+    _transitionEasing,
+    _underlineOffset,
 )
 from ruo_skia.gsk import (
     _KEY_BACKSPACE,
     _KEY_LEFT,
     Painter,
+    _accessibleWidget,
     _borderEdges,
     _byteToChar,
     _charToByte,
@@ -73,6 +78,7 @@ from ruo_skia.gsk import (
     _inputDisplayText,
     _inputMultiline,
     _inputType,
+    _make_view_class,
     _pangoAlignment,
     _pangoMeasurer,
     _pangoWrapMode,
@@ -223,6 +229,32 @@ def test_transition_animates_and_finishes() -> None:
 
     backend.advanceAnimations(time.monotonic() + 1.0)
     assert not backend.hasAnimations()
+    assert backend._style(node).backgroundColor == "#FFFFFF"
+
+
+def test_transition_delay_holds_the_from_value_then_finishes() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance(
+        "View",
+        {"style": Style(backgroundColor="#000000", transitionDuration=100, transitionDelay=100)},
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(
+        node,
+        {"style": Style(backgroundColor="#FFFFFF", transitionDuration=100, transitionDelay=100)},
+        node.props,
+    )
+    animation = backend._animations[id(node)]["backgroundColor"]
+
+    backend.advanceAnimations(animation.start + 0.05)
+    assert backend._style(node).backgroundColor == "#000000"
+
+    backend.advanceAnimations(animation.start + 0.15)
+    color = backend._style(node).backgroundColor
+    assert color not in ("#000000", "#FFFFFF")
+
+    backend.advanceAnimations(animation.start + 0.25)
     assert backend._style(node).backgroundColor == "#FFFFFF"
 
 
@@ -963,6 +995,13 @@ def test_object_fit_rect() -> None:
     assert _objectFitRect(frame, 80, 40, "scale-down") == Frame(10, 5, 80, 40)
 
 
+def test_underline_offset() -> None:
+    assert _underlineOffset(Style()) == 0.0
+    assert _underlineOffset(Style(textUnderlineOffset="auto")) == 0.0
+    assert _underlineOffset(Style(textUnderlineOffset="4px")) == 4.0
+    assert _underlineOffset(Style(textUnderlineOffset=2)) == 2.0
+
+
 def test_outline_parts() -> None:
     assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0, "solid")
     assert _outlineParts(Style(outline="1px dashed blue")) == (1.0, "blue", 0.0, "dashed")
@@ -1143,6 +1182,49 @@ def test_render_svg_keeps_inline_svg_icons_vector() -> None:
     assert 'stroke-width="1.8"' in output
     assert "<path" in output
     assert 'id="img_0"' in output
+
+
+def test_mix_blend_mode_mapping() -> None:
+    import skia
+
+    assert _skiaBlendMode("multiply") == skia.BlendMode.kMultiply
+    assert _skiaBlendMode("luminosity") == skia.BlendMode.kLuminosity
+    assert _skiaBlendMode("normal") is None
+    assert _skiaBlendMode("not-a-blend-mode") is None
+
+
+def test_mix_blend_mode_blends_with_the_backdrop() -> None:
+    pytest.importorskip("skia")
+
+    def pixel(blend: str | None) -> tuple[int, int, int, int]:
+        backend = SkiaBackend()
+        rootNode = backend.createInstance("View", {})
+        root = Root(backend, rootNode, size=Size(20, 20))
+        root.render(
+            View(
+                style=Style(width=20, height=20, backgroundColor="#FF0000"),
+                children=[
+                    View(
+                        style=Style(
+                            position="absolute",
+                            top=0,
+                            left=0,
+                            width=20,
+                            height=20,
+                            backgroundColor="#0000FF",
+                            mixBlendMode=blend,
+                        )
+                    )
+                ],
+            )
+        )
+        pixels, width, _height = backend.renderPixels(rootNode, 20, 20)
+        offset = (10 * width + 10) * 4
+        blue, green, red, alpha = pixels[offset : offset + 4]
+        return red, green, blue, alpha
+
+    assert pixel(None) == (0, 0, 255, 255)
+    assert pixel("multiply") == (0, 0, 0, 255)
 
 
 def test_per_side_border_widths_and_colors_render() -> None:
@@ -1476,6 +1558,17 @@ def test_transition_duration_css_units() -> None:
     assert _transitionDuration(Style(transitionDuration=0.15)) == 0.00015
 
 
+def test_transition_delay_and_easing() -> None:
+    assert _transitionDelay(Style(transition="all 150ms 50ms")) == 0.05
+    assert _transitionDelay(Style(transitionDelay="0.2s")) == 0.2
+    assert _transitionDelay(Style(transitionDelay=200)) == 0.2
+    assert _transitionDelay(Style()) == 0.0
+    assert _transitionEasing(Style(transition="all 150ms linear")) == "linear"
+    assert _transitionEasing(Style(transition="all 150ms ease-in-out")) == "ease-in-out"
+    assert _transitionEasing(Style(transitionTimingFunction="ease-in")) == "ease-in"
+    assert _transitionEasing(Style()) == "ease"
+
+
 def test_text_lines_follows_html_word_rules() -> None:
     # A word moves to the next line before it is ever split.
     assert _textLines("aa bbbb", 50, fakeMeasure, Style()) == ["aa", "bbbb"]
@@ -1801,3 +1894,101 @@ def test_a_custom_host_component_must_build_a_backend_node() -> None:
             SkiaBackend().createInstance("Bad", {})
     finally:
         unregisterHostComponent("Bad")
+
+
+def test_transition_events_are_emitted() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance("View", {"style": Style(opacity=0.0, transitionDuration=100)})
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(node, {"style": Style(opacity=1.0, transitionDuration=100)}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.property_name) for event in events] == [
+        ("transitionrun", "opacity"),
+        ("transitionstart", "opacity"),
+    ]
+
+    backend.advanceAnimations(time.monotonic() + 1.0)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.property_name, event.elapsed_time) for event in events] == [
+        ("transitionend", "opacity", pytest.approx(0.1))
+    ]
+
+
+def test_transition_cancel_when_interrupted() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance("View", {"style": Style(opacity=0.0, transitionDuration=100)})
+    backend.updateInstance(node, {"style": Style(opacity=1.0, transitionDuration=100)}, node.props)
+    backend.takeAnimationEvents()
+
+    backend.updateInstance(node, {"style": Style(opacity=0.5, transitionDuration=100)}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [event.type for event in events] == [
+        "transitioncancel",
+        "transitionrun",
+        "transitionstart",
+    ]
+
+
+def test_css_animation_events_follow_iterations() -> None:
+    backend = SkiaBackend()
+    backend.defineKeyframes(
+        "fade",
+        Keyframes("fade", (Keyframe(0.0, {"opacity": "0"}), Keyframe(1.0, {"opacity": "1"}))),
+    )
+    node = backend.createInstance(
+        "View",
+        {"style": Style(width=10, height=10, animation="fade 1s linear 2")},
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+    start = backend._cssAnimations[id(node)][0].start
+
+    backend.advanceAnimations(start + 0.5)
+    assert [event.type for _, event in backend.takeAnimationEvents()] == ["animationstart"]
+
+    backend.advanceAnimations(start + 1.5)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.animation_name, event.elapsed_time) for event in events] == [
+        ("animationiteration", "fade", 1.0)
+    ]
+
+    backend.advanceAnimations(start + 2.5)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.animation_name) for event in events] == [("animationend", "fade")]
+
+
+def test_css_animation_restart_emits_cancel() -> None:
+    backend = SkiaBackend()
+    backend.defineKeyframes(
+        "fade",
+        Keyframes("fade", (Keyframe(0.0, {"opacity": "0"}), Keyframe(1.0, {"opacity": "1"}))),
+    )
+    node = backend.createInstance("View", {"style": Style(animation="fade 1s linear")})
+    backend.takeAnimationEvents()
+
+    backend.updateInstance(node, {"style": Style(animation="fade 2s linear")}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [event.type for event in events] == ["animationcancel"]
+
+
+def test_accessible_child_mirrors_the_semantic_role() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    try:
+        Gtk.init()
+    except Exception:
+        pytest.skip("needs a display")
+
+    button = _accessibleWidget("button", "Delete")
+    assert isinstance(button, Gtk.Button)
+    assert button.get_label() == "Delete"
+    label = _accessibleWidget("text", "Hello")
+    assert isinstance(label, Gtk.Label)
+    assert label.get_text() == "Hello"
+
+    view = _make_view_class()()
+    assert view.get_first_accessible_child() is None
+    view._ruoAccessibleChild = button
+    assert view.get_first_accessible_child() is button
