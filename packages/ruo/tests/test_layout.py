@@ -332,9 +332,10 @@ def test_grid_columns() -> None:
     )
     run(root)
     first, second, third = root.children
-    assert first.frame == Frame(0, 0, 100, 20)
-    assert second.frame == Frame(110, 0, 100, 30)
-    assert third.frame == Frame(0, 40, 100, 10)
+    # 1fr 1fr share 200 - 10 (gap): 95 each, as in CSS.
+    assert first.frame == Frame(0, 0, 95, 20)
+    assert second.frame == Frame(105, 0, 95, 30)
+    assert third.frame == Frame(0, 40, 95, 10)
 
 
 def test_absolute_and_fixed() -> None:
@@ -480,8 +481,8 @@ def test_grid_place_items_centers() -> None:
     )
     run(root)
 
-    assert frameOf(root.children[0]) == Frame(40, 5, 20, 20)
-    assert frameOf(root.children[1]) == Frame(150, 0, 20, 30)
+    assert frameOf(root.children[0]) == Frame(37.5, 5, 20, 20)
+    assert frameOf(root.children[1]) == Frame(142.5, 0, 20, 30)
 
 
 def test_grid_place_content_centers_tracks() -> None:

@@ -1805,7 +1805,7 @@ class _Engine:
 
     # -- grid --------------------------------------------------------------
 
-    def _tracks(self, template: str | None, available: float) -> list[float]:
+    def _tracks(self, template: str | None, available: float, gap: float = 0.0) -> list[float]:
         if not template:
             return [available]
         specs = [_parseTrack(token, available) for token in _trackTokens(template)]
@@ -1813,7 +1813,8 @@ class _Engine:
             return [available]
         fixed = sum(value for kind, value, _minimum in specs if kind == "px")
         fractions = sum(value for kind, value, _minimum in specs if kind == "fr")
-        remaining = max(available - fixed, 0.0)
+        # Fractions share what the fixed tracks and the gaps between tracks leave.
+        remaining = max(available - fixed - gap * (len(specs) - 1), 0.0)
         return [
             max(
                 minimum,
@@ -1853,8 +1854,6 @@ class _Engine:
             if child.style.display != "none" and child.style.position not in ("absolute", "fixed")
         ]
         items.sort(key=lambda child: child.style.order or 0)
-        tracks = self._tracks(box.style.gridTemplateColumns, contentW)
-        columns = max(len(tracks), 1)
         colGap = (
             self._len(
                 box.style.columnGap if box.style.columnGap is not None else box.style.gap, contentW
@@ -1865,10 +1864,12 @@ class _Engine:
             self._len(box.style.rowGap if box.style.rowGap is not None else box.style.gap, contentW)
             or 0.0
         )
+        tracks = self._tracks(box.style.gridTemplateColumns, contentW, colGap)
+        columns = max(len(tracks), 1)
         align, justify = self._itemsAlignment(box.style)
 
         rowTracks = (
-            self._tracks(box.style.gridTemplateRows, contentH or 0.0)
+            self._tracks(box.style.gridTemplateRows, contentH or 0.0, rowGap)
             if box.style.gridTemplateRows
             else []
         )
