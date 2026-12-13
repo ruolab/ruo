@@ -36,6 +36,7 @@ from ruo.events import (
     TouchEvent,
     TouchPoint,
     WheelEvent,
+    hoverEvents,
 )
 from ruo.gestures import GestureDetector
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
@@ -3238,6 +3239,12 @@ def run(
                 pointer_id=pointerId,
                 pointer_type=pointerType,
             )
+            if pointerType != "touch" and kind in ("pointermove", "pointerdown", "pointerup"):
+                # Boundary events (over/out/enter/leave) precede the move itself.
+                previous = state.get("hoverPath") or []
+                state["hoverPath"] = path
+                for hover, hoverPath in hoverEvents(pointer, previous, path):
+                    dispatchEvent(hover, hoverPath)
             dispatchEvent(pointer, path)
             if pointerType == "touch":
                 sendTouch(kind, item, x, y, source)
