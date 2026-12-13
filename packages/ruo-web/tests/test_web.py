@@ -391,3 +391,55 @@ def test_custom_host_component_mounts_updates_and_presses() -> None:
         assert updated["id"] == chart["id"]  # the same custom node was updated
     finally:
         unregisterHostComponent("Chart")
+
+
+def test_custom_host_node_receives_its_updates() -> None:
+    from ruo import Root, View, registerHostComponent
+    from ruo.host import unregisterHostComponent
+
+    updates: list[dict[str, Any]] = []
+
+    class ChartNode(WebNode):
+        def update(self, props: dict[str, Any]) -> None:
+            updates.append(dict(props))
+
+    registerHostComponent("Chart", lambda props: ChartNode("Chart", dict(props)))
+    try:
+        backend = WebBackend()
+        container = backend.createInstance("View", {})
+        root = Root(backend, container)
+        root.render(View(children=[el("Chart", value=1)]))
+        root.render(View(children=[el("Chart", value=2)]))
+        assert updates
+        assert updates[-1]["value"] == 2
+    finally:
+        unregisterHostComponent("Chart")
+
+
+def test_style_to_css_forwards_modern_properties() -> None:
+    from ruo_web import _styleToCss
+
+    css = _styleToCss(
+        Style(
+            outlineWidth=2,
+            outlineColor="red",
+            outlineStyle="dashed",
+            outlineOffset=3,
+            textDecorationLine="underline",
+            textUnderlineOffset="4px",
+            transitionDuration="150ms",
+            transitionTimingFunction="ease-in",
+            transitionDelay="50ms",
+            mixBlendMode="multiply",
+            isolation="isolate",
+        )
+    )
+    assert css["outline-width"] == "2px"
+    assert css["outline-style"] == "dashed"
+    assert css["outline-color"] == "red"
+    assert css["outline-offset"] == "3px"
+    assert css["text-underline-offset"] == "4px"
+    assert css["transition-timing-function"] == "ease-in"
+    assert css["transition-delay"] == "50ms"
+    assert css["mix-blend-mode"] == "multiply"
+    assert css["isolation"] == "isolate"
