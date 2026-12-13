@@ -10,6 +10,7 @@ from ruo.css import (
     parseCssDocument,
     parseMediaQuery,
     parseSelector,
+    resolveStyleAndVariables,
     resolveStyleSheet,
     styleFromMapping,
     stylesheetFromCss,
@@ -721,3 +722,18 @@ def test_selector_escapes_are_unescaped() -> None:
     assert _selectorClasses(r".gap-1\.5") == frozenset({"gap-1.5"})
     assert _selectorClasses(r".bg-muted\/50") == frozenset({"bg-muted/50"})
     assert _selectorClasses(r".\31 0") == frozenset({"10"})
+
+
+def test_root_pseudo_has_class_specificity() -> None:
+    rootSelector = parseSelector(":root")
+    assert rootSelector is not None
+    assert rootSelector.specificity == (0, 1, 0)
+    darkSelector = parseSelector(".dark")
+    assert darkSelector is not None
+    assert darkSelector.specificity == (0, 1, 0)
+
+
+def test_dark_class_overrides_root_variables() -> None:
+    sheet = stylesheetFromCss(":root { --primary: #18181B; } .dark { --primary: #FAFAFA; }")
+    _style, variables = resolveStyleAndVariables(sheet, "dark", "View")
+    assert variables["--primary"] == "#FAFAFA"

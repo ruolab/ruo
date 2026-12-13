@@ -12,7 +12,7 @@ from utils.renderChildren import renderChildren
 
 BUTTON_BASE = (
     "flex shrink-0 items-center justify-center gap-2 rounded-md outline-none "
-    "text-sm font-medium whitespace-nowrap transition-all select-none "
+    "text-sm font-medium leading-none whitespace-nowrap transition-all select-none "
     "focus-visible:border-ring focus-visible:ring-2 "
     "disabled:pointer-events-none disabled:opacity-50"
 )

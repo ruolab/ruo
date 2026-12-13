@@ -172,6 +172,7 @@ def Gallery() -> Element:
     collapsibleOpen, setCollapsibleOpen = useState(False)
     commandQuery, setCommandQuery = useState("")
     autocompleteValue, setAutocompleteValue = useState("")
+    dark, setDark = useState(False)
     buttons = Section(
         "Button",
         [
@@ -493,7 +494,20 @@ def Gallery() -> Element:
         ],
     )
 
+    themeToggle = Toggle(
+        pressed=dark,
+        onPressedChange=setDark,
+        children="Thème sombre",
+    )
     return (
+        <View
+            className={dark and "dark" or ""}
+            style={{
+                "flex": 1,
+                "backgroundColor": dark and "#09090B" or "#FFFFFF",
+                "color": dark and "#FAFAFA" or "#18181B",
+            }}
+        >
         <ScrollArea orientation="vertical" className="h-full">
             <View style={{"flexDirection": "column", "padding": 24}}>
                 <Text style={{"fontSize": 28, "fontWeight": "bold"}}>ELUI Gallery</Text>
@@ -516,6 +530,8 @@ def Gallery() -> Element:
                 {charts}
                 {icons}
                 {layout}
+                {themeToggle}
             </View>
         </ScrollArea>
+        </View>
     )

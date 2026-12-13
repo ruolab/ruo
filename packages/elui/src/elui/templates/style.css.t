@@ -2,6 +2,7 @@
 
 @layer base {
     :root {
+        font-family: var(--font-sans);
         --background: #FFFFFF;
         --foreground: #18181B;
         --card: #FFFFFF;
@@ -21,6 +22,7 @@
         --border: #E4E4E7;
         --input: #E4E4E7;
         --ring: #A1A1AA;
+        --font-sans: "Inter", "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
         --brand: #7C5CFF;
         --success: #16A34A;
         --warning: #D97706;

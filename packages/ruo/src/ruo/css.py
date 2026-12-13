@@ -328,8 +328,6 @@ _DIRECTION_PAIRS = (
 
 # Inline values that Ruo's block/flex/grid layout can approximate.
 _DISPLAY_APPROXIMATIONS: dict[str, str] = {
-    "inline-flex": "flex",
-    "inline-grid": "grid",
     "inline-table": "block",
     "flow": "block",
     "flow-root": "block",
@@ -748,8 +746,6 @@ def _pseudoSpecificity(selector: Selector) -> tuple[int, int, int]:
                 inner = max(choice.specificity for choice in choices)
                 total = _addSpecificity(total, inner)
                 continue
-        total = _addSpecificity(total, (0, 1, 0))
-    if selector.root:
         total = _addSpecificity(total, (0, 1, 0))
     return total
 
