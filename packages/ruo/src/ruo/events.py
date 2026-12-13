@@ -7,11 +7,13 @@ bubble listeners with the same semantics as the DOM.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 __all__ = [
+    "EVENT_DEFAULTS",
+    "EVENT_PROPS",
     "AnimationEvent",
     "ClipboardEvent",
     "CompositionEvent",
@@ -23,6 +25,7 @@ __all__ = [
     "KeyboardEvent",
     "Listeners",
     "MouseEvent",
+    "PointerCapture",
     "PointerEvent",
     "ScrollEvent",
     "TouchEvent",
@@ -30,6 +33,7 @@ __all__ = [
     "TransitionEvent",
     "WheelEvent",
     "dispatch",
+    "listenersFromProps",
 ]
 
 Phase = Literal["capture", "target", "bubble"]
@@ -38,20 +42,229 @@ Handler = Callable[["Event"], Any]
 #: ``"capture:<type>"`` so one mapping describes the whole tree.
 Listeners = dict[str, dict[str, Handler]]
 
+#: Host prop -> dispatched event type. Capture props use the ``capture:``
+#: prefix understood by :func:`dispatch`.
+EVENT_PROPS: dict[str, str] = {
+    "onPointerDown": "pointerdown",
+    "onPointerMove": "pointermove",
+    "onPointerUp": "pointerup",
+    "onPointerCancel": "pointercancel",
+    "onMouseDown": "mousedown",
+    "onMouseUp": "mouseup",
+    "onMouseMove": "mousemove",
+    "onDblClick": "dblclick",
+    "onContextMenu": "contextmenu",
+    "onWheel": "wheel",
+    "onPointerDownCapture": "capture:pointerdown",
+    "onPointerMoveCapture": "capture:pointermove",
+    "onPointerUpCapture": "capture:pointerup",
+    "onPointerCancelCapture": "capture:pointercancel",
+    "onMouseDownCapture": "capture:mousedown",
+    "onMouseUpCapture": "capture:mouseup",
+    "onMouseMoveCapture": "capture:mousemove",
+    "onDblClickCapture": "capture:dblclick",
+    "onContextMenuCapture": "capture:contextmenu",
+    "onWheelCapture": "capture:wheel",
+    # Keyboard
+    "onKeyDown": "keydown",
+    "onKeyUp": "keyup",
+    "onKeyDownCapture": "capture:keydown",
+    "onKeyUpCapture": "capture:keyup",
+    # Focus. ``onFocus`` stays the framework's boolean focus-state callback;
+    # the DOM-shaped FocusEvent uses ``onFocusEvent`` (same convention as the
+    # other props whose legacy signature is not event-shaped).
+    "onFocusEvent": "focus",
+    "onBlur": "blur",
+    "onFocusIn": "focusin",
+    "onFocusOut": "focusout",
+    "onFocusEventCapture": "capture:focus",
+    "onBlurCapture": "capture:blur",
+    "onFocusInCapture": "capture:focusin",
+    "onFocusOutCapture": "capture:focusout",
+    # Form. ``onChange``/``onSubmit`` keep their framework value-based
+    # signatures; the DOM-shaped variants are suffixed with ``Event``.
+    "onInput": "input",
+    "onBeforeInput": "beforeinput",
+    "onChangeEvent": "change",
+    "onSubmitEvent": "submit",
+    "onReset": "reset",
+    "onInvalid": "invalid",
+    "onInputCapture": "capture:input",
+    "onBeforeInputCapture": "capture:beforeinput",
+    "onChangeEventCapture": "capture:change",
+    "onSubmitEventCapture": "capture:submit",
+    "onResetCapture": "capture:reset",
+    "onInvalidCapture": "capture:invalid",
+    # Composition (IME)
+    "onCompositionStart": "compositionstart",
+    "onCompositionUpdate": "compositionupdate",
+    "onCompositionEnd": "compositionend",
+    "onCompositionStartCapture": "capture:compositionstart",
+    "onCompositionUpdateCapture": "capture:compositionupdate",
+    "onCompositionEndCapture": "capture:compositionend",
+    # Touch
+    "onTouchStart": "touchstart",
+    "onTouchMove": "touchmove",
+    "onTouchEnd": "touchend",
+    "onTouchCancel": "touchcancel",
+    "onTouchStartCapture": "capture:touchstart",
+    "onTouchMoveCapture": "capture:touchmove",
+    "onTouchEndCapture": "capture:touchend",
+    "onTouchCancelCapture": "capture:touchcancel",
+    # Clipboard
+    "onCopy": "copy",
+    "onCut": "cut",
+    "onPaste": "paste",
+    "onCopyCapture": "capture:copy",
+    "onCutCapture": "capture:cut",
+    "onPasteCapture": "capture:paste",
+    # HTML5 drag and drop. ``onDragStart``/``onDrag``/``onDragEnd`` belong to
+    # the motion gesture API, so the DOM variants carry an ``Event`` suffix.
+    "onDragStartEvent": "dragstart",
+    "onDragEvent": "drag",
+    "onDragEnter": "dragenter",
+    "onDragOver": "dragover",
+    "onDragLeave": "dragleave",
+    "onDrop": "drop",
+    "onDragEndEvent": "dragend",
+    "onDragStartEventCapture": "capture:dragstart",
+    "onDragEventCapture": "capture:drag",
+    "onDragEnterCapture": "capture:dragenter",
+    "onDragOverCapture": "capture:dragover",
+    "onDragLeaveCapture": "capture:dragleave",
+    "onDropCapture": "capture:drop",
+    "onDragEndEventCapture": "capture:dragend",
+    # Scroll
+    "onScroll": "scroll",
+    "onScrollEnd": "scrollend",
+    "onScrollCapture": "capture:scroll",
+    "onScrollEndCapture": "capture:scrollend",
+    # Animation
+    "onAnimationStart": "animationstart",
+    "onAnimationEnd": "animationend",
+    "onAnimationIteration": "animationiteration",
+    "onAnimationCancel": "animationcancel",
+    "onAnimationStartCapture": "capture:animationstart",
+    "onAnimationEndCapture": "capture:animationend",
+    "onAnimationIterationCapture": "capture:animationiteration",
+    "onAnimationCancelCapture": "capture:animationcancel",
+    # Transition
+    "onTransitionRun": "transitionrun",
+    "onTransitionStart": "transitionstart",
+    "onTransitionEnd": "transitionend",
+    "onTransitionCancel": "transitioncancel",
+    "onTransitionRunCapture": "capture:transitionrun",
+    "onTransitionStartCapture": "capture:transitionstart",
+    "onTransitionEndCapture": "capture:transitionend",
+    "onTransitionCancelCapture": "capture:transitioncancel",
+}
+
+#: DOM ``bubbles``/``cancelable`` defaults per event type. Constructors may
+#: still override them explicitly; ``None`` means "use the DOM default".
+EVENT_DEFAULTS: dict[str, tuple[bool, bool]] = {
+    "pointerenter": (False, False),
+    "pointerleave": (False, False),
+    "pointerrawupdate": (True, False),
+    "pointercancel": (True, False),
+    "gotpointercapture": (True, False),
+    "lostpointercapture": (True, False),
+    "mouseenter": (False, False),
+    "mouseleave": (False, False),
+    "focus": (False, False),
+    "blur": (False, False),
+    "focusin": (True, False),
+    "focusout": (True, False),
+    "input": (True, False),
+    "beforeinput": (True, True),
+    "change": (True, False),
+    "submit": (True, True),
+    "reset": (True, True),
+    "invalid": (True, False),
+    "compositionstart": (True, True),
+    "compositionupdate": (True, False),
+    "compositionend": (True, False),
+    "touchstart": (True, True),
+    "touchmove": (True, True),
+    "touchend": (True, True),
+    "touchcancel": (True, False),
+    "copy": (True, True),
+    "cut": (True, True),
+    "paste": (True, True),
+    "dragstart": (True, True),
+    "drag": (True, True),
+    "dragenter": (True, True),
+    "dragover": (True, True),
+    "dragleave": (True, False),
+    "drop": (True, True),
+    "dragend": (True, False),
+    "scroll": (False, False),
+    "scrollend": (False, False),
+    "animationstart": (True, False),
+    "animationend": (True, False),
+    "animationiteration": (True, False),
+    "animationcancel": (True, False),
+    "transitionrun": (True, False),
+    "transitionstart": (True, False),
+    "transitionend": (True, False),
+    "transitioncancel": (True, False),
+}
+
+
+def listenersFromProps(props: Mapping[str, Any]) -> dict[str, Handler]:
+    """The event listeners declared by host *props*, keyed by event type."""
+    listeners: dict[str, Handler] = {}
+    for prop, eventType in EVENT_PROPS.items():
+        handler = props.get(prop)
+        if callable(handler):
+            listeners[eventType] = handler
+    return listeners
+
+
+@dataclass
+class PointerCapture:
+    """Implicit pointer capture: the node pressed receives move/up until release.
+
+    Paths are target-first node ids, exactly like the ``path`` argument of
+    :func:`dispatch`. One entry is kept per pointer id so touch pointers do not
+    overwrite each other.
+    """
+
+    paths: dict[int, tuple[str, ...]] = field(default_factory=dict)
+
+    def press(self, pointer_id: int, path: Sequence[str]) -> None:
+        """Remember *path* as the capture target of *pointer_id*."""
+        self.paths[pointer_id] = tuple(path)
+
+    def route(self, pointer_id: int, path: Sequence[str]) -> list[str]:
+        """*path* when nothing is captured, else the captured path."""
+        captured = self.paths.get(pointer_id)
+        return list(captured) if captured else list(path)
+
+    def release(self, pointer_id: int) -> None:
+        """Drop the capture of *pointer_id*, if any."""
+        self.paths.pop(pointer_id, None)
+
 
 @dataclass
 class Event:
     """A DOM-like event."""
 
     type: str
-    bubbles: bool = True
-    cancelable: bool = True
+    bubbles: bool | None = None
+    cancelable: bool | None = None
     target: str | None = None
     phase: Phase = "target"
     default_prevented: bool = False
     propagation_stopped: bool = False
     immediate_stopped: bool = False
     path: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        bubbles, cancelable = EVENT_DEFAULTS.get(self.type, (True, True))
+        if self.bubbles is None:
+            self.bubbles = bubbles
+        if self.cancelable is None:
+            self.cancelable = cancelable
 
     def preventDefault(self) -> None:
         """Cancel the backend's default action (when *cancelable*)."""
@@ -79,6 +292,7 @@ class PointerEvent(Event):
     pointer_id: int = 0
     pointer_type: str = "mouse"
     modifiers: frozenset[str] = frozenset()
+    related_target: str | None = None
 
 
 @dataclass
@@ -94,6 +308,8 @@ class WheelEvent(MouseEvent):
 
     delta_x: float = 0.0
     delta_y: float = 0.0
+    delta_z: float = 0.0
+    delta_mode: int = 0
 
 
 @dataclass
@@ -104,6 +320,8 @@ class KeyboardEvent(Event):
     code: str = ""
     repeat: bool = False
     modifiers: frozenset[str] = frozenset()
+    location: int = 0
+    is_composing: bool = False
 
 
 @dataclass
@@ -113,6 +331,11 @@ class TouchPoint:
     identifier: int = 0
     x: float = 0.0
     y: float = 0.0
+    radius_x: float = 0.0
+    radius_y: float = 0.0
+    force: float = 0.5
+    rotation_angle: float = 0.0
+    touch_type: str = "direct"
 
 
 @dataclass
@@ -121,6 +344,8 @@ class TouchEvent(Event):
 
     touches: tuple[TouchPoint, ...] = ()
     changed_touches: tuple[TouchPoint, ...] = ()
+    target_touches: tuple[TouchPoint, ...] = ()
+    modifiers: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -136,6 +361,8 @@ class InputEvent(Event):
 
     data: str | None = None
     input_type: str = ""
+    is_composing: bool = False
+    data_transfer: Any = None
 
 
 @dataclass
@@ -150,6 +377,7 @@ class ClipboardEvent(Event):
     """A copy/cut/paste event."""
 
     data: str = ""
+    types: tuple[str, ...] = ()
 
 
 @dataclass
@@ -157,6 +385,9 @@ class DragEvent(PointerEvent):
     """An HTML5 drag-and-drop event."""
 
     data: str = ""
+    types: tuple[str, ...] = ()
+    drop_effect: str = ""
+    effect_allowed: str = ""
 
 
 @dataclass
@@ -173,6 +404,7 @@ class AnimationEvent(Event):
 
     animation_name: str = ""
     elapsed_time: float = 0.0
+    pseudo_element: str = ""
 
 
 @dataclass
@@ -181,6 +413,7 @@ class TransitionEvent(Event):
 
     property_name: str = ""
     elapsed_time: float = 0.0
+    pseudo_element: str = ""
 
 
 @dataclass
@@ -208,7 +441,9 @@ def dispatch(event: Event, path: list[str], listeners: Listeners) -> DispatchRes
         if event.propagation_stopped:
             return _finish(event, result)
     event.phase = "target"
-    _run(event, path[0], event.type, listeners, result)
+    _run(event, path[0], f"capture:{event.type}", listeners, result)
+    if not event.immediate_stopped:
+        _run(event, path[0], event.type, listeners, result)
     if event.bubbles and not event.propagation_stopped:
         for node in path[1:]:
             event.phase = "bubble"
