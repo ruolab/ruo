@@ -12,7 +12,7 @@ import contextlib
 import dataclasses
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +30,7 @@ __all__ = [
     "MatchNode",
     "Selector",
     "combinedStylesheet",
+    "cssModuleSource",
     "dynamicPseudoClasses",
     "globalStylesheets",
     "hasContainerQueries",
@@ -39,6 +40,7 @@ __all__ = [
     "parseMediaQuery",
     "parseSelector",
     "parseSupportsCondition",
+    "registerCssModule",
     "registerGlobalStylesheet",
     "resolvePageStyle",
     "resolveStyleSheet",
@@ -2150,9 +2152,88 @@ class CSSDocument:
     fontFeatureValues: Mapping[str, Any] = field(default_factory=dict)
 
 
+def _splitNestedBody(body: str) -> tuple[str, list[tuple[str, str]]]:
+    """Separate top-level declarations from nested ``selector { ... }`` rules."""
+    declarations: list[str] = []
+    nested: list[tuple[str, str]] = []
+    index = 0
+    while index < len(body):
+        brace = body.find("{", index)
+        semicolon = body.find(";", index)
+        if brace == -1:
+            declarations.append(body[index:])
+            break
+        if semicolon != -1 and semicolon < brace:
+            declarations.append(body[index : semicolon + 1])
+            index = semicolon + 1
+            continue
+        prelude = body[index:brace].strip()
+        end = _matchingBrace(body, brace)
+        nested.append((prelude, body[brace + 1 : end]))
+        index = end + 1
+    return "".join(declarations), nested
+
+
+def _combineSelectors(parent: str, nested: str) -> str:
+    """Resolve CSS nesting: ``&`` is replaced, otherwise descendant."""
+    combined: list[str] = []
+    for parentSelector in _splitSelectorList(parent):
+        for childSelector in _splitSelectorList(nested):
+            if "&" in childSelector:
+                combined.append(childSelector.replace("&", parentSelector))
+            else:
+                combined.append(f"{parentSelector} {childSelector}")
+    return ", ".join(combined)
+
+
+_FLATTEN_AT_RULES = {
+    "@media",
+    "@supports",
+    "@container",
+    "@layer",
+    "@scope",
+    "@starting-style",
+}
+
+
+def _flattenNesting(text: str) -> str:
+    """Rewrite nested CSS rules into top-level rules before parsing."""
+    output: list[str] = []
+    index = 0
+    while index < len(text):
+        brace = text.find("{", index)
+        if brace == -1:
+            output.append(text[index:])
+            break
+        prelude = text[index:brace].strip()
+        end = _matchingBrace(text, brace)
+        body = text[brace + 1 : end]
+        if prelude.startswith("@"):
+            name = prelude.split()[0].split("(")[0].lower()
+            if name in _FLATTEN_AT_RULES:
+                output.append(f"{prelude} {{ {_flattenNesting(body)} }}")
+            else:
+                output.append(f"{prelude} {{ {body} }}")
+        else:
+            declarations, nested = _splitNestedBody(body)
+            if declarations.strip():
+                output.append(f"{prelude} {{ {declarations} }}")
+            for nestedPrelude, nestedBody in nested:
+                if nestedPrelude.startswith("@"):
+                    inner = _flattenNesting(f"{prelude} {{ {nestedBody} }}")
+                    output.append(f"{nestedPrelude} {{ {inner} }}")
+                else:
+                    combined = _combineSelectors(prelude, nestedPrelude)
+                    flattened = _flattenNesting(nestedBody)
+                    output.append(f"{combined} {{ {flattened} }}")
+        index = end + 1
+    return "\n".join(output)
+
+
 def parseCssFull(text: str, base: Any = None) -> CSSDocument:
     """Parse CSS text, following ``@import`` relative to *base* when given."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = _flattenNesting(text)
     state = _ParseState(base=base)
     rules = _parseRules(text, None, None, (), (), state)
     return CSSDocument(
@@ -2326,6 +2407,32 @@ def _importTarget(statement: str) -> tuple[str, str] | None:
     return match.group(2), match.group(3).strip()
 
 
+_cssModules: dict[str, Callable[[], str]] = {}
+
+
+def registerCssModule(name: str, source: Callable[[], str]) -> None:
+    """Make ``@import "<name>"`` expand to *source()*'s CSS."""
+    _cssModules[name] = source
+
+
+def cssModuleSource(name: str) -> str | None:
+    """The CSS behind an ``@import`` module name, or ``None``.
+
+    ``tailwindcss`` resolves to the ruo-tailwindcss package when installed:
+    Ruo expands the utilities it renders with no build step.
+    """
+    provider = _cssModules.get(name)
+    if provider is not None:
+        return provider()
+    if name in ("tailwindcss", "tailwind"):
+        try:
+            import ruo_tailwindcss
+        except ImportError:
+            return None
+        return str(ruo_tailwindcss.css())
+    return None
+
+
 def _loadImport(statement: str, media: Condition | None, state: _ParseState) -> list[CSSRule]:
     target = _importTarget(statement)
     if target is None:
@@ -2334,9 +2441,21 @@ def _loadImport(statement: str, media: Condition | None, state: _ParseState) -> 
     state.imports.append(url)
     importMedia = parseMediaQuery(mediaText) if mediaText else None
     combined = _combine(media, importMedia)
-    if state.base is None or state.depth >= 8 or state.budget <= 0:
+    if state.depth >= 8 or state.budget <= 0:
         return []
-    if re.match(r"^[a-z]+://", url, re.IGNORECASE) or url.startswith("//"):
+    if not re.match(r"^[a-z]+://", url, re.IGNORECASE) and not url.startswith("//"):
+        # Module imports (tailwindcss) need no file base.
+        moduleCss = cssModuleSource(url)
+        if moduleCss is not None:
+            if len(moduleCss) > state.budget:
+                moduleCss = moduleCss[: state.budget]
+            state.budget -= len(moduleCss)
+            state.depth += 1
+            try:
+                return _parseRules(moduleCss, None, None, (), (), state)
+            finally:
+                state.depth -= 1
+    if state.base is None:
         return []
     from pathlib import Path
 
