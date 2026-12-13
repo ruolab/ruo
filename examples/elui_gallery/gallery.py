@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from ruo import Element, Text, View, useState
@@ -172,7 +173,7 @@ def Gallery() -> Element:
     collapsibleOpen, setCollapsibleOpen = useState(False)
     commandQuery, setCommandQuery = useState("")
     autocompleteValue, setAutocompleteValue = useState("")
-    dark, setDark = useState(False)
+    dark, setDark = useState(os.environ.get("ELUI_THEME", "") == "dark")
     buttons = Section(
         "Button",
         [
