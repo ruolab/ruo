@@ -29,7 +29,9 @@ __all__ = [
     "Keyframes",
     "MatchNode",
     "Selector",
+    "combinedStylesheet",
     "dynamicPseudoClasses",
+    "globalStylesheets",
     "hasContainerQueries",
     "parseContainerQuery",
     "parseCss",
@@ -37,6 +39,7 @@ __all__ = [
     "parseMediaQuery",
     "parseSelector",
     "parseSupportsCondition",
+    "registerGlobalStylesheet",
     "resolvePageStyle",
     "resolveStyleSheet",
     "selectorTraits",
@@ -757,6 +760,11 @@ def _skipSpace(text: str, index: int) -> int:
     return index
 
 
+def _unescapeIdentifier(name: str) -> str:
+    """Undo CSS identifier escapes (``hover\\:bg-red-500`` -> ``hover:bg-red-500``)."""
+    return re.sub(r"\\(.)", r"\1", name)
+
+
 def _readName(text: str, index: int) -> tuple[str, int]:
     start = index
     while index < len(text):
@@ -1452,7 +1460,7 @@ def _matchCompound(node: MatchNode, selector: Selector, pseudoElement: str | Non
         return False
     if selector.elementId is not None and selector.elementId != node.elementId:
         return False
-    if not selector.classes <= node.classes:
+    if not {_unescapeIdentifier(name) for name in selector.classes} <= node.classes:
         return False
     if not all(_matchAttribute(node.attributes, attribute) for attribute in selector.attributes):
         return False
@@ -2594,6 +2602,55 @@ def _expandApply(text: str) -> str:
     return _APPLY_RULE.sub(replace, text)
 
 
+_globalStylesheets: list[StyleSheet] = []
+
+
+def registerGlobalStylesheet(sheet: StyleSheet) -> None:
+    """Add a stylesheet imported for its side effect (``import "x.css"``)."""
+    if sheet not in _globalStylesheets:
+        _globalStylesheets.append(sheet)
+
+
+def globalStylesheets() -> tuple[StyleSheet, ...]:
+    """The stylesheets registered by static CSS imports, in import order."""
+    return tuple(_globalStylesheets)
+
+
+def clearGlobalStylesheets() -> None:
+    """Forget the registered stylesheets (tests and full reloads)."""
+    _globalStylesheets.clear()
+
+
+def combinedStylesheet(sheet: StyleSheet | None = None) -> StyleSheet:
+    """*sheet* merged with every globally imported stylesheet."""
+    sheets = [item for item in ([sheet] if sheet is not None else []) + list(_globalStylesheets)]
+    if not sheets:
+        return StyleSheet(classes={})
+    if len(sheets) == 1:
+        return sheets[0]
+    fields = StyleSheet.__dataclass_fields__
+    values: dict[str, Any] = {}
+    for name in fields:
+        parts = [getattr(item, name) for item in sheets if getattr(item, name) is not None]
+        if not parts:
+            values[name] = (
+                []
+                if name
+                in ("rules", "fontFaces", "pages", "startingRules", "viewTransitions", "imports")
+                else {}
+            )
+        elif isinstance(parts[0], tuple):
+            values[name] = tuple(part for item in parts for part in item)
+        else:
+            merged: dict[Any, Any] = {}
+            for part in parts:
+                merged.update(part)
+            values[name] = merged
+    if values.get("imports"):
+        values["imports"] = tuple(dict.fromkeys(values["imports"]))
+    return StyleSheet(**values)
+
+
 def stylesheetFromCss(text: str, base: Any = None) -> StyleSheet:
     """Build a ``StyleSheet`` holding the parsed rules and at-rule metadata."""
     document = parseCssFull(_expandApply(text), base=base)
@@ -2649,7 +2706,9 @@ class _RuleIndex:
             if selector.classes:
                 # Any class of a compound selector is a valid bucket: the full
                 # ``matches`` check still verifies the remaining classes.
-                self.byClass.setdefault(min(selector.classes), []).append(rule)
+                self.byClass.setdefault(
+                    min(_unescapeIdentifier(name) for name in selector.classes), []
+                ).append(rule)
             elif selector.elementId is not None:
                 self.byId.setdefault(selector.elementId, []).append(rule)
             elif selector.tag is not None:
