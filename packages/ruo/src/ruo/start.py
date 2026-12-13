@@ -69,6 +69,14 @@ def purgeModules(root: Path) -> None:
 _routers: dict[str, Any] = {}
 
 
+def _appDirectory(root: Path) -> Path:
+    """The router directory: ``src/app`` in new projects, ``app`` otherwise."""
+    for candidate in (root / "src" / "app", root / "app"):
+        if candidate.is_dir():
+            return candidate
+    return root / "app"
+
+
 def _appElement(root: Path, config: AppConfig) -> Any:
     """The element to run: the config's app, or the router over ``app/``."""
     if config.app is not None:
@@ -76,7 +84,7 @@ def _appElement(root: Path, config: AppConfig) -> Any:
     from ruo.element import el
     from ruo_router import Router, RouterView, scanApp
 
-    scanned = scanApp(root / "app")
+    scanned = scanApp(_appDirectory(root))
     # One router for the app's lifetime: a reload re-scans the routes but must
     # keep the navigation stack, or back() has nothing to pop.
     router = _routers.get(str(root))
@@ -96,7 +104,7 @@ def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
     except ImportError:
         print("ruo start: the GSK backend needs ruo-skia", file=sys.stderr)
         return 1
-    if config.app is None and not (root / "app").is_dir():
+    if config.app is None and not _appDirectory(root).is_dir():
         print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
         return 1
     _installHook(root)
@@ -168,7 +176,7 @@ def _runWeb(root: Path, config: AppConfig) -> int:
     except ImportError:
         print("ruo start: the web backend needs ruo-web", file=sys.stderr)
         return 1
-    if config.app is None and not (root / "app").is_dir():
+    if config.app is None and not _appDirectory(root).is_dir():
         print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
         return 1
     _installHook(root)
@@ -226,7 +234,7 @@ class _Preview:
 
     def render(self) -> Any:
         purgeModules(self.root)
-        self.router.routes = self.routerModule.scanRoutes(self.root / "app")
+        self.router.routes = self.routerModule.scanRoutes(_appDirectory(self.root))
         self.mounted.render(element.el(self.routerModule.RouterView, router=self.router))
         return self.testModule.toDict(self.container)
 
@@ -234,7 +242,7 @@ class _Preview:
 def _runToga(root: Path) -> int:
     _installHook(root)
     routerModule = _routerModule()
-    router = routerModule.Router(routerModule.scanRoutes(root / "app"))
+    router = routerModule.Router(routerModule.scanRoutes(_appDirectory(root)))
     try:
         importlib.import_module("ruo_toga").run(element.el(routerModule.RouterView, router=router))
     except Exception:
@@ -290,7 +298,7 @@ def start(
         return _runWeb(root, config)
     if backend == "toga":
         return _runToga(root)
-    if not (root / "app").is_dir():
+    if not _appDirectory(root).is_dir():
         print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
         return 1
 
