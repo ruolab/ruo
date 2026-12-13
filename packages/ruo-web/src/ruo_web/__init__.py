@@ -12,7 +12,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ruo.events import EVENT_PROPS, Event, MouseEvent, PointerEvent, WheelEvent
+from ruo.events import (
+    EVENT_PROPS,
+    AnimationEvent,
+    ClipboardEvent,
+    CompositionEvent,
+    DragEvent,
+    Event,
+    FocusEvent,
+    InputEvent,
+    KeyboardEvent,
+    MouseEvent,
+    PointerEvent,
+    ScrollEvent,
+    TouchEvent,
+    TouchPoint,
+    TransitionEvent,
+    WheelEvent,
+)
 from ruo.layout import Frame, Size
 from ruo.style import Style
 
@@ -22,6 +39,15 @@ _nextId = itertools.count(1)
 
 #: DOM event types built as :class:`ruo.events.MouseEvent` (not pointer).
 _MOUSE_EVENTS = {"mousedown", "mouseup", "mousemove", "dblclick", "contextmenu"}
+_KEYBOARD_EVENTS = {"keydown", "keyup"}
+_FOCUS_EVENTS = {"focus", "blur", "focusin", "focusout"}
+_INPUT_EVENTS = {"input", "beforeinput", "change"}
+_COMPOSITION_EVENTS = {"compositionstart", "compositionupdate", "compositionend"}
+_TOUCH_EVENTS = {"touchstart", "touchmove", "touchend", "touchcancel"}
+_CLIPBOARD_EVENTS = {"copy", "cut", "paste"}
+_DRAG_EVENTS = {"dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend"}
+_ANIMATION_EVENTS = {"animationstart", "animationend", "animationiteration", "animationcancel"}
+_TRANSITION_EVENTS = {"transitionrun", "transitionstart", "transitionend", "transitioncancel"}
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -34,6 +60,40 @@ def _integer(value: Any, default: int = 0) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     return default
+
+
+def _modifiers(payload: Mapping[str, Any]) -> frozenset[str]:
+    """DOM modifier names from the browser's boolean flags."""
+    keys = {"ctrlKey": "Control", "shiftKey": "Shift", "altKey": "Alt", "metaKey": "Meta"}
+    return frozenset(name for key, name in keys.items() if payload.get(key))
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))
+
+
+def _touchPoints(value: Any) -> tuple[TouchPoint, ...]:
+    if not isinstance(value, list):
+        return ()
+    points: list[TouchPoint] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            continue
+        points.append(
+            TouchPoint(
+                identifier=_integer(item.get("identifier")),
+                x=_number(item.get("x")),
+                y=_number(item.get("y")),
+                radius_x=_number(item.get("radiusX")),
+                radius_y=_number(item.get("radiusY")),
+                force=_number(item.get("force"), 0.5),
+                rotation_angle=_number(item.get("rotationAngle")),
+                touch_type=str(item.get("touchType") or "direct"),
+            )
+        )
+    return tuple(points)
 
 
 @dataclass
@@ -172,6 +232,11 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
     role = node.props.get("_role")
     if role:
         data["role"] = str(role)
+    from ruo.a11y import semanticsOf, webAria
+
+    semantics = semanticsOf(node.kind, node.props, node.children)
+    if semantics is not None:
+        data["aria"] = webAria(semantics)
     if node.kind in ("Input", "TextInput"):
         data["value"] = str(node.props.get("value") or "")
         data["placeholder"] = str(node.props.get("placeholder") or "")
@@ -307,6 +372,13 @@ class WebBackend:
         buttons = _integer(payload.get("buttons"))
         pointerId = _integer(payload.get("pointerId"))
         pointerType = str(payload.get("pointerType") or "mouse")
+        modifiers = _modifiers(payload)
+        related: str | None = None
+        relatedId = payload.get("relatedTarget")
+        if isinstance(relatedId, int) and not isinstance(relatedId, bool):
+            relatedNode = self._byId.get(relatedId)
+            if relatedNode is not None:
+                related = str(id(relatedNode))
         event: Event
         if kind == "wheel":
             event = WheelEvent(
@@ -319,6 +391,8 @@ class WebBackend:
                 pointer_type=pointerType,
                 delta_x=_number(payload.get("deltaX")),
                 delta_y=_number(payload.get("deltaY")),
+                delta_z=_number(payload.get("deltaZ")),
+                delta_mode=_integer(payload.get("deltaMode")),
             )
         elif kind in _MOUSE_EVENTS:
             event = MouseEvent(
@@ -330,6 +404,80 @@ class WebBackend:
                 pointer_id=pointerId,
                 pointer_type=pointerType,
                 detail=_integer(payload.get("detail")),
+                related_target=related,
+            )
+        elif kind in _KEYBOARD_EVENTS:
+            event = KeyboardEvent(
+                kind,
+                key=str(payload.get("key") or ""),
+                code=str(payload.get("code") or ""),
+                repeat=bool(payload.get("repeat")),
+                modifiers=modifiers,
+                location=_integer(payload.get("location")),
+                is_composing=bool(payload.get("isComposing")),
+            )
+        elif kind in _FOCUS_EVENTS:
+            event = FocusEvent(kind, related_target=related)
+        elif kind in _INPUT_EVENTS:
+            data = payload.get("data")
+            if data is None and kind == "change":
+                data = payload.get("value")
+            event = InputEvent(
+                kind,
+                data=data if isinstance(data, str) else None,
+                input_type=str(payload.get("inputType") or ""),
+                is_composing=bool(payload.get("isComposing")),
+            )
+        elif kind in _COMPOSITION_EVENTS:
+            event = CompositionEvent(kind, data=str(payload.get("data") or ""))
+        elif kind in _TOUCH_EVENTS:
+            event = TouchEvent(
+                kind,
+                touches=_touchPoints(payload.get("touches")),
+                changed_touches=_touchPoints(payload.get("changedTouches")),
+                target_touches=_touchPoints(payload.get("targetTouches")),
+                modifiers=modifiers,
+            )
+        elif kind in _CLIPBOARD_EVENTS:
+            event = ClipboardEvent(
+                kind,
+                data=str(payload.get("data") or ""),
+                types=_strings(payload.get("types")),
+            )
+        elif kind in _DRAG_EVENTS:
+            event = DragEvent(
+                kind,
+                x=x,
+                y=y,
+                button=button,
+                buttons=buttons,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
+                related_target=related,
+                data=str(payload.get("data") or ""),
+                types=_strings(payload.get("types")),
+                drop_effect=str(payload.get("dropEffect") or ""),
+                effect_allowed=str(payload.get("effectAllowed") or ""),
+            )
+        elif kind in _ANIMATION_EVENTS:
+            event = AnimationEvent(
+                kind,
+                animation_name=str(payload.get("animationName") or ""),
+                elapsed_time=_number(payload.get("elapsedTime")),
+                pseudo_element=str(payload.get("pseudoElement") or ""),
+            )
+        elif kind in _TRANSITION_EVENTS:
+            event = TransitionEvent(
+                kind,
+                property_name=str(payload.get("propertyName") or ""),
+                elapsed_time=_number(payload.get("elapsedTime")),
+                pseudo_element=str(payload.get("pseudoElement") or ""),
+            )
+        elif kind == "scroll":
+            event = ScrollEvent(
+                kind,
+                scroll_x=_number(payload.get("scrollX")),
+                scroll_y=_number(payload.get("scrollY")),
             )
         else:
             event = PointerEvent(
@@ -340,5 +488,7 @@ class WebBackend:
                 buttons=buttons,
                 pointer_id=pointerId,
                 pointer_type=pointerType,
+                modifiers=modifiers,
+                related_target=related,
             )
         return event, path
