@@ -16,6 +16,7 @@ resolution-markers = [
 members = [
     "elui",
     "ruo",
+    "ruo-go",
     "ruo-lang",
     "ruo-router",
     "ruo-skia",
@@ -986,6 +987,21 @@ wheels = [
 name = "ruo"
 version = "0.1.0"
 source = { editable = "packages/ruo" }
+
+[[package]]
+name = "ruo-go"
+version = "0.1.0"
+source = { editable = "packages/ruo-go" }
+dependencies = [
+    { name = "ruo" },
+    { name = "ruo-web" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ruo", editable = "packages/ruo" },
+    { name = "ruo-web", editable = "packages/ruo-web" },
+]
 
 [[package]]
 name = "ruo-lang"
