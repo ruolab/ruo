@@ -116,6 +116,37 @@ def _defaultTextColor(background: str | None) -> str:
     return "#09090B" if _isLight(background) else "#FAFAFA"
 
 
+_GSK_BLEND_MODES = {
+    "multiply": "MULTIPLY",
+    "screen": "SCREEN",
+    "overlay": "OVERLAY",
+    "darken": "DARKEN",
+    "lighten": "LIGHTEN",
+    "color-dodge": "COLOR_DODGE",
+    "color-burn": "COLOR_BURN",
+    "hard-light": "HARD_LIGHT",
+    "soft-light": "SOFT_LIGHT",
+    "difference": "DIFFERENCE",
+    "exclusion": "EXCLUSION",
+    "hue": "HUE",
+    "saturation": "SATURATION",
+    "color": "COLOR",
+    "luminosity": "LUMINOSITY",
+}
+
+
+def _gskBlendMode(name: Any) -> Any:
+    """Gsk.BlendMode for a CSS ``mix-blend-mode`` keyword, or ``None``."""
+    if not isinstance(name, str):
+        return None
+    attribute = _GSK_BLEND_MODES.get(name.strip().lower())
+    if attribute is None:
+        return None
+    from gi.repository import Gsk
+
+    return getattr(Gsk.BlendMode, attribute, None)
+
+
 def _rounded(rect: Any, radii: tuple[float, float, float, float]) -> Any:
     """Gsk.RoundedRect with per-corner radii."""
     from gi.repository import Graphene, Gsk
@@ -583,6 +614,16 @@ class Painter:
         if hasBox:
             rect = self._rect(frame.x, frame.y, frame.width, frame.height)
             radius = _px(style.borderRadius)
+            isolate = str(style.isolation or "").strip().lower() == "isolate"
+            if isolate and hasattr(snapshot, "push_isolation"):
+                from gi.repository import Gsk
+
+                snapshot.push_isolation(Gsk.Isolation.BACKGROUND)
+                pushed.append("isolation")
+            blendMode = _gskBlendMode(style.mixBlendMode)
+            if blendMode is not None and hasattr(snapshot, "push_blend"):
+                snapshot.push_blend(blendMode)
+                pushed.append("blend")
             maskLayers = _parseMaskLayers(style.maskImage)
             if maskLayers:
                 from gi.repository import Gsk
@@ -752,37 +793,11 @@ class Painter:
 
             self._borders(snapshot, style, frame)
 
-            outlineWidth, outlineColor, outlineOffset, _outlineStyle = _outlineParts(style)
-            if outlineWidth > 0:
-                outline = _rgba(outlineColor or style.color or "#FAFAFA")
-                outer = outlineWidth + outlineOffset
-                for band in (
-                    (
-                        frame.x - outer,
-                        frame.y - outer,
-                        frame.width + 2 * outer,
-                        outlineWidth,
-                    ),
-                    (
-                        frame.x - outer,
-                        frame.y + frame.height + outlineOffset,
-                        frame.width + 2 * outer,
-                        outlineWidth,
-                    ),
-                    (
-                        frame.x - outer,
-                        frame.y - outlineOffset,
-                        outlineWidth,
-                        frame.height + 2 * outlineOffset,
-                    ),
-                    (
-                        frame.x + frame.width + outlineOffset,
-                        frame.y - outlineOffset,
-                        outlineWidth,
-                        frame.height + 2 * outlineOffset,
-                    ),
-                ):
-                    snapshot.append_color(outline, self._rect(*band))
+            outlineWidth, outlineColor, outlineOffset, outlineStyle = _outlineParts(style)
+            if outlineWidth > 0 and outlineStyle not in {"none", "hidden"}:
+                self._outline(
+                    snapshot, frame, style, outlineWidth, outlineColor, outlineOffset, outlineStyle
+                )
             elif bool(node.props.get("_focused")) and bool(node.props.get("_focusVisible")):
                 # Default focus ring for keyboard focus; an explicit outline
                 # (above) replaces it, which is how it gets customized.
@@ -817,6 +832,60 @@ class Painter:
             else:
                 snapshot.pop()
         self.paintScroll = previousScroll
+
+    def _outline(
+        self,
+        snapshot: Any,
+        frame: Frame,
+        style: Style,
+        width: float,
+        color: str | None,
+        offset: float,
+        lineStyle: str,
+    ) -> None:
+        """Paint a rounded outline, dashed/dotted/double when supported."""
+        from gi.repository import Gsk
+
+        rgba = _rgba(color or style.color or "#FAFAFA")
+        corners = _cornerRadii(style)
+        strokes = (
+            ((width / 3, width / 6), (width / 3, width * 5 / 6))
+            if lineStyle == "double" and width >= 3
+            else ((width, width / 2),)
+        )
+        if lineStyle in {"dashed", "dotted", "double"} and hasattr(snapshot, "append_stroke"):
+            for strokeWidth, center in strokes:
+                outer = center + offset
+                rounded = _rounded(
+                    self._rect(
+                        frame.x - outer,
+                        frame.y - outer,
+                        frame.width + 2 * outer,
+                        frame.height + 2 * outer,
+                    ),
+                    tuple(radius + outer for radius in corners),
+                )
+                builder = Gsk.PathBuilder.new()
+                builder.add_rounded_rect(rounded)
+                stroke = Gsk.Stroke.new(strokeWidth)
+                if lineStyle == "dashed":
+                    stroke.set_dash([strokeWidth * 3, strokeWidth * 2])
+                elif lineStyle == "dotted":
+                    stroke.set_dash([strokeWidth, strokeWidth])
+                snapshot.append_stroke(builder.to_path(), stroke, rgba)
+            return
+        if not hasattr(snapshot, "append_border"):
+            return
+        rounded = _rounded(
+            self._rect(
+                frame.x - offset,
+                frame.y - offset,
+                frame.width + 2 * offset,
+                frame.height + 2 * offset,
+            ),
+            tuple(radius + offset for radius in corners),
+        )
+        snapshot.append_border(rounded, [width] * 4, [rgba] * 4)
 
     def _focusRing(self, snapshot: Any, frame: Frame, style: Style) -> None:
         """Default 2px accent ring, offset 2px, following the border radius."""
@@ -1890,6 +1959,42 @@ def _link(url: str) -> str:
     if "NO_COLOR" in os.environ:
         return url
     return f"\x1b[4;36m{url}\x1b[0m"
+
+
+class _Ime:
+    """GTK input-method context wired to the focused input."""
+
+    def __init__(
+        self,
+        view: Any,
+        onCommit: Any,
+        onPreedit: Any,
+    ) -> None:
+        from gi.repository import Gtk
+
+        self.context = Gtk.IMContextSimple()
+        self.onPreedit = onPreedit
+        with contextlib.suppress(Exception):
+            self.context.set_client_widget(view)
+        self.context.connect("commit", lambda _context, text: onCommit(text))
+        # preedit-changed carries no text: it is read from the context.
+        self.context.connect("preedit-changed", self._preeditChanged)
+
+    def _preeditChanged(self, _context: Any) -> None:
+        text, _attributes, _cursor = self.context.get_preedit_string()
+        self.onPreedit(text)
+
+    def filter(self, event: Any) -> bool:
+        """Whether the input method consumed *event* (composing it)."""
+        return bool(self.context.filter_keypress(event))
+
+    def commit(self, text: str) -> None:
+        """Deliver composed text, as the input method does."""
+        self.context.emit("commit", text)
+
+    def preedit(self, text: str) -> None:
+        """Deliver the composition in progress (the signal carries no text)."""
+        self.onPreedit(text)
 
 
 def _accessibleMirror(node: Any) -> Any:
@@ -3045,11 +3150,7 @@ def run(
                     break
             view.queue_draw()
 
-        imContext = Gtk.IMContextSimple()
-        with contextlib.suppress(Exception):
-            imContext.set_client_widget(view)
-
-        def onImeCommit(_context: Any, text: str) -> None:
+        def applyImeCommit(text: str) -> None:
             """Composed text (é, CJK...) replaces the preedit."""
             focused = state.get("focused")
             if focused is None or focused.kind != "Input" or not text:
@@ -3058,7 +3159,7 @@ def run(
             _editInput(focused, 0, text=text)
             view.queue_draw()
 
-        def onImePreedit(_context: Any, text: str) -> None:
+        def applyImePreedit(text: str) -> None:
             """The composition in progress is shown, not inserted yet."""
             focused = state.get("focused")
             if focused is None or focused.kind != "Input":
@@ -3066,9 +3167,7 @@ def run(
             focused.props["_preedit"] = text
             view.queue_draw()
 
-        imContext.connect("commit", onImeCommit)
-        imContext.connect("preedit-changed", onImePreedit)
-        state["ime"] = imContext
+        state["ime"] = _Ime(view, applyImeCommit, applyImePreedit)
 
         def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
             pressed = sendKey("keydown", keyval, mods)
@@ -3088,14 +3187,14 @@ def run(
                     target = order[-1] if shift else order[0]
                 setFocus(target, visible=True)
                 return True
-            imContext = state.get("ime")
-            if imContext is not None:
+            ime = state.get("ime")
+            if ime is not None:
                 event = None
                 with contextlib.suppress(Exception):
                     event = _controller.get_current_event()
                 # The input method composes dead keys and CJK before we see
                 # the text; it consumes the event while composing.
-                if event is not None and imContext.filter_keypress(event):
+                if event is not None and ime.filter(event):
                     return True
             focused = state.get("focused")
             if (
