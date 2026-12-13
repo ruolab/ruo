@@ -497,6 +497,7 @@ def test_canonical_utilities_resolve() -> None:
     assert resolved("animate-spin", "animation") == "spin 1s linear infinite"
     assert resolved("opacity-40", "opacity") == 0.4
     assert resolved("break-words", "overflowWrap") == "break-word"
+    assert resolved("col-span-2", "gridColumn") == "span 2 / span 2"
     assert "90%" in str(resolved("bg-primary/90", "backgroundColor"))
     assert "spin" in sheet.keyframes
 

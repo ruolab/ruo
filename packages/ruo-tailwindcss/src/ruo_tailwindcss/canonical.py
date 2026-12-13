@@ -49,6 +49,8 @@ def _layout(cls: Rule) -> list[str]:
         cls(f"grid-cols-{n}", f"grid-template-columns: repeat({n}, minmax(0, 1fr));")
         for n in range(1, 13)
     ]
+    rules += [cls(f"col-span-{n}", f"grid-column: span {n} / span {n};") for n in range(1, 13)]
+    rules.append(cls("col-span-full", "grid-column: 1 / -1;"))
     rules += [cls("justify-self-center", "justify-self: center;")]
     rules += [cls("place-items-center", "place-items: center;")]
     return rules
