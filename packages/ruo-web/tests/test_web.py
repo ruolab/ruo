@@ -204,7 +204,7 @@ def test_watch_rebuilds_after_a_settled_change(tmp_path: Path) -> None:
         def __init__(self) -> None:
             self.rebuilds = 0
 
-        def rebuild(self) -> bool:
+        def refresh(self) -> bool:
             self.rebuilds += 1
             return True
 
