@@ -2324,6 +2324,15 @@ def _injectPseudoEvents(
     return props
 
 
+def _usesPseudoElement(declared: frozenset[str], name: str, classes: frozenset[str]) -> bool:
+    """Whether a rule may style ``::name``: declared by the sheet, or through a
+    Tailwind variant class such as ``placeholder:text-muted`` on the element."""
+    if name in declared:
+        return True
+    prefix = f"{name}:"
+    return any(item.startswith(prefix) for item in classes)
+
+
 def _generatedPseudoElements(
     pseudoElement: str,
     matchNode: MatchNode,
@@ -2333,7 +2342,9 @@ def _generatedPseudoElements(
     if kind is None:
         return None
     # Generated content only comes from rules naming this pseudo-element.
-    if pseudoElement not in selectorTraits(root.styles).pseudoElements:
+    if not _usesPseudoElement(
+        selectorTraits(root.styles).pseudoElements, pseudoElement, matchNode.classes
+    ):
         return None
     pseudoStyle = _pseudoStyle(pseudoElement, matchNode, root.styles, root.size, root.environment)
     content = pseudoContent(
@@ -2762,7 +2773,7 @@ def _hostProps(
             "first-line",
             "first-letter",
         ):
-            if name not in traits.pseudoElements:
+            if not _usesPseudoElement(traits.pseudoElements, name, matchNode.classes):
                 continue
             pseudoStyle = _pseudoStyle(name, matchNode, styles, viewport, environment)
             if pseudoStyle is not emptyStyle():

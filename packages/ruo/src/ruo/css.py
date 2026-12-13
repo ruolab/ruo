@@ -3019,16 +3019,45 @@ def _substituteVariables(value: str, variables: Mapping[str, str], depth: int = 
     return _substituteVariables(_VARIABLE.sub(replace, value), variables, depth + 1)
 
 
+#: Tailwind state variant -> the selector suffix it adds.
+_VARIANT_STATES = {
+    "hover": ":hover",
+    "focus": ":focus",
+    "focus-visible": ":focus-visible",
+    "focus-within": ":focus-within",
+    "active": ":active",
+    "visited": ":visited",
+    "disabled": ":disabled",
+    "enabled": ":enabled",
+    "checked": ":checked",
+    "required": ":required",
+    "invalid": ":invalid",
+    "read-only": ":read-only",
+    "empty": ":empty",
+    "first": ":first-child",
+    "last": ":last-child",
+    "only": ":only-child",
+    "odd": ":nth-child(odd)",
+    "even": ":nth-child(even)",
+    "placeholder": "::placeholder",
+    "before": "::before",
+    "after": "::after",
+    "selection": "::selection",
+    "marker": "::marker",
+}
+
+
 class _RuleIndex:
     """Rules grouped by the selector part that filters them out fastest."""
 
-    __slots__ = ("byClass", "byId", "byTag", "hasContainers", "universal")
+    __slots__ = ("byClass", "byId", "byTag", "hasContainers", "universal", "variants")
 
     def __init__(self, rules: tuple[CSSRule, ...]) -> None:
         self.byClass: dict[str, list[CSSRule]] = {}
         self.byId: dict[str, list[CSSRule]] = {}
         self.byTag: dict[str, list[CSSRule]] = {}
         self.universal: list[CSSRule] = []
+        self.variants: dict[str, list[CSSRule]] = {}
         self.hasContainers = False
         for rule in rules:
             if rule.containers:
@@ -3056,8 +3085,48 @@ class _RuleIndex:
         if elementId is not None:
             found.extend(self.byId.get(elementId, ()))
         for name in classes:
-            found.extend(self.byClass.get(name, ()))
+            rules = self.byClass.get(name)
+            if rules is None and ":" in name:
+                rules = self.variantRules(name)
+            found.extend(rules or ())
         return found
+
+    def variantRules(self, name: str) -> list[CSSRule]:
+        """Rules for a Tailwind-style state variant such as ``hover:bg-primary``.
+
+        Like Tailwind v4, any single-class utility accepts a state variant: the
+        rules of ``.bg-primary`` are reused under ``.hover\\:bg-primary:hover``.
+        Derived on first use and cached, so a stylesheet never has to list
+        every utility times every state.
+        """
+        cached = self.variants.get(name)
+        if cached is not None:
+            return cached
+        variant, _, base = name.partition(":")
+        state = _VARIANT_STATES.get(variant)
+        derived: list[CSSRule] = []
+        if state is not None and ":" not in base:
+            escaped = re.sub(r"([^\w-])", r"\\\1", name)
+            for rule in self.byClass.get(base, ()):
+                selector = rule.selector
+                # Only plain single-class utilities: ``.bg-primary { ... }``.
+                if (
+                    len(selector.classes) != 1
+                    or selector.left is not None
+                    or selector.pseudoElement is not None
+                    or selector.pseudoClasses
+                    or selector.attributes
+                    or selector.tag is not None
+                    or selector.elementId is not None
+                ):
+                    continue
+                parsed = parseSelector(f".{escaped}{state}")
+                if parsed is not None:
+                    derived.append(dataclasses.replace(rule, selector=parsed))
+        if len(self.variants) >= 4096:
+            self.variants.clear()
+        self.variants[name] = derived
+        return derived
 
 
 def _ruleIndex(sheet: StyleSheet) -> _RuleIndex:

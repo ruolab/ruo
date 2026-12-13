@@ -196,3 +196,29 @@ def test_style_cache_tells_sibling_positions_apart() -> None:
     withoutX = MatchNode(kind="View", previousSiblings=(other, plain), siblingCount=3, typeCount=3)
     assert resolveStyleSheet(sheet, kind="View", matchNode=withX).width == "5px"
     assert resolveStyleSheet(sheet, kind="View", matchNode=withoutX).width is None
+
+
+def test_tailwind_state_variants_are_derived_from_utilities() -> None:
+    sheet = stylesheetFromCss(".bg-a { background-color: red; } .opacity-50 { opacity: 0.5; }")
+
+    def resolved(classes: str, **state: object) -> object:
+        node = MatchNode(kind="View", classes=frozenset(classes.split()), **state)  # type: ignore[arg-type]
+        return resolveStyleSheet(sheet, classes, "View", matchNode=node)
+
+    assert resolved("hover:bg-a", pseudo=frozenset({"hover"})).backgroundColor == "red"  # type: ignore[attr-defined]
+    assert resolved("hover:bg-a").backgroundColor is None  # type: ignore[attr-defined]
+    assert resolved("disabled:opacity-50", disabled=True).opacity == 0.5  # type: ignore[attr-defined]
+    assert resolved("unknown:bg-a", pseudo=frozenset({"hover"})).backgroundColor is None  # type: ignore[attr-defined]
+
+
+def test_placeholder_variant_styles_the_input_placeholder() -> None:
+    from ruo import Input
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, styles=stylesheetFromCss(".text-muted { color: #777777; }"))
+    root.render(Input(className="placeholder:text-muted", placeholder="Name"))
+    node = container.children[0]
+    assert isinstance(node, Node)
+    placeholder = node.props.get("_placeholderStyle")
+    assert placeholder is not None and placeholder.color == "#777777"
