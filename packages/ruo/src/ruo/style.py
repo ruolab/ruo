@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import copy
+import operator
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 __all__ = [
@@ -339,6 +340,27 @@ class Style:
     container: str | None = None
     contentVisibility: Literal["visible", "auto", "hidden"] | str | None = None
     contain: str | None = None
+
+
+#: Every Style field, read in C: the generated ``__eq__``/``__hash__`` load
+#: each of the ~200 fields in Python bytecode, which dominates style diffing.
+_STYLE_FIELDS = operator.attrgetter(*(item.name for item in fields(Style)))
+
+
+def _styleEq(self: Style, other: object) -> Any:
+    if self is other:
+        return True
+    if other.__class__ is not self.__class__:
+        return NotImplemented
+    return bool(_STYLE_FIELDS(self) == _STYLE_FIELDS(other))
+
+
+def _styleHash(self: Style) -> int:
+    return hash(_STYLE_FIELDS(self))
+
+
+Style.__eq__ = _styleEq  # type: ignore[assignment,method-assign]
+Style.__hash__ = _styleHash  # type: ignore[assignment,method-assign]
 
 
 def mergeStyles(*styles: Style) -> Style:
