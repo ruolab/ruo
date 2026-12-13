@@ -2336,6 +2336,65 @@ def run(
         # Bind synchronously enough that the banner can show the real port.
         ready.wait(2.0)
 
+    def hotReload() -> None:
+        """HMR: apply the new code to the mounted tree, keeping its state.
+
+        Unlike ``r`` (a full reload), the open screens, sheets and inputs keep
+        their state: the new element tree renders into the live root, so
+        matching instances and their hooks are reused. If the new code cannot
+        render at all the error overlay shows, and if it cannot reuse the old
+        state it falls back to a clean mount of the same code.
+        """
+        import traceback
+
+        started = time.perf_counter()
+        root = state.get("root")
+        try:
+            element = app() if callable(app) else app
+        except Exception:
+            details = traceback.format_exc()
+            _showError(details)
+            return
+        if root is None:
+            mount()
+            return
+        try:
+            root.render(element)
+        except Exception:
+            # Valid code that cannot reuse the mounted state (hook order
+            # changed, ...): remount it rather than leave a half tree.
+            details = traceback.format_exc()
+            print(details, file=sys.stderr, flush=True)
+            refreshConfig()
+            try:
+                mount()
+            except Exception:
+                _showError(traceback.format_exc())
+                return
+            log("state reset (hooks changed)")
+        current = state.get("view")
+        if current is not None:
+            current.node = state["node"]
+            current.queue_draw()
+        log(f"hot reloaded in {(time.perf_counter() - started) * 1000:.0f} ms")
+
+    def _showError(details: str) -> None:
+        """Show the error overlay (and the terminal block) for a failed render."""
+        message = details.strip().splitlines()[-1]
+        printError(message, details)
+        state["overlay"] = ErrorOverlay(message, details, compact=width < 680)
+        state["errorMode"] = True
+        try:
+            mount(None, reuse=False)
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+        current = state.get("view")
+        if current is not None:
+            current.node = state["node"]
+            current.queue_draw()
+
     def reloadApp() -> None:
         """Reload with a loading state, like Expo's splash during a rebundle."""
         started = time.perf_counter()
@@ -3037,7 +3096,7 @@ def run(
                         continue
                     if watch.resolve() in p.parents or p == watch.resolve():
                         sys.modules.pop(name, None)
-                reloadApp()
+                hotReload()
                 return True
 
             GLib.timeout_add(400, poll)
