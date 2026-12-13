@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import cProfile
 import pstats
+import resource
 import sys
 import time
 from collections.abc import Callable
@@ -63,7 +64,11 @@ def main(argv: list[str]) -> None:
     else:
         update()
     updated = (time.perf_counter() - start) / updates
-    print(f"rows={rows} mount={mounted * 1000:.0f}ms update={updated * 1000:.0f}ms")
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    print(
+        f"rows={rows} mount={mounted * 1000:.0f}ms update={updated * 1000:.0f}ms "
+        f"peak_rss={peak:.0f}MiB"
+    )
     if profiler is not None:
         pstats.Stats(profiler).sort_stats("tottime").print_stats(25)
 
