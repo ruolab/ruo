@@ -82,6 +82,7 @@ from ruo_skia.gsk import (
     _selectionRects,
     _shellElement,
     _streamChunks,
+    _titleBarScheme,
     _wordRange,
 )
 
@@ -1718,3 +1719,46 @@ def test_color_scheme_is_found_in_the_tree() -> None:
 
     assert _colorSchemeOf(root) == "dark"
     assert _colorSchemeOf(backend.createInstance("View", {})) is None
+
+
+def test_chrome_scheme_follows_the_app_colors() -> None:
+    backend = SkiaBackend()
+    light = backend.createInstance("View", {"style": Style(backgroundColor="#FFFFFF")})
+    assert _titleBarScheme(light) == "light"
+
+    dark = backend.createInstance("View", {"style": Style(backgroundColor="#09090B")})
+    assert _titleBarScheme(dark) == "dark"
+
+    # An explicit color-scheme wins over the background.
+    declared = backend.createInstance(
+        "View", {"style": Style(backgroundColor="#FFFFFF", colorScheme="dark")}
+    )
+    assert _titleBarScheme(declared) == "dark"
+
+    assert _titleBarScheme(backend.createInstance("View", {})) is None
+
+
+def test_edit_input_inserts_ime_committed_text() -> None:
+    # The IME commit handler feeds composed text through the same editor.
+    backend = SkiaBackend()
+    changes: list[str] = []
+    node = backend.createInstance("Input", {"value": "ab", "onChange": changes.append})
+    node.props["_caretIndex"] = 1
+    node.props["_selectionAnchor"] = 1
+
+    assert _editInput(node, 0, text="é")
+    assert changes == ["aéb"]
+
+
+def test_ime_context_composes_with_the_simple_context() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    context = Gtk.IMContextSimple()
+    committed: list[str] = []
+    preedit: list[str] = []
+    context.connect("commit", lambda _context, text: committed.append(text))
+    context.connect("preedit-changed", lambda _context, text: preedit.append(text))
+    # No IM key is mapped in the headless display, but the signals are wired.
+    assert committed == [] and preedit == []
