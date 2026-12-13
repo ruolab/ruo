@@ -248,6 +248,9 @@ _SHORTHAND_INPUT_KEYS = {
     "borderBottomRadius",
     "borderLeftRadius",
     "font",
+    "translate",
+    "rotate",
+    "scale",
 }
 _STYLE_INPUT_KEYS = frozenset(STYLE_ALIASES) | STYLE_FIELDS | _SHORTHAND_INPUT_KEYS
 
@@ -666,6 +669,49 @@ def _normalizeValue(name: str, value: Any) -> Any:
 _styleMapCache: dict[Any, Style] = {}
 
 
+def _individualTransform(name: str, value: Any) -> str | None:
+    """The ``transform`` function for a ``translate``/``rotate``/``scale`` value."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = (
+            f"{value}deg" if name == "rotate" else (f"{value}px" if name == "translate" else value)
+        )
+    text = str(value).strip()
+    if not text or text.lower() == "none":
+        return None
+    parts = text.split()
+    if name == "rotate":
+        if len(parts) == 2 and parts[0].lower() in ("x", "y", "z"):
+            return f"rotate{parts[0].upper()}({parts[1]})"
+        if len(parts) == 4:
+            return f"rotate3d({', '.join(parts)})"
+        return f"rotate({text})"
+    if len(parts) == 3:
+        return f"{name}3d({', '.join(parts)})"
+    return f"{name}({', '.join(parts)})"
+
+
+def _foldIndividualTransforms(values: dict[str, Any]) -> dict[str, Any]:
+    """Fold CSS ``translate``, ``rotate`` and ``scale`` into ``transform``.
+
+    CSS applies them before ``transform``, in this order, around the same
+    origin, which is exactly a ``transform`` list starting with them.
+    """
+    if not any(name in values for name in ("translate", "rotate", "scale")):
+        return values
+    values = dict(values)
+    functions = [
+        function
+        for name in ("translate", "rotate", "scale")
+        if (function := _individualTransform(name, values.pop(name, None))) is not None
+    ]
+    transform = values.get("transform")
+    if isinstance(transform, str) and transform.strip() and transform.strip() != "none":
+        functions.append(transform.strip())
+    if functions:
+        values["transform"] = " ".join(functions)
+    return values
+
+
 def _styleFromDict(style: Mapping[str, Any]) -> Style:
     """``styleFromMapping`` for a plain mapping, memoized by its content."""
     key = None
@@ -681,6 +727,7 @@ def _styleFromDict(style: Mapping[str, Any]) -> Style:
     for name, value in style.items():
         alias = STYLE_ALIASES.get(name)
         values[alias if alias is not None else name] = value
+    values = _foldIndividualTransforms(values)
     values = _expandShorthands(values)
     display = values.get("display")
     if isinstance(display, str):

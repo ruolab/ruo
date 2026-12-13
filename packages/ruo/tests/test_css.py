@@ -835,3 +835,21 @@ def test_imported_css_source_is_kept() -> None:
         assert globalCss() == ".x { color: red; }"
     finally:
         clearGlobalStylesheets()
+
+
+def test_individual_transform_properties_fold_into_transform() -> None:
+    from ruo.css import resolveStyleSheet, stylesheetFromCss
+
+    def transform(declarations: str) -> object:
+        sheet = stylesheetFromCss(".a { " + declarations + " }")
+        return resolveStyleSheet(sheet, "a", "View").transform
+
+    assert transform("translate: 4px 2px;") == "translate(4px, 2px)"
+    assert transform("rotate: x 30deg;") == "rotateX(30deg)"
+    assert transform("scale: 1 2 3;") == "scale3d(1, 2, 3)"
+    # CSS order: translate, rotate, scale, then the transform list.
+    assert (
+        transform("transform: skewX(5deg); scale: 2; rotate: 45deg; translate: 10px;")
+        == "translate(10px) rotate(45deg) scale(2) skewX(5deg)"
+    )
+    assert transform("translate: none;") is None
