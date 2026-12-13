@@ -69,23 +69,15 @@ tmp/
 }
 """,
     "ruoconfig.py": """\
-from pathlib import Path
-
-from ruo.css import stylesheetFromCss
-
 title = "My App"
 size = (390, 844)
 backend = "auto"  # desktop window, or web without a display
-
-ROOT = Path(__file__).parent
-
-
-def styles():
-    \"\"\"The app stylesheet: global.css, always present.\"\"\"
-    return stylesheetFromCss((ROOT / "src" / "global.css").read_text(encoding="utf-8"))
 """,
     "src/app/layout.py": """\
 from ruo import View, useRouter
+
+# Imported CSS applies to the app, like Vite: no config needed.
+import "../global.css"
 
 
 def Layout(children):
