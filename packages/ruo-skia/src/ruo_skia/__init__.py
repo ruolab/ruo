@@ -685,6 +685,8 @@ class _Animation:
     fromValue: Any
     toValue: Any
     discrete: bool = False
+    delay: float = 0.0
+    easing: str = "ease"
 
 
 class _SvgCanvas:
@@ -796,10 +798,10 @@ class SkiaBackend:
     def removeChild(self, parent: _Node, child: Any) -> None:
         if isinstance(child, _Node):
             self._invalidate(self._paintBounds(child))
-            for animation in self._animations.get(id(child), {}).values():
-                self._emitTransitionCancel(animation)
-            for animation in self._cssAnimations.get(id(child), ()):
-                self._emitAnimationCancel(animation)
+            for transitionAnimation in self._animations.get(id(child), {}).values():
+                self._emitTransitionCancel(transitionAnimation)
+            for cssAnimation in self._cssAnimations.get(id(child), ()):
+                self._emitAnimationCancel(cssAnimation)
             self._animations.pop(id(child), None)
             self._animated.pop(id(child), None)
             self._cssAnimations.pop(id(child), None)
@@ -1558,6 +1560,8 @@ class SkiaBackend:
             return
         declared = _transitionDuration(current)
         duration = self.defaultTransition if declared is None else declared
+        delay = _transitionDelay(current)
+        easing = _transitionEasing(current)
         allowed = _transitionProperties(current)
         animations = self._animations.get(id(node))
         overlay = self._animated.get(id(node))
@@ -1591,7 +1595,15 @@ class SkiaBackend:
             if interrupted is not None:
                 self._emitTransitionCancel(interrupted)
             animations[prop] = _Animation(
-                node, prop, time.monotonic(), duration, fromValue, newValue, discrete
+                node,
+                prop,
+                time.monotonic(),
+                duration,
+                fromValue,
+                newValue,
+                discrete,
+                delay,
+                easing,
             )
             self._emitAnimationEvent(node, TransitionEvent("transitionrun", property_name=prop))
             self._emitAnimationEvent(node, TransitionEvent("transitionstart", property_name=prop))
@@ -1773,8 +1785,18 @@ class SkiaBackend:
         for nodeId, animations in list(self._animations.items()):
             overlay = self._animated.get(nodeId)
             for prop, animation in list(animations.items()):
+                if animation.duration > 0 and now < animation.start + animation.delay:
+                    if overlay is None:
+                        overlay = {}
+                        self._animated[nodeId] = overlay
+                    overlay[prop] = animation.fromValue
+                    self._invalidate(animation.node.frame)
+                    active = True
+                    continue
                 elapsed = (
-                    0.0 if animation.duration <= 0 else (now - animation.start) / animation.duration
+                    0.0
+                    if animation.duration <= 0
+                    else (now - animation.start - animation.delay) / animation.duration
                 )
                 if elapsed >= 1.0:
                     if overlay:
@@ -1796,7 +1818,7 @@ class SkiaBackend:
                 if animation.discrete:
                     overlay[prop] = animation.toValue if elapsed >= 0.5 else animation.fromValue
                 else:
-                    eased = _ease(elapsed)
+                    eased = _easing(animation.easing, elapsed)
                     if isinstance(animation.fromValue, str) and isinstance(animation.toValue, str):
                         overlay[prop] = _interpolatedValue(
                             animation.fromValue, animation.toValue, eased
@@ -4828,6 +4850,48 @@ def _transitionDuration(style: Style) -> float | None:
         return None
     value = float(match.group(1))
     return value if match.group(2) == "s" else value / 1000.0
+
+
+def _transitionDelay(style: Style) -> float:
+    """Delay in seconds, from ``transitionDelay`` or the ``transition`` shorthand."""
+    raw: Any = style.transitionDelay
+    if raw is None:
+        raw = style.transition
+    if raw is None:
+        return 0.0
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return max(float(raw), 0.0) / 1000.0
+    times = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(raw))
+    if not times:
+        return 0.0
+    # In the shorthand, the first time is the duration and the second the delay.
+    value, unit = times[1] if style.transitionDelay is None and len(times) > 1 else times[0]
+    number = float(value)
+    return number if unit == "s" else number / 1000.0
+
+
+def _transitionEasing(style: Style) -> str:
+    """Timing function, from ``transitionTimingFunction`` or the shorthand."""
+    raw = style.transitionTimingFunction
+    if raw is None and style.transition:
+        text = str(style.transition)
+        function = re.search(
+            r"(cubic-bezier\([^)]*\)|steps\([^)]*\)|linear\([^)]*\)|spring\([^)]*\))", text
+        )
+        if function is not None:
+            return function.group(1)
+        for keyword in (
+            "ease-in-out",
+            "ease-in",
+            "ease-out",
+            "ease",
+            "linear",
+            "step-start",
+            "step-end",
+        ):
+            if re.search(rf"\b{re.escape(keyword)}\b", text):
+                return keyword
+    return str(raw or "ease")
 
 
 def _transitionProperties(style: Style) -> set[str] | None:
@@ -9073,20 +9137,14 @@ def run(
                 previous = dragging.get("drop")
                 if target is not previous:
                     if previous is not None:
-                        dispatchEvent(
-                            DragEvent("dragleave", x=docX, y=docY), previous
-                        )
+                        dispatchEvent(DragEvent("dragleave", x=docX, y=docY), previous)
                     if target is not None:
-                        dispatchEvent(
-                            DragEvent("dragenter", x=docX, y=docY), target
-                        )
+                        dispatchEvent(DragEvent("dragenter", x=docX, y=docY), target)
                     dragging["drop"] = target
                     dragging["dropAllowed"] = False
                 dragging["dropX"], dragging["dropY"] = docX, docY
                 if target is not None:
-                    result = dispatchEvent(
-                        DragEvent("dragover", x=docX, y=docY), target
-                    )
+                    result = dispatchEvent(DragEvent("dragover", x=docX, y=docY), target)
                     dragging["dropAllowed"] = bool(
                         callable(target.props.get("onDrop"))
                         or (result is not None and result.default_prevented)
@@ -9130,9 +9188,7 @@ def run(
                 # drop is only allowed when the target accepted the drag or
                 # declares an onDrop handler; otherwise it is a leave.
                 kind = "drop" if dragging.get("dropAllowed") else "dragleave"
-                dispatchEvent(
-                    DragEvent(kind, x=dragging["dropX"], y=dragging["dropY"]), target
-                )
+                dispatchEvent(DragEvent(kind, x=dragging["dropX"], y=dragging["dropY"]), target)
             dragging["dropAllowed"] = False
             if handler is not None and callable(handler.props.get("onDragEnd")):
                 handler.props["onDragEnd"]()
