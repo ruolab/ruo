@@ -13,6 +13,9 @@ members = ["packages/*"]
 [tool.uv.sources]
 elui = { workspace = true }
 ruo = { workspace = true }
+ruo-go = { workspace = true }
+ruo-tailwindcss = { workspace = true }
+ruo-web = { workspace = true }
 ruo-lang = { workspace = true }
 ruo-ui = { workspace = true }
 ruo-router = { workspace = true }
