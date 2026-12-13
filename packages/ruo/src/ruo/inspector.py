@@ -111,11 +111,12 @@ def _card(children: list[Element], *, width: str | None = None) -> Element:
     )
 
 
-def ErrorOverlay(message: str, details: str = "") -> Element:
-    """Next.js-style error sheet over a dimmed app.
+def ErrorOverlay(message: str, details: str = "", compact: bool = True) -> Element:
+    """Next.js-style error overlay over a dimmed app.
 
-    On a narrow screen the sheet takes the full width of its parent, like the
-    new Next.js overlay on mobile; on wider screens it is capped and centered.
+    *compact* is the phone layout: a bottom sheet taking the full width of
+    its parent, like react-native or Expo. Wider screens get the centered
+    dialog of Next.js 16 instead. The content is the same everywhere.
     """
     path, line = errorLocation(details)
     frame = codeFrame(path, line)
@@ -140,24 +141,28 @@ def ErrorOverlay(message: str, details: str = "") -> Element:
         )
 
     return View(
+        _role="error-overlay",
         style=Style(
             position="absolute",
             inset=0,
             backgroundColor="#000000D9",
             display="flex",
             flexDirection="column",
-            justifyContent="flex-end",
+            justifyContent="flex-end" if compact else "center",
             alignItems="center",
+            padding=0 if compact else 24,
             zIndex=9999,
         ),
         children=[
             View(
+                _role="error-sheet",
                 style=Style(
                     width="100%",
-                    maxWidth=760,
-                    maxHeight="92%",
+                    maxWidth=760 if compact else 640,
+                    maxHeight="92%" if compact else "85%",
                     overflow="auto",
                     backgroundColor="#0A0A0A",
+                    borderRadius=16 if not compact else None,
                     borderTopLeftRadius=16,
                     borderTopRightRadius=16,
                     borderWidth=1,
