@@ -309,7 +309,7 @@ def test_class_name_nodes_inline_only_their_own_style() -> None:
 
 
 def test_manifest_and_service_worker_make_the_app_installable() -> None:
-    from ruo_web.server import _manifest, _SERVICE_WORKER
+    from ruo_web.server import _SERVICE_WORKER, _manifest
 
     manifest = _manifest(None)
     assert manifest["display"] == "standalone"
@@ -342,3 +342,21 @@ def test_ruo_url_becomes_the_web_address() -> None:
     assert session.eventsUrl == "http://192.168.1.72:43537/events"
     with pytest.raises(ValueError):
         parseRuoUrl("ftp://example.com")
+
+
+def test_semantics_are_serialized_as_aria() -> None:
+    backend = WebBackend()
+    button = backend.createInstance(
+        "Button", {"accessibilityLabel": "Delete the file", "disabled": True}
+    )
+    backend.appendChild(button, backend.createText("Delete"))
+
+    tree = serialize(button)
+    assert tree["aria"] == {
+        "role": "button",
+        "aria-label": "Delete the file",
+        "aria-disabled": "true",
+    }
+
+    plain = serialize(backend.createInstance("View", {}))
+    assert "aria" not in plain
