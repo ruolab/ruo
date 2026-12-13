@@ -61,6 +61,8 @@ class WebApp:
             size=Size(*size),
             styles=styles() if callable(styles) else styles,
         )
+        # Static files served as-is ("public/" in a project), like Vite.
+        self.public: Path | None = None
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
         self.lock = threading.Lock()
         # Renders happen from HTTP handlers and the reload thread: serialize
@@ -376,6 +378,15 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
                 finally:
                     webApp.unsubscribe(channel)
                 return
+            asset = _publicFile(webApp.public, path)
+            if asset is not None:
+                data = asset.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", _mimeType(asset))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path.startswith("/font/"):
                 font = _fontFiles().get(path.rsplit("/", 1)[-1])
                 if font is None:
@@ -428,6 +439,7 @@ def serve(
     onReady: Callable[[str], None] | None = None,
     watch: str | Path | None = None,
     commands: bool = True,
+    public: str | Path | None = None,
 ) -> None:
     """Render *app* and serve it over HTTP until interrupted.
 
@@ -435,6 +447,7 @@ def serve(
     rebuilt (atomically) after every change.
     """
     webApp = WebApp(app, styles, size)
+    webApp.public = Path(public) if public is not None else None
     webApp.render()
     httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp))
     url = f"http://{host}:{httpd.server_address[1]}/"
@@ -455,6 +468,46 @@ def serve(
         stop.set()
         restoreKeys()
         httpd.server_close()
+
+
+_MIME_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".ico": "image/x-icon",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain; charset=utf-8",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+}
+
+
+def _mimeType(path: Path) -> str:
+    return _MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+
+
+def _publicFile(public: Path | None, urlPath: str) -> Path | None:
+    """The file of the public directory behind *urlPath*, if any.
+
+    Files are served both at their own name (``/logo.svg``, Vite-style) and
+    under ``/public/`` (``/public/logo.svg``, the path app code uses).
+    """
+    if public is None:
+        return None
+    root = public.resolve()
+    relative = urlPath.lstrip("/")
+    if relative.startswith("public/"):
+        relative = relative[len("public/") :]
+    if not relative or relative.endswith("/"):
+        return None
+    candidate = (root / relative).resolve()
+    if candidate != root and root not in candidate.parents:
+        return None
+    return candidate if candidate.is_file() else None
 
 
 def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> Callable[[], None]:
