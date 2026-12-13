@@ -964,13 +964,17 @@ def test_object_fit_rect() -> None:
 
 
 def test_outline_parts() -> None:
-    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0)
-    assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00", outlineOffset=2)) == (
+    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0, "solid")
+    assert _outlineParts(Style(outline="1px dashed blue")) == (1.0, "blue", 0.0, "dashed")
+    assert _outlineParts(
+        Style(outlineWidth=3, outlineColor="#00FF00", outlineOffset=2, outlineStyle="dotted")
+    ) == (
         3.0,
         "#00FF00",
         2.0,
+        "dotted",
     )
-    assert _outlineParts(Style()) == (0.0, None, 0.0)
+    assert _outlineParts(Style()) == (0.0, None, 0.0, "solid")
 
 
 def test_transform_origin() -> None:
@@ -1762,3 +1766,38 @@ def test_ime_context_composes_with_the_simple_context() -> None:
     context.connect("preedit-changed", lambda _context, text: preedit.append(text))
     # No IM key is mapped in the headless display, but the signals are wired.
     assert committed == [] and preedit == []
+
+
+def test_custom_host_component_in_the_skia_backend() -> None:
+    from ruo import Root, registerHostComponent
+    from ruo.element import el
+    from ruo.host import unregisterHostComponent
+    from ruo_skia import _Node
+
+    registerHostComponent("Chart", lambda props: _Node("Chart", dict(props)))
+    try:
+        backend = SkiaBackend()
+        node = backend.createInstance("View", {"style": Style(width=200, height=100)})
+        root = Root(backend, node, size=Size(200, 100))
+        root.render(el("Chart", value=1))
+        chart = node.children[0]
+        assert chart.kind == "Chart"
+        assert chart.props["value"] == 1
+
+        root.render(el("Chart", value=2))
+        assert node.children[0] is chart  # updated in place
+        assert chart.props["value"] == 2
+    finally:
+        unregisterHostComponent("Chart")
+
+
+def test_a_custom_host_component_must_build_a_backend_node() -> None:
+    from ruo import registerHostComponent
+    from ruo.host import unregisterHostComponent
+
+    registerHostComponent("Bad", lambda props: "not a node")
+    try:
+        with pytest.raises(TypeError, match="must build a Skia node"):
+            SkiaBackend().createInstance("Bad", {})
+    finally:
+        unregisterHostComponent("Bad")
