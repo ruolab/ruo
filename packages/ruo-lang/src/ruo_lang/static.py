@@ -1,19 +1,92 @@
 """Static asset imports for JSX-enabled modules.
 
-``from "global.css" import styles`` (rewritten by the JSX transform to
-``styles = __ruo_static__("global.css")``) loads a file relative to the
+``import "global.css"`` or ``from "data.json" import key`` (rewritten by the
+JSX transform to ``__ruo_static__(...)`` calls) load files relative to the
 importing module, like static imports in JS frameworks.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Callable
+import sys
+import types
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
 
-__all__ = ["loadStatic", "staticLoader"]
+__all__ = ["loadStatic", "resolveStaticPath", "staticLoader"]
+
+
+def _aliases() -> Mapping[str, str]:
+    """The project aliases (``{"@": "src"}``), if any are configured."""
+    try:
+        from ruo.config import configuredAliases
+    except ImportError:
+        return {}
+    return configuredAliases()
+
+
+def resolveStaticPath(
+    name: str,
+    base: str | Path = ".",
+    root: str | Path | None = None,
+    aliases: Mapping[str, str] | None = None,
+) -> Path:
+    """The file behind a static import name.
+
+    - aliases rewrite a prefix: ``"@/global.css"`` with ``{"@": "src"}``
+      becomes ``src/global.css``;
+    - a dotted module name maps to a path: ``"app.screen"`` is
+      ``app/screen.py`` (or ``app/screen``, or ``app/screen/index.py``);
+    - anything else is a plain relative path.
+    """
+    baseDir = Path(base).resolve()
+    limit = Path(root).resolve() if root is not None else baseDir
+    text = name
+    aliased = False
+    table = dict(aliases) if aliases is not None else dict(_aliases())
+    for prefix in sorted(table, key=len, reverse=True):
+        if text == prefix:
+            text = table[prefix]
+            aliased = True
+            break
+        if text.startswith(prefix + "/"):
+            text = table[prefix].rstrip("/") + text[len(prefix) :]
+            aliased = True
+            break
+    # Alias targets are relative to the project root ("@" -> "src"), plain
+    # paths to the importing module.
+    origin = limit if aliased else baseDir
+    candidate = (origin / text).resolve()
+    if candidate != limit and limit not in candidate.parents:
+        raise ValueError(f"static import escapes the project: {name}")
+    if candidate.is_file():
+        return candidate
+    if "/" not in text and "." in text.strip("."):
+        dotted = (origin / Path(*text.split("."))).resolve()
+        for option in (dotted, dotted.with_suffix(".py"), dotted / "index.py"):
+            if option.is_file():
+                return option
+    raise FileNotFoundError(f"static import not found: {name}")
+
+
+def _loadModule(target: Path, root: Path) -> types.ModuleType:
+    """Execute a Python file like an imported module (JSX included)."""
+    from ruo_lang.import_hook import JsxLoader
+
+    digest = hashlib.md5(str(target).encode()).hexdigest()[:10]
+    moduleName = f"_ruo_static_{target.stem}_{digest}"
+    existing = sys.modules.get(moduleName)
+    if existing is not None:
+        return existing
+    module = types.ModuleType(moduleName)
+    module.__file__ = str(target)
+    module.__package__ = ""
+    JsxLoader(str(target), str(root)).exec_module(module)
+    sys.modules[moduleName] = module
+    return module
 
 
 def loadStatic(
@@ -21,17 +94,20 @@ def loadStatic(
     base: str | Path = ".",
     root: str | Path | None = None,
     key: str | None = None,
+    aliases: Mapping[str, str] | None = None,
 ) -> Any:
     """Load a static asset imported from *name*, relative to *base*.
 
-    - ``.css`` files become a :class:`ruo.style.StyleSheet` (parse the same
-      way as :func:`ruo.css.stylesheetFromCss`);
+    - ``.css`` files become a :class:`ruo.style.StyleSheet` and are also
+      registered as global app styles, like Vite injecting imported CSS
+      (``import "./global.css"`` is enough);
+    - ``.py`` files become the executed module, or one of its *key*s;
     - ``.svg`` files become their markup, ready for ``Image(src=...)``;
     - ``.json`` files become the decoded value, or one of its *key*s;
     - anything else (images, fonts, data) becomes the file path.
 
-    *key* is set by ``from "x" import key``: only JSON files have keys, so
-    named imports of other assets are rejected (use ``import "x" as name``).
+    *key* is set by ``from "x" import key``: JSON objects and Python modules
+    have keys; CSS and SVG load whole, and binary files are rejected.
 
     Imports cannot escape *root* (the project directory, or the importing
     module's directory when not given), so ``../global.css`` works from
@@ -39,21 +115,28 @@ def loadStatic(
     """
     baseDir = Path(base).resolve()
     limit = Path(root).resolve() if root is not None else baseDir
-    target = (baseDir / name).resolve()
-    if target != limit and limit not in target.parents:
-        raise ValueError(f"static import escapes the project: {name}")
-    if not target.is_file():
-        raise FileNotFoundError(f"static import not found: {name}")
+    target = resolveStaticPath(name, baseDir, limit, aliases)
     suffix = target.suffix.lower()
-    if key is not None and suffix not in (".json", ".css", ".svg"):
+    if key is not None and suffix not in (".json", ".css", ".svg", ".py"):
         raise ValueError(
-            f"{name}: only JSON, CSS and SVG files can be imported by name, "
+            f"{name}: only JSON, CSS, SVG and Python files can be imported by name, "
             f'use import "{name}" as {key}'
         )
     if suffix == ".css":
-        from ruo.css import stylesheetFromCss
+        from ruo.css import registerGlobalStylesheet, stylesheetFromCss
 
-        return stylesheetFromCss(target.read_text(encoding="utf-8"))
+        sheet = stylesheetFromCss(target.read_text(encoding="utf-8"))
+        registerGlobalStylesheet(sheet)
+        return sheet
+    if suffix == ".py":
+        module = _loadModule(target, limit)
+        if key is None:
+            return module
+        try:
+            return getattr(module, key)
+        except AttributeError:
+            exported = ", ".join(sorted(n for n in vars(module) if not n.startswith("_")))
+            raise AttributeError(f'{name}: no "{key}" (defined: {exported or "nothing"})') from None
     if suffix == ".svg":
         return target.read_text(encoding="utf-8")
     if suffix == ".json":
