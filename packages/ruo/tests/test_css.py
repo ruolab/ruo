@@ -737,3 +737,11 @@ def test_dark_class_overrides_root_variables() -> None:
     sheet = stylesheetFromCss(":root { --primary: #18181B; } .dark { --primary: #FAFAFA; }")
     _style, variables = resolveStyleAndVariables(sheet, "dark", "View")
     assert variables["--primary"] == "#FAFAFA"
+
+
+def test_escaped_class_names_resolve() -> None:
+    # Tailwind writes fractional utilities as `.h-1\.5`; the selector parser
+    # must unescape the name so the element's class "h-1.5" matches.
+    sheet = stylesheetFromCss(".h-1\\.5 { height: 6px; }\n.w-1\\/2 { width: 50%; }")
+    assert resolveStyleSheet(sheet, "h-1.5").height == "6px"
+    assert resolveStyleSheet(sheet, "w-1/2").width == "50%"
