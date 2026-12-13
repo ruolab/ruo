@@ -151,10 +151,76 @@ tmp/
     .cursor-pointer { cursor: pointer; }
 }
 
-/* Responsive shell: the sidebar is the desktop model, the bottom bar the
-   mobile one. Only one of them is displayed. */
-.sidebar { display: flex; }
-.bottom-nav { display: none; }
+.w-6 { width: 24px; }
+.h-6 { height: 24px; }
+.mt-auto { margin-top: auto; }
+.uppercase { text-transform: uppercase; }
+
+/* Desktop: a shadcn-style sidebar, soft surfaces and one quiet active item. */
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 248px;
+    padding: 12px;
+    border-right: 1px solid var(--border);
+    background-color: var(--card);
+}
+
+.nav-item {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.nav-item-active {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-weight: 500;
+    box-shadow: 0 1px 2px #00000014;
+}
+
+/* Mobile: the Expo tab bar, icon-ish indicator over the label. */
+.bottom-nav {
+    display: none;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    padding: 6px 0 10px;
+    border-top: 1px solid var(--border);
+    background-color: var(--card);
+}
+
+.bottom-item {
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 6px 18px;
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.bottom-item-active {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.bottom-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 7px;
+    background-color: var(--border);
+}
+
+.bottom-dot-active {
+    background-color: var(--accent);
+}
 
 @media (max-width: 767px) {
     .sidebar { display: none; }
@@ -188,15 +254,20 @@ from utils.nav import ITEMS
 
 
 def Sidebar():
+    # The large-screen model: a shadcn-style sidebar, soft and quiet.
     router = useRouter()
     return (
-        <View className="sidebar flex-col gap-1 p-3 border-r w-60">
-            <Text className="text-lg font-bold px-3 py-2">Ruo</Text>
+        <View className="sidebar">
+            <View className="flex-row items-center gap-2 px-3 py-2">
+                <View className="w-6 h-6 rounded-md bg-accent" />
+                <Text className="text-lg font-bold">Ruo</Text>
+            </View>
+            <Text className="text-xs text-muted uppercase px-3 py-1">Platform</Text>
             {[
                 <View
                     className={cn(
-                        "flex-row items-center gap-2 px-3 py-2 rounded-md cursor-pointer text-sm",
-                        "bg-card font-medium" if path == router.pathname else "text-muted",
+                        "nav-item",
+                        "nav-item-active" if path == router.pathname else "",
                     )}
                     onPress={lambda target=path: router.push(target)}
                 >
@@ -204,6 +275,9 @@ def Sidebar():
                 </View>
                 for label, path in ITEMS
             ]}
+            <View className="mt-auto px-3 py-2">
+                <Text className="text-xs text-muted">v0.1.0</Text>
+            </View>
         </View>
     )
 """,
@@ -215,18 +289,25 @@ from utils.nav import ITEMS
 
 
 def BottomNav():
+    # The mobile model: an Expo-style tab bar.
     router = useRouter()
     return (
-        <View className="bottom-nav flex-row justify-around py-2 border-t">
+        <View className="bottom-nav">
             {[
                 <View
                     className={cn(
-                        "flex-col items-center gap-1 px-2 cursor-pointer",
-                        "font-medium" if path == router.pathname else "text-muted",
+                        "bottom-item",
+                        "bottom-item-active" if path == router.pathname else "",
                     )}
                     onPress={lambda target=path: router.push(target)}
                 >
-                    <Text className="text-xs">{label}</Text>
+                    <View
+                        className={cn(
+                            "bottom-dot",
+                            "bottom-dot-active" if path == router.pathname else "",
+                        )}
+                    />
+                    <Text>{label}</Text>
                 </View>
                 for label, path in ITEMS
             ]}
