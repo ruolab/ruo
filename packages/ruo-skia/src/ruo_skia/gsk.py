@@ -21,6 +21,18 @@ from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
 from ruo.devkeys import installKeyCommands as _installKeyCommands
+from ruo.events import (
+    ClipboardEvent,
+    DragEvent,
+    FocusEvent,
+    InputEvent,
+    KeyboardEvent,
+    MouseEvent,
+    PointerCapture,
+    PointerEvent,
+    ScrollEvent,
+    WheelEvent,
+)
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
@@ -34,6 +46,7 @@ from ruo_skia import (
     _filterMatrix,
     _fontSize,
     _hit,
+    _hitPoints,
     _insetValue,
     _isSvgSource,
     _lengthValue,
@@ -2101,12 +2114,19 @@ def run(
         "dragging": None,
         "dragAnchor": None,
         "dragStart": None,
+        "dragOver": None,
+        "focusValue": None,
         "selectionStart": None,
         "selectionEnd": None,
         "devtools": False,
         "overlay": None,
         "errorMode": False,
         "webUrl": None,
+        "capture": PointerCapture(),
+        "captureNode": None,
+        "captureOrigin": (0.0, 0.0),
+        "buttons": 0,
+        "pointerId": 1,
     }
 
     def currentStyles() -> StyleSheet:
@@ -2586,29 +2606,159 @@ def run(
                     target.props["_focusVisible"] = True
                 view.queue_draw()
                 return
+            previousId = str(id(previous)) if previous is not None else None
+            targetId = str(id(target)) if target is not None else None
             if previous is not None:
+                if previous.kind == "Input":
+                    value = str(previous.props.get("value", ""))
+                    if value != state.get("focusValue"):
+                        dispatchEvent(InputEvent("change", data=value), nodePath(previous))
                 previous.props["_focused"] = False
                 previous.props["_focusVisible"] = False
                 previous.props["_caret"] = True
                 handler = previous.props.get("onFocus")
                 if callable(handler):
                     handler(False)
+                for kind in ("blur", "focusout"):
+                    dispatchEvent(
+                        FocusEvent(kind, related_target=targetId),
+                        nodePath(previous),
+                    )
             state["focused"] = target
             view._ruoFocusedNode = target
             if target is not None:
                 target.props["_focused"] = True
                 target.props["_focusVisible"] = visible
                 target.props["_caret"] = True
+                state["focusValue"] = (
+                    str(target.props.get("value", "")) if target.kind == "Input" else None
+                )
                 handler = target.props.get("onFocus")
                 if callable(handler):
                     handler(True)
+                for kind in ("focus", "focusin"):
+                    dispatchEvent(
+                        FocusEvent(kind, related_target=previousId),
+                        nodePath(target),
+                    )
+            announce(target)
             view.queue_draw()
+
+        def announce(target: Any) -> None:
+            """Expose the focused node to ATK (screen readers read it)."""
+            from ruo.a11y import semanticsOf
+
+            if target is None:
+                view.update_property([Gtk.AccessibleProperty.LABEL], [title])
+                return
+            semantics = semanticsOf(target.kind, target.props, getattr(target, "children", ()))
+            label = semantics.label if semantics is not None else None
+            parts = [label or str(target.kind)]
+            if semantics is not None:
+                parts[0] = f"{label or target.kind} ({semantics.role})"
+                if semantics.value:
+                    parts.append(semantics.value)
+            view.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [" : ".join(parts)],
+            )
+
+        def nodePath(item: Any) -> list[str]:
+            """Target-first path of a node, as the runtime dispatch expects."""
+            path: list[str] = []
+            current = item
+            while current is not None:
+                path.append(str(id(current)))
+                current = current.parent
+            return path
+
+        def dispatchEvent(event: Any, path: list[str]) -> Any:
+            root = state.get("root")
+            if root is None or not path:
+                return None
+            return root.dispatch(event, path)
+
+        def sendPointer(
+            kind: str,
+            item: Any,
+            x: float,
+            y: float,
+            button: int,
+            buttons: int,
+            detail: int = 0,
+        ) -> None:
+            """Dispatch a pointer event and its DOM mouse counterpart."""
+            path = nodePath(item)
+            pointerId = state["pointerId"]
+            dispatchEvent(
+                PointerEvent(
+                    kind,
+                    x=x,
+                    y=y,
+                    button=button,
+                    buttons=buttons,
+                    pointer_id=pointerId,
+                    pointer_type="mouse",
+                ),
+                path,
+            )
+            mouse = {
+                "pointerdown": "mousedown",
+                "pointermove": "mousemove",
+                "pointerup": "mouseup",
+            }.get(kind)
+            if mouse is not None:
+                dispatchEvent(
+                    MouseEvent(
+                        mouse,
+                        x=x,
+                        y=y,
+                        button=button,
+                        buttons=buttons,
+                        pointer_id=pointerId,
+                        pointer_type="mouse",
+                        detail=detail,
+                    ),
+                    path,
+                )
+
+        def sendKey(kind: str, keyval: int, mods: int) -> Any:
+            """Dispatch a DOM keyboard event; key/code come from GDK's keyval."""
+            name = Gdk.keyval_name(keyval) or ""
+            key = name
+            if len(name) == 1 and name.isalpha():
+                key = name.upper() if mods & Gdk.ModifierType.SHIFT_MASK else name.lower()
+            code = f"Key{name.upper()}" if len(name) == 1 and name.isalpha() else name
+            modifiers: set[str] = set()
+            if mods & Gdk.ModifierType.CONTROL_MASK:
+                modifiers.add("Control")
+            if mods & Gdk.ModifierType.SHIFT_MASK:
+                modifiers.add("Shift")
+            if mods & Gdk.ModifierType.ALT_MASK:
+                modifiers.add("Alt")
+            if mods & (Gdk.ModifierType.META_MASK | Gdk.ModifierType.SUPER_MASK):
+                modifiers.add("Meta")
+            focused = state.get("focused")
+            item = focused if focused is not None else state.get("node")
+            path = nodePath(item) if item is not None else []
+            return dispatchEvent(
+                KeyboardEvent(
+                    kind,
+                    key=key,
+                    code=code,
+                    modifiers=frozenset(modifiers),
+                ),
+                path,
+            )
 
         def onClick(gesture: Any, pressCount: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
-            hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
+            docX = x + state["scrollX"]
+            docY = y + state["scrollY"]
+            points = _hitPoints(node, docX, docY)
+            hits = [item for item, _, _ in points]
             # A press focuses the control under the pointer; the ring only
             # shows for keyboard focus, but a text input still gets its caret.
             target = next((h for h in reversed(hits) if _focusable(h)), None)
@@ -2659,7 +2809,46 @@ def run(
                 applyTextSelection(None, None)
             state["dragging"] = rendered if rendered is not None else inputNode
             state["dragAnchor"] = state.get("selectionStart")
+            gtkButton = 1
+            with contextlib.suppress(Exception):
+                gtkButton = int(gesture.get_current_button())
+            button = {1: 0, 2: 1, 3: 2}.get(gtkButton, max(gtkButton - 1, 0))
+            mask = {0: 1, 1: 4, 2: 2}.get(button, 0)
+            if points:
+                item, localX, localY = points[-1]
+                state["buttons"] = mask
+                state["pointerId"] = 1
+                state["capture"].press(1, nodePath(item))
+                state["captureNode"] = item
+                state["captureOrigin"] = (docX - localX, docY - localY)
+                sendPointer("pointerdown", item, localX, localY, button, mask)
+                if button == 2:
+                    dispatchEvent(
+                        MouseEvent(
+                            "contextmenu",
+                            x=localX,
+                            y=localY,
+                            button=button,
+                            buttons=mask,
+                        ),
+                        nodePath(item),
+                    )
+                if pressCount == 2:
+                    dispatchEvent(
+                        MouseEvent(
+                            "dblclick",
+                            x=localX,
+                            y=localY,
+                            button=button,
+                            buttons=mask,
+                            detail=pressCount,
+                        ),
+                        nodePath(item),
+                    )
             for item in reversed(hits):
+                # The secondary button opens the context menu instead of pressing.
+                if button == 2:
+                    break
                 handler = item.props.get("onPress")
                 if callable(handler):
                     view._ruoPressedNode = item
@@ -2683,6 +2872,9 @@ def run(
             view.queue_draw()
 
         def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
+            pressed = sendKey("keydown", keyval, mods)
+            if pressed is not None and pressed.default_prevented:
+                return True
             if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
                 node = state.get("node")
                 order = _focusOrder(node) if node is not None else []
@@ -2708,6 +2900,29 @@ def run(
                     handler()
                     return True
             selectionNode = state.get("selectionNode")
+            shortcutMods = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+            clipboardKind = {
+                Gdk.KEY_c: "copy",
+                Gdk.KEY_C: "copy",
+                Gdk.KEY_x: "cut",
+                Gdk.KEY_X: "cut",
+                Gdk.KEY_v: "paste",
+                Gdk.KEY_V: "paste",
+            }.get(keyval)
+            if shortcutMods and clipboardKind is not None:
+                target = focused if focused is not None else selectionNode
+                if target is not None:
+                    result = dispatchEvent(
+                        ClipboardEvent(
+                            clipboardKind,
+                            # The paste payload arrives asynchronously from
+                            # Gdk.Clipboard; the handler still gets the event.
+                            data="" if clipboardKind == "paste" else selectedText(),
+                        ),
+                        nodePath(target),
+                    )
+                    if result is not None and result.default_prevented:
+                        return True
             if (
                 bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
                 and keyval in (Gdk.KEY_a, Gdk.KEY_A)
@@ -2810,6 +3025,14 @@ def run(
                 readClipboard=readClipboard,
             )
             if handled:
+                dispatchEvent(
+                    InputEvent(
+                        "input",
+                        data=str(focused.props.get("value", "")),
+                        input_type="insertText",
+                    ),
+                    nodePath(focused),
+                )
                 view.queue_draw()
             return handled
 
@@ -2818,6 +3041,26 @@ def run(
             if node is None:
                 return
             state["pointer"] = (x, y)
+            docX = x + state["scrollX"]
+            docY = y + state["scrollY"]
+            captured = state.get("captureNode")
+            if captured is not None:
+                # Captured moves may leave the node: the origin recorded at
+                # press keeps local coordinates meaningful.
+                origin = state.get("captureOrigin") or (0.0, 0.0)
+                sendPointer(
+                    "pointermove",
+                    captured,
+                    docX - origin[0],
+                    docY - origin[1],
+                    0,
+                    state["buttons"],
+                )
+            else:
+                movePoints = _hitPoints(node, docX, docY)
+                if movePoints:
+                    item, localX, localY = movePoints[-1]
+                    sendPointer("pointermove", item, localX, localY, 0, state["buttons"])
             painter = Painter(view, state["scrollY"], state["scrollX"])
             dragging = state.get("dragging")
             if dragging is not None:
@@ -2873,9 +3116,62 @@ def run(
                 target.props["onHover"](True)
             view.queue_draw()
 
+        def onReleased(_gesture: Any, _pressCount: int, x: float, y: float) -> None:
+            state["dragging"] = None
+            item = state.get("captureNode")
+            if item is None:
+                return
+            origin = state.get("captureOrigin") or (0.0, 0.0)
+            localX = x + state["scrollX"] - origin[0]
+            localY = y + state["scrollY"] - origin[1]
+            pointerId = state["pointerId"]
+            path = state["capture"].route(pointerId, nodePath(item))
+            dispatchEvent(
+                PointerEvent(
+                    "pointerup",
+                    x=localX,
+                    y=localY,
+                    button=0,
+                    buttons=0,
+                    pointer_id=pointerId,
+                    pointer_type="mouse",
+                ),
+                path,
+            )
+            dispatchEvent(
+                MouseEvent(
+                    "mouseup",
+                    x=localX,
+                    y=localY,
+                    button=0,
+                    buttons=0,
+                    pointer_id=pointerId,
+                    pointer_type="mouse",
+                ),
+                path,
+            )
+            state["capture"].release(pointerId)
+            state["captureNode"] = None
+            state["buttons"] = 0
+
+        def onCancel(_gesture: Any, _sequence: Any = None) -> None:
+            item = state.get("captureNode")
+            if item is None:
+                return
+            pointerId = state["pointerId"]
+            dispatchEvent(
+                PointerEvent("pointercancel", pointer_id=pointerId, pointer_type="mouse"),
+                nodePath(item),
+            )
+            state["capture"].release(pointerId)
+            state["captureNode"] = None
+            state["buttons"] = 0
+
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
-        click.connect("released", lambda *_args: state.__setitem__("dragging", None))
+        click.connect("released", onReleased)
+        with contextlib.suppress(Exception):
+            click.connect("cancel", onCancel)
         view.add_controller(click)
 
         # A drag gesture drives the selection too: motion events are not
@@ -2893,12 +3189,37 @@ def run(
             state["dragHandler"] = handler
             if handler is not None and callable(handler.props.get("onDragStart")):
                 handler.props["onDragStart"](startX + state["scrollX"], startY + state["scrollY"])
+            if handler is not None:
+                dispatchEvent(
+                    DragEvent("dragstart", x=startX, y=startY),
+                    nodePath(handler),
+                )
+
+        def dragPathAt(x: float, y: float) -> list[str] | None:
+            node = state["node"]
+            if node is None:
+                return None
+            hits = _hit(node, x + state["scrollX"], y + state["scrollY"])
+            return nodePath(hits[-1]) if hits else None
 
         def onDragUpdate(_gesture: Any, offsetX: float, offsetY: float) -> None:
             handler = state.get("dragHandler")
             if handler is not None:
                 if callable(handler.props.get("onDrag")):
                     handler.props["onDrag"](offsetX, offsetY)
+                start = state.get("dragStart") or (0.0, 0.0)
+                x = start[0] + offsetX
+                y = start[1] + offsetY
+                dispatchEvent(DragEvent("drag", x=x, y=y), nodePath(handler))
+                over = state.get("dragOver")
+                path = dragPathAt(x, y)
+                if path is not None and path != over:
+                    if over is not None:
+                        dispatchEvent(DragEvent("dragleave"), over)
+                    dispatchEvent(DragEvent("dragenter", x=x, y=y), path)
+                    state["dragOver"] = path
+                if path is not None:
+                    dispatchEvent(DragEvent("dragover", x=x, y=y), path)
                 view.queue_draw()
                 return
             start = state.get("dragStart")
@@ -2928,6 +3249,12 @@ def run(
             state["dragHandler"] = None
             if handler is not None and callable(handler.props.get("onDragEnd")):
                 handler.props["onDragEnd"]()
+            over = state.get("dragOver")
+            if over is not None:
+                dispatchEvent(DragEvent("drop"), over)
+            if handler is not None:
+                dispatchEvent(DragEvent("dragend"), nodePath(handler))
+            state["dragOver"] = None
             state["dragging"] = None
             state["dragStart"] = None
 
@@ -2937,6 +3264,12 @@ def run(
         view.add_controller(drag)
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", onKey)
+
+        def onKeyReleased(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
+            sendKey("keyup", keyval, mods)
+            return False
+
+        key.connect("key-released", onKeyReleased)
         window.add_controller(key)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", onMotion)
@@ -2954,6 +3287,21 @@ def run(
             if pointer is not None and node is not None:
                 hitX = pointer[0] + state["scrollX"]
                 hitY = pointer[1] + state["scrollY"]
+                for item, localX, localY in reversed(_hitPoints(node, hitX, hitY)):
+                    if callable(item.props.get("onWheel")):
+                        result = dispatchEvent(
+                            WheelEvent(
+                                "wheel",
+                                x=localX,
+                                y=localY,
+                                delta_x=deltaX,
+                                delta_y=deltaY,
+                            ),
+                            nodePath(item),
+                        )
+                        if result is not None and result.default_prevented:
+                            return True
+                        break
                 for item in reversed(_hit(node, hitX, hitY)):
                     style = item.props.get("style")
                     if not isinstance(style, Style):
@@ -2969,6 +3317,14 @@ def run(
                         deltaX if canX else 0.0,
                         deltaY if canY else 0.0,
                     ):
+                        dispatchEvent(
+                            ScrollEvent(
+                                "scroll",
+                                scroll_x=item.scrollX,
+                                scroll_y=item.scrollY,
+                            ),
+                            nodePath(item),
+                        )
                         view.queue_draw()
                         return True
             root = state["root"]
@@ -2994,6 +3350,12 @@ def run(
             view.scrollX = valueX
             view.scrollY = valueY
             if changed:
+                item = state.get("node")
+                if item is not None:
+                    dispatchEvent(
+                        ScrollEvent("scroll", scroll_x=valueX, scroll_y=valueY),
+                        nodePath(item),
+                    )
                 view.queue_draw()
             return True
 
