@@ -1939,6 +1939,8 @@ _INHERITED_STYLE_FIELDS = frozenset(
 )
 
 
+_INHERITED_FIELD_NAMES = tuple(sorted(_INHERITED_STYLE_FIELDS))
+
 _inheritCache: dict[tuple[int, int], tuple[_StyleRef, _StyleRef, _StyleRef]] = {}
 
 
@@ -1952,16 +1954,18 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
         cachedResult = hit[2]()
         if cachedResult is not None:
             return cachedResult
-    inherited = None
-    for name in _INHERITED_STYLE_FIELDS:
-        if getattr(style, name) is not None:
-            continue
-        value = getattr(parent, name)
-        if value is not None:
-            if inherited is None:
-                inherited = copy.copy(style)
-            object.__setattr__(inherited, name, value)
-    result = inherited if inherited is not None else style
+    own = style.__dict__
+    above = parent.__dict__
+    updates = {
+        name: above[name]
+        for name in _INHERITED_FIELD_NAMES
+        if own[name] is None and above[name] is not None
+    }
+    result = style
+    if updates:
+        result = copy.copy(style)
+        # Fields of a frozen dataclass live in the instance dict.
+        result.__dict__.update(updates)
     if (
         isinstance(result.color, str)
         and result.color.strip().lower() == "currentcolor"
