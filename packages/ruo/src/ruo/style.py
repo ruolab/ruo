@@ -344,7 +344,9 @@ class Style:
 
 #: Every Style field, read in C: the generated ``__eq__``/``__hash__`` load
 #: each of the ~200 fields in Python bytecode, which dominates style diffing.
-_STYLE_FIELDS = operator.attrgetter(*(item.name for item in fields(Style)))
+_STYLE_FIELDS = operator.attrgetter(
+    *(item.name for item in fields(Style) if item.compare and item.hash is not False)
+)
 
 
 def _styleEq(self: Style, other: object) -> Any:
