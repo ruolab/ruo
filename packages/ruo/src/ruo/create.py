@@ -41,6 +41,7 @@ uv run ruo start --backend toga   # native Toga window
 
 ## Structure
 
+- `global.css`: the app stylesheet (theme tokens, base styles)
 - `app/index.py`: the home screen
 - `app/about.py`: a second screen
 - `app/layout.py`: the layout shared by every screen
@@ -52,10 +53,36 @@ __pycache__/
 tmp/
 .ruo/
 """,
+    "global.css": """\
+:root {
+    --background: #FAFAFA;
+    --foreground: #09090B;
+    --muted: #71717A;
+    --accent: #7C5CFF;
+}
+
+.app {
+    background-color: var(--background);
+    color: var(--foreground);
+    height: 100%;
+    width: 100%;
+}
+""",
     "ruoconfig.py": """\
+from pathlib import Path
+
+from ruo.css import stylesheetFromCss
+
 title = "My App"
 size = (390, 844)
 backend = "auto"  # desktop window, or web without a display
+
+ROOT = Path(__file__).parent
+
+
+def styles():
+    \"\"\"The app stylesheet: global.css, always present.\"\"\"
+    return stylesheetFromCss((ROOT / "global.css").read_text(encoding="utf-8"))
 """,
     "app/layout.py": """\
 from ruo import View, useRouter
@@ -63,7 +90,7 @@ from ruo import View, useRouter
 
 def Layout(children):
     useRouter()
-    return <View style={{"padding": 16}}>{children}</View>
+    return <View className="app" style={{"padding": 16}}>{children}</View>
 """,
     "app/index.py": """\
 from ruo import Text, View, useRouter
