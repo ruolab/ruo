@@ -81,6 +81,13 @@ def Select(
                 </Text>
                 <ChevronDown size={16} />
             </View>
-            {options}
+            <View
+                className={cn(
+                    "flex flex-col",
+                    isOpen and "rounded-md border border-border bg-popover p-1 shadow-md" or "",
+                )}
+            >
+                {options}
+            </View>
         </View>
     )

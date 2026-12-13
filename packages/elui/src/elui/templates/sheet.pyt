@@ -41,7 +41,7 @@ def Sheet(
         <View className="absolute inset-0 z-50 flex bg-black/50">
             <View
                 className={cn(
-                    "absolute flex flex-col gap-3 border-border bg-card p-4 text-card-foreground",
+                    "absolute flex flex-col gap-4 border-border bg-background p-4 shadow-lg",
                     SHEET_SIDES.get(side, SHEET_SIDES["right"]),
                     className,
                 )}

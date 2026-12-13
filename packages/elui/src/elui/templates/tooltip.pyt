@@ -23,7 +23,7 @@ def Tooltip(
     if isOpen and content is not None:
         bubble.append(
             <View
-                className="absolute bottom-full mb-2 flex flex-row items-center rounded-md bg-foreground px-2 py-1"
+                className="absolute bottom-full mb-2 flex flex-row items-center rounded-md bg-foreground px-3 py-1.5"
             >
                 <Text className="text-xs text-background">{renderChildren(content)}</Text>
             </View>

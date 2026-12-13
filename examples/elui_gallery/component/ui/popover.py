@@ -25,7 +25,7 @@ def Popover(
     if isOpen:
         panel.append(
             <View
-                className="absolute top-full z-50 mt-2 flex w-full flex-col gap-2 rounded-md border border-border bg-popover p-3 text-popover-foreground"
+                className="absolute top-full z-50 mt-2 flex w-full flex-col gap-2 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-md"
             >
                 {renderChildren(content)}
             </View>

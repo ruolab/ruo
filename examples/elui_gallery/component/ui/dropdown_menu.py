@@ -31,7 +31,7 @@ def DropdownMenu(
     if isOpen:
         panel.append(
             <View
-                className="absolute top-full z-50 mt-1 flex w-48 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground"
+                className="absolute top-full z-50 mt-1 flex w-48 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
             >
                 {renderChildren(children)}
             </View>

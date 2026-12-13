@@ -38,8 +38,8 @@ def Tabs(
             <View
                 onPress={lambda v=entryValue: select(v)}
                 className={cn(
-                    "px-3 py-1.5 text-sm font-medium",
-                    selected and "border-b-2 border-primary text-foreground"
+                    "rounded-md px-3 py-1 text-sm font-medium",
+                    selected and "bg-background text-foreground shadow-sm"
                     or "text-muted-foreground",
                 )}
             >
@@ -52,7 +52,7 @@ def Tabs(
             )
     return (
         <View className={cn("flex flex-col", className)}>
-            <View className="flex flex-row gap-1 border-b border-border">{triggers}</View>
+            <View className="flex w-fit flex-row gap-1 rounded-lg bg-muted p-1 text-muted-foreground">{triggers}</View>
             {panels}
         </View>
     )

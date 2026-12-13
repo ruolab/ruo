@@ -49,7 +49,7 @@ def Dialog(
         >
             <View
                 className={cn(
-                    "flex w-full flex-col gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground",
+                    "flex w-full flex-col gap-4 rounded-lg border border-border bg-background p-6 shadow-lg",
                     DIALOG_SIZES.get(size, DIALOG_SIZES["default"]),
                     className,
                 )}
