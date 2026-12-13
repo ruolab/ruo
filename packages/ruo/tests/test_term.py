@@ -33,3 +33,20 @@ def test_format_error_unknown_location() -> None:
     output = formatError("something went wrong")
     assert "something went wrong" in output
     assert "fix:" in output
+
+
+def test_error_location_prefers_the_application_file(tmp_path: Path) -> None:
+    from ruo.inspector import errorLocation
+
+    app_file = tmp_path / "screen.py"
+    app_file.write_text("x = 1\n")
+    framework = Path(__import__("ruo").__file__).parent / "runtime.py"
+    details = (
+        "Traceback (most recent call last):\n"
+        f'  File "{app_file}", line 3, in Home\n'
+        "    return View(children=['x'])\n"
+        f'  File "{framework}", line 2788, in _reconcile\n'
+        '    raise TypeError("text children must be inside <Text>")\n'
+        "TypeError: text children must be inside <Text>"
+    )
+    assert errorLocation(details) == (str(app_file), 3)
