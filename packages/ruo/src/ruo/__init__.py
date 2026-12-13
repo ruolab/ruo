@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from ruo.canvas import Canvas, Scene
 from ruo.element import Component, Element, HostComponent, component, normalizeChildren
 from ruo.forms import Form, Label
-from ruo.host import HostConfig
+from ruo.host import HostConfig, registerHostComponent
 from ruo.motion import (
     AnimationControls,
     LazyMotion,
@@ -69,6 +69,7 @@ __all__ = [
     "Form",
     "HostComponent",
     "HostConfig",
+    "registerHostComponent",
     "Image",
     "Input",
     "Label",
