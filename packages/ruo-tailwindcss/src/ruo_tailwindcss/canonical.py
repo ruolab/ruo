@@ -42,7 +42,14 @@ def _layout(cls: Rule) -> list[str]:
     rules += [cls(f"z-{n}", f"z-index: {n};") for n in (0, 10, 20, 30, 40, 50)]
     rules.append(cls("z-auto", "z-index: auto;"))
     rules += [cls(f"{side}-full", f"{side}: 100%;") for side in ("top", "right", "bottom", "left")]
-    basis = {"0": "0", "auto": "auto", "full": "100%", "1/2": "50%", "1/3": "33.333333%"}
+    basis = {
+        "0": "0",
+        "auto": "auto",
+        "full": "100%",
+        "1/2": "50%",
+        "1/3": "33.333333%",
+        "2/3": "66.666667%",
+    }
     rules += [cls(f"basis-{name}", f"flex-basis: {value};") for name, value in basis.items()]
     rules += [cls(f"max-w-{k}", f"max-width: {k}-content;") for k in ("min", "max", "fit")]
     rules += [

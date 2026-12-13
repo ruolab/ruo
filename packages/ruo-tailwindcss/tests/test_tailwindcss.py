@@ -508,3 +508,27 @@ def test_canonical_rules_do_not_leak_into_arbitrary_values() -> None:
 
     # rotate-[10deg] has no simple template, so it must not become "transform: 10deg".
     assert "transform: 10deg" not in css(["rotate-[10deg]"])
+
+
+def test_package_covers_the_registry_template() -> None:
+    import re
+    from importlib.resources import files
+    from typing import Any
+
+    from ruo_tailwindcss import css
+
+    source = files("ruo").joinpath("registry_templates/tailwind.pyt").read_text("utf-8")
+    namespace: dict[str, Any] = {"__name__": "tailwind_template"}
+    exec(compile(source, "tailwind.pyt", "exec"), namespace)
+
+    def names(text: str) -> set[str]:
+        return {re.sub(r"\\(.)", r"\1", m) for m in re.findall(r"\.((?:\\.|[\w-])+)", text)}
+
+    missing = sorted(
+        name
+        for name in names(namespace["tailwindCss"]()) - names(css())
+        # Variants are derived from utilities at match time; these colors are
+        # ELUI theme tokens, not Tailwind ones.
+        if ":" not in name and not re.search(r"brand|success|warning", name)
+    )
+    assert missing == []
