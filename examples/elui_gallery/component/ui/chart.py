@@ -86,6 +86,7 @@ def LineChart(
     variant: str = "default",
     showGrid: bool = False,
     showAxis: bool = False,
+    showLabels: bool = False,
     className: str = "",
 ) -> Element:
     """A polyline chart drawn with Ruo's SVG primitives."""
@@ -112,17 +113,31 @@ def LineChart(
                     opacity={0.15}
                 />
             )
-    if showAxis:
+            if showAxis:
+                decorations.append(
+                    <SvgText x={2} y={y - 2} fill="currentColor" fontSize={9}>
+                        {f"{peak * (4 - step) / 4:g}"}
+                    </SvgText>
+                )
+    elif showAxis:
         decorations.append(
-            <SvgText x={0} y={10} fill="currentColor" fontSize={10}>
+            <SvgText x={2} y={10} fill="currentColor" fontSize={9}>
                 {f"{peak:g}"}
             </SvgText>
         )
         decorations.append(
-            <SvgText x={0} y={height - 2} fill="currentColor" fontSize={10}>
+            <SvgText x={2} y={height - 2} fill="currentColor" fontSize={9}>
                 {"0"}
             </SvgText>
         )
+    if showLabels:
+        for index, entry in enumerate(entries):
+            x = 0.0 if count <= 1 else width * index / (count - 1)
+            decorations.append(
+                <SvgText x={x} y={height - 1} fill="currentColor" fontSize={9}>
+                    {str(entry.get("label", ""))}
+                </SvgText>
+            )
     return (
         <Svg
             width={width}

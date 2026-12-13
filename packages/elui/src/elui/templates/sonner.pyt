@@ -47,8 +47,9 @@ def Sonner(
         )
     return (
         <View
+            style={{"width": 356}}
             className={cn(
-                "absolute z-50 flex w-80 flex-col",
+                "absolute z-50 flex max-w-full flex-col",
                 SONNER_VARIANTS.get(variant, SONNER_VARIANTS["default"]),
                 TOASTER_POSITIONS.get(position, TOASTER_POSITIONS["bottom-right"]),
                 className,

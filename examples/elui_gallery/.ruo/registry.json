@@ -42,7 +42,7 @@
     },
     "elui/chart": {
       "files": {
-        "component/ui/chart.py": "ae21c1ce69bc682adf99c8d6b8f4f07c6b85622a33dd24687c3b15b92cb91482"
+        "component/ui/chart.py": "94e1fcda8ed53d0027c66678a2bc1b16478df32c5e5d0c7de88f90d4cb64e03f"
       }
     },
     "elui/collapsible": {
