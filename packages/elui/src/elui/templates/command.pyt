@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from component.ui.input import Input
 from utils.cn import cn
 
@@ -17,7 +17,10 @@ COMMAND_VARIANTS = {
 
 def Command(
     items: list[dict[str, Any]] | None = None,
-    query: str = "",
+    value: str | None = None,
+    defaultValue: str = "",
+    query: str | None = None,
+    defaultQuery: str = "",
     onQueryChange: Callable[[str], None] | None = None,
     onSelect: Callable[[str], None] | None = None,
     placeholder: str = "Type a command...",
@@ -27,11 +30,27 @@ def Command(
 ) -> Element:
     """A controlled command palette: search field, grouped results, empty state."""
     entries = items or []
+    internalValue, setInternalValue = useState(defaultValue)
+    internalQuery, setInternalQuery = useState(defaultQuery)
+    currentValue = value if value is not None else internalValue
+    currentQuery = query if query is not None else internalQuery
     filtered = [
         entry
         for entry in entries
-        if query.lower() in str(entry.get("label", entry["value"])).lower()
+        if currentQuery.lower() in str(entry.get("label", entry["value"])).lower()
     ]
+
+    def changeQuery(nextQuery: str) -> None:
+        if query is None:
+            setInternalQuery(nextQuery)
+        if onQueryChange is not None:
+            onQueryChange(nextQuery)
+
+    def choose(nextValue: str) -> None:
+        if value is None:
+            setInternalValue(nextValue)
+        if onSelect is not None:
+            onSelect(nextValue)
     rows: list[Element] = []
     lastGroup: str | None = None
     for entry in filtered:
@@ -49,7 +68,7 @@ def Command(
         rows.append(
             <View
                 key={entryValue}
-                onPress={lambda v=entryValue: onSelect(v) if onSelect is not None else None}
+                onPress={lambda v=entryValue: choose(v)}
                 className="flex flex-row items-center gap-2 rounded-sm px-2 py-1.5"
             >
                 <Text className="text-sm">{str(entry.get("label", entryValue))}</Text>
@@ -69,7 +88,7 @@ def Command(
                 className,
             )}
         >
-            <Input value={query} onChange={onQueryChange} placeholder={placeholder} />
+            <Input value={currentQuery} onChange={changeQuery} placeholder={placeholder} />
             {rows}
         </View>
     )

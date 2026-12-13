@@ -52,22 +52,22 @@
     },
     "elui/command": {
       "files": {
-        "component/ui/command.py": "1ea95ba48c4fe56fc23287751d0e4c0a71fe7eba81e8de3501feb7883520aa70"
+        "component/ui/command.py": "1781c0b7cdeff83dfbe6521d6b9bf06096d967db215b26ed36972201cd20b31e"
       }
     },
     "elui/context-menu": {
       "files": {
-        "component/ui/context_menu.py": "71e7427644af51e4bfdb89ba53b9f40a1ab1ddb4f61343b69e1c449dae349646"
+        "component/ui/context_menu.py": "0e58feaf99f0b0eff1efc0ee83fd4389edf0d1b6b497d969c33e0c10f9efac31"
       }
     },
     "elui/drawer": {
       "files": {
-        "component/ui/drawer.py": "086e7f2a54bc86a64bb879e2b8d59360f7316c418e6ccd5941977dc97fce4aab"
+        "component/ui/drawer.py": "2e741c8996731259d8aeb623de94d494edaaf54afe299a5639fbe73d2644f9a0"
       }
     },
     "elui/dropdown-menu": {
       "files": {
-        "component/ui/dropdown_menu.py": "58cbce995b143333b1670057236db4ff6e3ca83a98f912acbf8364c86e4b6ed8"
+        "component/ui/dropdown_menu.py": "8fcc3912f483a644d04966b3593d567e8ee65ebaec717bf2d049c38deaea2cba"
       }
     },
     "elui/empty": {
@@ -102,7 +102,7 @@
     },
     "elui/hover-card": {
       "files": {
-        "component/ui/hover_card.py": "777783113fe01d0ee1cd2120ec964b2b60c4b8c2e3d2569b6fb0e48aeabb7e2a"
+        "component/ui/hover_card.py": "04a83acd1cbb03ba35744d62d22cfb33f98357de076132004247898309a1689c"
       }
     },
     "elui/input": {
@@ -127,7 +127,7 @@
     },
     "elui/menubar": {
       "files": {
-        "component/ui/menubar.py": "31d6e89b60860ce5b85cef8af5ce1c6dc3ba16179ad5de11d9b866a9918bc2cf"
+        "component/ui/menubar.py": "89d6e05c51cf08d3c977fd08947da0c5d92984ca332aff7e112ece5e5c1c9dcd"
       }
     },
     "elui/meter": {

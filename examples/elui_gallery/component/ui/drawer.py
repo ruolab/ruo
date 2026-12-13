@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -18,15 +18,18 @@ DRAWER_SIZES = {"sm": "min-h-32", "default": "min-h-48", "lg": "min-h-72"}
 
 
 def Drawer(
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onClose: Callable[[], None] | None = None,
     children: Any = None,
     variant: str = "default",
     size: str = "default",
     className: str = "",
 ) -> Element:
-    """A controlled bottom sheet with a grabber."""
-    if not open:
+    """A bottom sheet with a grabber; controlled with *open*, or default-open."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+    if not isOpen:
         return <View className="hidden" />
     return (
         <View className="absolute inset-0 z-50 flex flex-col justify-end bg-black/50">

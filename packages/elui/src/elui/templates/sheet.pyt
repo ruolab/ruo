@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from component.ui.button import Button
 from component.ui.icons import X
 from utils.cn import cn
@@ -18,14 +18,24 @@ SHEET_SIDES = {
 
 
 def Sheet(
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onClose: Callable[[], None] | None = None,
     side: str = "right",
     children: Any = None,
     className: str = "",
 ) -> Element:
-    """A controlled panel docked to one edge of the window."""
-    if not open:
+    """A panel docked to one edge; controlled with *open*, or default-open."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
+    def close() -> None:
+        if open is None:
+            setInternal(False)
+        if onClose is not None:
+            onClose()
+
+    if not isOpen:
         return <View className="hidden" />
     return (
         <View className="absolute inset-0 z-50 flex bg-black/50">
@@ -38,7 +48,7 @@ def Sheet(
             >
                 <View className="flex flex-row items-start justify-between gap-2">
                     <View className="flex flex-1 flex-col gap-1.5">{renderChildren(children)}</View>
-                    <Button variant="ghost" size="icon-sm" onPress={onClose}>
+                    <Button variant="ghost" size="icon-sm" onPress={close}>
                         <X size={16} />
                     </Button>
                 </View>

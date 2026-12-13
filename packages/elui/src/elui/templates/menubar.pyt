@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -34,16 +34,23 @@ def Menubar(children: Any = None, variant: str = "default", className: str = "")
 def MenubarMenu(
     trigger: Any = None,
     children: Any = None,
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onOpenChange: Callable[[bool], None] | None = None,
     className: str = "",
 ) -> Element:
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
     def toggle() -> None:
+        nextOpen = not isOpen
+        if open is None:
+            setInternal(nextOpen)
         if onOpenChange is not None:
-            onOpenChange(not open)
+            onOpenChange(nextOpen)
 
     panel: list[Element] = []
-    if open:
+    if isOpen:
         panel.append(
             <View
                 className="absolute top-full z-50 mt-1 flex w-48 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground"

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -11,15 +11,26 @@ from utils.renderChildren import renderChildren
 def ContextMenu(
     trigger: Any = None,
     children: Any = None,
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     x: int = 0,
     y: int = 0,
     onClose: Callable[[], None] | None = None,
     className: str = "",
 ) -> Element:
-    """A controlled menu positioned at (*x*, *y*) inside its container."""
+    """A menu positioned at (*x*, *y*); controlled or default-open."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
+    def toggle() -> None:
+        nextOpen = not isOpen
+        if open is None:
+            setInternal(nextOpen)
+        if onClose is not None and not nextOpen:
+            onClose()
+
     panel: list[Element] = []
-    if open:
+    if isOpen:
         panel.append(
             <View
                 className="absolute z-50 flex w-48 flex-col rounded-md border border-border bg-popover p-1 text-popover-foreground"
@@ -29,7 +40,7 @@ def ContextMenu(
             </View>
         )
     return (
-        <View onPress={onClose} className={cn("relative flex flex-col", className)}>
+        <View onPress={toggle} className={cn("relative flex flex-col", className)}>
             {renderChildren(trigger)}
             {panel}
         </View>

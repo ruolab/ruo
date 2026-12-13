@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ruo import Element, View
+from ruo import Element, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -17,13 +17,21 @@ HOVER_CARD_VARIANTS = {
 def HoverCard(
     children: Any = None,
     content: Any = None,
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     variant: str = "default",
     className: str = "",
 ) -> Element:
-    """A controlled rich preview shown under its trigger."""
+    """A rich preview under its trigger; controlled or default-open."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
+    def toggle() -> None:
+        if open is None:
+            setInternal(not isOpen)
+
     bubble: list[Element] = []
-    if open:
+    if isOpen:
         bubble.append(
             <View
                 className={cn(
@@ -36,7 +44,7 @@ def HoverCard(
         )
     return (
         <View className={cn("relative inline-flex flex-col", className)}>
-            {renderChildren(children)}
+            <View onPress={toggle}>{renderChildren(children)}</View>
             {bubble}
         </View>
     )
