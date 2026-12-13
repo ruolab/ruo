@@ -3295,6 +3295,8 @@ def _reconcileChildren(
         typeTotals[itemKind] = typeTotals.get(itemKind, 0) + 1
     matchNodes: dict[int, MatchNode] = {}
     precedingMatchSiblings: list[MatchNode] = []
+    # Attribute selectors are the only reason to copy props into match nodes.
+    withAttributes = root.styles is None or selectorTraits(root.styles).attributes
     for item in elementItems:
         itemKind = item.type.lower() if isinstance(item.type, str) else ""
         matchNode = _matchNodeForElement(
@@ -3303,6 +3305,7 @@ def _reconcileChildren(
             tuple(precedingMatchSiblings),
             siblingCount=siblingCount,
             typeCount=typeTotals.get(itemKind, 1),
+            withAttributes=withAttributes,
         )
         matchNodes[id(item)] = matchNode
         precedingMatchSiblings.append(matchNode)
