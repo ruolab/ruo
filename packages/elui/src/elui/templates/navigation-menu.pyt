@@ -24,7 +24,7 @@ def NavigationMenu(
     return (
         <View
             className={cn(
-                "flex flex-row items-center",
+                "flex max-w-max flex-1 flex-row items-center justify-center",
                 NAVIGATION_MENU_VARIANTS.get(variant, NAVIGATION_MENU_VARIANTS["default"]),
                 className,
             )}
@@ -36,7 +36,7 @@ def NavigationMenu(
 
 def NavigationMenuList(children: Any = None, className: str = "") -> Element:
     return (
-        <View className={cn("flex flex-row items-center gap-1", className)}>
+        <View className={cn("flex flex-1 flex-row items-center justify-center gap-1", className)}>
             {renderChildren(children)}
         </View>
     )

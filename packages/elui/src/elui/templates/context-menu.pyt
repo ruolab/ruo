@@ -60,7 +60,7 @@ def ContextMenuItem(
         <View
             onPress={onPress}
             className={cn(
-                "flex flex-row items-center gap-2 rounded-sm px-2 py-1.5",
+                "flex flex-row items-center gap-2 rounded-sm px-2 py-1.5 text-sm",
                 CONTEXT_MENU_ITEM_VARIANTS.get(variant, CONTEXT_MENU_ITEM_VARIANTS["default"]),
                 className,
             )}

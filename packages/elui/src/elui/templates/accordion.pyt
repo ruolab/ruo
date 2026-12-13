@@ -44,7 +44,7 @@ def Accordion(
             <View key={entryValue} className="flex flex-col border-b border-border">
                 <View
                     onPress={select}
-                    className="flex flex-row items-center justify-between py-3"
+                    className="flex flex-row items-center justify-between py-4"
                 >
                     <Text className="text-sm font-medium">
                         {str(entry.get("title", entryValue))}

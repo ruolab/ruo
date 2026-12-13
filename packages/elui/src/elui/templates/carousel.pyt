@@ -77,7 +77,7 @@ def Carousel(
 
     return (
         <View className={cn("flex flex-col gap-2", className)}>
-            <View className="flex flex-row items-center gap-2">
+            <View className="flex flex-row items-center gap-2 overflow-hidden">
                 {controls[:1]}
                 {slides}
                 {controls[1:]}

@@ -52,12 +52,12 @@
     },
     "elui/command": {
       "files": {
-        "component/ui/command.py": "1781c0b7cdeff83dfbe6521d6b9bf06096d967db215b26ed36972201cd20b31e"
+        "component/ui/command.py": "5b558ce53f68d475e4d44f78348c156cc68809aad25c842a214f802ed971f7b3"
       }
     },
     "elui/context-menu": {
       "files": {
-        "component/ui/context_menu.py": "0e58feaf99f0b0eff1efc0ee83fd4389edf0d1b6b497d969c33e0c10f9efac31"
+        "component/ui/context_menu.py": "2cd8317e50eb3622c3143ef90ba4a37a6641c8f88ce4842301d4214e36a7ca4a"
       }
     },
     "elui/drawer": {

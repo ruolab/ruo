@@ -83,7 +83,7 @@ def Command(
     return (
         <View
             className={cn(
-                "flex flex-col gap-1 rounded-md p-1 text-popover-foreground",
+                "flex flex-col gap-1 overflow-hidden rounded-md p-1 text-popover-foreground",
                 COMMAND_VARIANTS.get(variant, COMMAND_VARIANTS["default"]),
                 className,
             )}

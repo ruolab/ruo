@@ -23,7 +23,7 @@ def BreadcrumbList(children: Any, className: str = "") -> Element:
     return (
         <View
             className={cn(
-                "flex flex-row flex-wrap items-center gap-1.5 text-sm text-muted-foreground",
+                "flex flex-row flex-wrap items-center gap-1.5 break-words text-sm text-muted-foreground",
                 className,
             )}
         >
