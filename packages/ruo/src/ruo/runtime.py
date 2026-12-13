@@ -1866,6 +1866,7 @@ _PAINT_ONLY_STYLE_FIELDS = frozenset(
 _LAYOUT_STYLE_FIELDS = tuple(
     item.name for item in dataclasses.fields(Style) if item.name not in _PAINT_ONLY_STYLE_FIELDS
 )
+_layoutStyleValues = operator.attrgetter(*_LAYOUT_STYLE_FIELDS)
 
 
 #: Bound of the per-style caches: large enough for a whole tree of distinct
@@ -1880,8 +1881,7 @@ def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
     cached = _styleLayoutKeys.get(id(style))
     if cached is not None and cached[0] is style:
         return cached[1]
-    values = vars(style)
-    key = tuple(values[name] for name in _LAYOUT_STYLE_FIELDS)
+    key: tuple[Any, ...] = _layoutStyleValues(style)
     if len(_styleLayoutKeys) >= _CACHE_LIMIT:
         _styleLayoutKeys.clear()
     _styleLayoutKeys[id(style)] = (style, key)
