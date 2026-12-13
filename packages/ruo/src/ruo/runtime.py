@@ -1868,6 +1868,10 @@ _LAYOUT_STYLE_FIELDS = tuple(
 )
 
 
+#: Bound of the per-style caches: large enough for a whole tree of distinct
+#: styles, so one render pass never evicts what the next lookup needs.
+_CACHE_LIMIT = 1 << 15
+
 _styleLayoutKeys: dict[int, tuple[Style, tuple[Any, ...]]] = {}
 
 
@@ -1878,7 +1882,7 @@ def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
         return cached[1]
     values = vars(style)
     key = tuple(values[name] for name in _LAYOUT_STYLE_FIELDS)
-    if len(_styleLayoutKeys) >= 4096:
+    if len(_styleLayoutKeys) >= _CACHE_LIMIT:
         _styleLayoutKeys.clear()
     _styleLayoutKeys[id(style)] = (style, key)
     return key
@@ -1959,7 +1963,7 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
         result = replaceStyle(result, color=parent.color)
     # Styles are immutable, so the result only depends on these two objects.
     # Holding them keeps their ids unique while the entry lives.
-    if len(_inheritCache) >= 4096:
+    if len(_inheritCache) >= _CACHE_LIMIT:
         _inheritCache.clear()
     _inheritCache[key] = (style, parent, result)
     return result
@@ -2527,16 +2531,24 @@ def _resolveFontFeatureValues(style: Style, values: Mapping[str, Any]) -> str | 
     return result
 
 
+_containerUnitStyles: dict[int, tuple[Style, bool]] = {}
+
+
 def _containsContainerUnits(value: Any) -> bool:
     """Whether a prop value uses CSS container query units."""
     if isinstance(value, str):
         return _CONTAINER_UNIT.search(value) is not None
     if isinstance(value, Style):
-        return any(
-            _containsContainerUnits(getattr(value, item.name))
-            for item in dataclasses.fields(value)
-            if getattr(value, item.name) is not None
+        cached = _containerUnitStyles.get(id(value))
+        if cached is not None and cached[0] is value:
+            return cached[1]
+        found = any(
+            _containsContainerUnits(item) for item in vars(value).values() if item is not None
         )
+        if len(_containerUnitStyles) >= _CACHE_LIMIT:
+            _containerUnitStyles.clear()
+        _containerUnitStyles[id(value)] = (value, found)
+        return found
     if isinstance(value, Mapping):
         return any(_containsContainerUnits(item) for item in value.values())
     if isinstance(value, (list, tuple)):
@@ -3359,7 +3371,7 @@ def _mergeStyle(base: Style, over: Style) -> Style:
     if hit is not None and hit[0] is base and hit[1] is over:
         return hit[2]
     result = mergeStyles(base, over)
-    if len(_mergeCache) >= 4096:
+    if len(_mergeCache) >= _CACHE_LIMIT:
         _mergeCache.clear()
     _mergeCache[key] = (base, over, result)
     return result

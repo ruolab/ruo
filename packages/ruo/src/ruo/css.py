@@ -3320,7 +3320,7 @@ def resolveStyleAndVariables(
         return cached
 
     def remember(style: Style) -> tuple[Style, dict[str, str]]:
-        if len(cache) >= 4096:
+        if len(cache) >= 1 << 15:
             cache.clear()
         cache[cacheKey] = (style, inherited)
         return style, inherited
