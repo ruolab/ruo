@@ -69,6 +69,15 @@ class WebApp:
         # them so a tree is never half-updated.
         self.renderLock = threading.Lock()
 
+    def setViewport(self, width: int, height: int) -> bool:
+        """Resize the layout to the browser viewport (media queries, wrapping)."""
+        size = Size(max(width, 1), max(height, 1))
+        if size == self.root.size:
+            return False
+        self.root.setSize(size)
+        self.publish()
+        return True
+
     def rebuild(self) -> bool:
         """Render a fresh tree and publish it in one piece.
 
@@ -283,6 +292,21 @@ function renderTree(tree) {
   for (const extra of nodes.slice(1)) document.body.appendChild(renderNode(extra));
 }
 
+function reportViewport() {
+  fetch("/resize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ width: window.innerWidth, height: window.innerHeight }),
+  });
+}
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(reportViewport, 120);
+});
+reportViewport();
+
 function connect() {
   const events = new EventSource("/events");
   events.onmessage = (message) => renderTree(JSON.parse(message.data));
@@ -411,12 +435,25 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
                 yield channel.get()
 
         def do_POST(self) -> None:
-            if urlparse(self.path).path != "/event":
+            path = urlparse(self.path).path
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) or b"{}"
+            if path == "/resize":
+                try:
+                    payload = json.loads(raw)
+                    width = int(payload.get("width", 0))
+                    height = int(payload.get("height", 0))
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    self._json({"error": "invalid payload"}, 400)
+                    return
+                webApp.setViewport(width, height)
+                self._json({"ok": True})
+                return
+            if path != "/event":
                 self._json({"error": "not found"}, 404)
                 return
-            length = int(self.headers.get("Content-Length") or 0)
             try:
-                payload = json.loads(self.rfile.read(length) or b"{}")
+                payload = json.loads(raw)
             except json.JSONDecodeError:
                 self._json({"error": "invalid json"}, 400)
                 return
