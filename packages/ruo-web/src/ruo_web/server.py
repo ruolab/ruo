@@ -119,6 +119,24 @@ class WebApp:
             self.publish()
             return rendered
 
+    def refresh(self) -> bool:
+        """HMR: render the new code into the live root, keeping its state.
+
+        Open screens, sheets and inputs keep their state because matching
+        instances and their hooks are reused. Code that cannot reuse the old
+        state falls back to a clean rebuild of the same code.
+        """
+        with self.renderLock:
+            try:
+                element = self.app() if callable(self.app) else self.app
+                self.root.render(element)
+            except Exception:
+                print(traceback.format_exc(), file=sys.stderr, flush=True)
+            else:
+                self.publish()
+                return True
+        return self.rebuild()
+
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
         # Mirror the engine's root rule: the app root fills its parent and
@@ -629,8 +647,8 @@ def _watch(webApp: WebApp, root: Path, stop: threading.Event, interval: float = 
         _purgeModules(root)
         print(f"[ruo] change: {', '.join(changed[:3])} - reloading...", file=sys.stderr, flush=True)
         started = time.perf_counter()
-        if webApp.rebuild():
+        if webApp.refresh():
             elapsed = (time.perf_counter() - started) * 1000
-            print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
+            print(f"[ruo] hot reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
         else:
-            print("[ruo] reload failed - keeping the previous app", file=sys.stderr, flush=True)
+            print("[ruo] reload failed - showing the error", file=sys.stderr, flush=True)
