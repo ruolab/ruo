@@ -7,7 +7,7 @@ from component.ui.input import Input
 from utils.cn import cn
 
 
-TEXTAREA_SIZES = {"sm": "min-h-16", "default": "min-h-20", "lg": "min-h-32"}
+TEXTAREA_SIZES = {"sm": "min-h-12", "default": "min-h-16", "lg": "min-h-24"}
 
 
 def Textarea(

@@ -14,7 +14,7 @@ from utils.renderChildren import renderChildren
 def Pagination(children: Any, className: str = "") -> Element:
     return (
         <View
-            className={cn("flex flex-row items-center justify-center gap-1", className)}
+            className={cn("mx-auto flex w-full flex-row items-center justify-center gap-1", className)}
         >
             {renderChildren(children)}
         </View>

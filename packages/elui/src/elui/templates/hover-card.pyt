@@ -8,7 +8,7 @@ from utils.renderChildren import renderChildren
 
 
 HOVER_CARD_VARIANTS = {
-    "default": "border border-border bg-popover",
+    "default": "border border-border bg-popover shadow-md",
     "outline": "border border-border bg-transparent",
     "elevated": "border border-border bg-popover shadow-md",
 }
@@ -35,7 +35,7 @@ def HoverCard(
         bubble.append(
             <View
                 className={cn(
-                    "absolute top-full z-50 mt-2 flex w-64 flex-col gap-2 rounded-md p-3 text-popover-foreground",
+                    "absolute top-full z-50 mt-2 flex w-64 flex-col gap-2 rounded-md p-4 text-popover-foreground",
                     HOVER_CARD_VARIANTS.get(variant, HOVER_CARD_VARIANTS["default"]),
                 )}
             >

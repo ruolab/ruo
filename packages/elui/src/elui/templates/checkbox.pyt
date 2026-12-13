@@ -36,7 +36,7 @@ def Checkbox(
         <View
             onPress={toggle}
             className={cn(
-                "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-input",
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-input shadow-xs focus-visible:border-ring focus-visible:ring-2",
                 active and "bg-primary text-primary-foreground",
                 disabled and "opacity-50",
                 className,

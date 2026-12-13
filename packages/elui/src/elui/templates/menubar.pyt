@@ -9,7 +9,7 @@ from utils.renderChildren import renderChildren
 
 
 MENUBAR_VARIANTS = {
-    "default": "rounded-md border border-border bg-background p-1",
+    "default": "h-9 rounded-md border border-border bg-background p-1 shadow-xs",
     "ghost": "bg-transparent p-1",
     "floating": "rounded-md border border-border bg-background p-1 shadow-md",
 }

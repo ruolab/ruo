@@ -31,13 +31,13 @@ def Switch(
         <View
             onPress={toggle}
             className={cn(
-                "flex h-5 w-9 items-center rounded-full p-0.5",
+                "flex h-5 w-8 items-center rounded-full p-0.5",
                 "justify-end" if active else "justify-start",
                 active and "bg-primary" or "bg-input",
                 disabled and "opacity-50",
                 className,
             )}
         >
-            <View className="h-4 w-4 rounded-full bg-background" />
+            <View className="h-4 w-4 rounded-full bg-background shadow-xs" />
         </View>
     )
