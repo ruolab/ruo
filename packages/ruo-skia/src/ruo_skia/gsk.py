@@ -1148,6 +1148,12 @@ class Painter:
             elif align == Pango.Alignment.RIGHT:
                 originX += width - natural
         layout.set_wrap(_pangoWrapMode(style))
+        layout.set_auto_dir(False)
+        layout.get_context().set_base_dir(
+            Pango.Direction.RTL
+            if (style.direction or "ltr").strip().lower() == "rtl"
+            else Pango.Direction.LTR
+        )
         # Half-leading: center the glyph box in the CSS line box, so text and
         # icons line up on the same vertical center.
         originY += _halfLeading(layout, style)
@@ -2175,7 +2181,8 @@ def run(
             ("w", "open web"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
             ("r", "reload"),
-            ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
+            ("s", f"switch target ({target()})"),
+            ("e", "select element" + (" (on)" if state.get("selectMode") else "")),
             ("t", "devtools"),
             ("h", "show all commands"),
             ("q", "quit"),
@@ -2192,19 +2199,27 @@ def run(
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
 
+    targets = ("Ruo Go", "Android", "iOS")
+
+    def target() -> str:
+        return str(state.get("target") or targets[0])
+
+    def urlLine(label: str, url: str) -> None:
+        print(f"  {label:<8} {_link(url)}", file=sys.stderr, flush=True)
+
     def banner() -> None:
-        """QR code, URLs and command menu, in that order.
+        """QR code, target URL, optional web URL and command menu.
 
         The main URL is the app's own ``ruo://<machine>:<port>`` one, like
-        Expo's ``exp://``: it addresses the app, not the web view. The web URL,
-        once its server runs, is printed below it.
+        Expo's ``exp://``: it addresses the app (Ruo Go or a native target),
+        not the web view. The web URL only appears after pressing w.
         """
         port = webPort()
         url = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
         _printQr(url)
-        log(_link(url))
-        if state.get("webUrl"):
-            log(f"web: {_link(str(state['webUrl']))}")
+        urlLine(target(), url)
+        if state.get("webShown") and state.get("webUrl"):
+            urlLine("web", str(state["webUrl"]))
         menu()
 
     def webPort() -> str:
@@ -2224,6 +2239,10 @@ def run(
         elif key == "t":
             toggleDevtools()
         elif key == "s":
+            order = targets
+            current = target()
+            state["target"] = order[(order.index(current) + 1) % len(order)]
+        elif key == "e":
             state["selectMode"] = not state.get("selectMode", False)
             log(f"select mode {'on' if state['selectMode'] else 'off'}")
             if state.get("devtools"):
@@ -2235,6 +2254,7 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
+            state["webShown"] = True
             banner()
             return
         elif key == "q":
