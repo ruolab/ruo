@@ -109,3 +109,38 @@ def test_static_import_cannot_escape_the_project(tmp_path: Path) -> None:
         sys.path.remove(str(project))
         uninstall(finder)
         sys.modules.pop("app.nested", None)
+
+
+def test_json_imports_whole_value_or_one_key(tmp_path: Path) -> None:
+    (tmp_path / "data.json").write_text('{"users": ["a", "b"], "count": 2}')
+    (tmp_path / "module.py").write_text(
+        'import "data.json" as data\nfrom "data.json" import users, count\n',
+        encoding="utf-8",
+    )
+
+    finder = install([tmp_path])
+    sys.path.insert(0, str(tmp_path))
+    try:
+        module = importlib.import_module("module")
+        assert module.data == {"users": ["a", "b"], "count": 2}
+        assert module.users == ["a", "b"]
+        assert module.count == 2
+    finally:
+        sys.path.remove(str(tmp_path))
+        uninstall(finder)
+        sys.modules.pop("module", None)
+
+
+def test_named_import_of_a_non_json_asset_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "photo.png").write_bytes(b"png")
+    (tmp_path / "module.py").write_text('from "photo.png" import photo\n', encoding="utf-8")
+
+    finder = install([tmp_path])
+    sys.path.insert(0, str(tmp_path))
+    try:
+        with pytest.raises(ValueError, match="only JSON"):
+            importlib.import_module("module")
+    finally:
+        sys.path.remove(str(tmp_path))
+        uninstall(finder)
+        sys.modules.pop("module", None)
