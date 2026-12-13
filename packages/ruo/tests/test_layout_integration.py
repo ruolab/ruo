@@ -488,3 +488,29 @@ def test_explicit_image_size_wins_over_the_intrinsic_one() -> None:
     image = page.children[0]
     assert isinstance(image, Node)
     assert image.frame == Frame(0, 0, 10, 10)
+
+
+def test_incremental_layout_moves_unchanged_siblings() -> None:
+    from ruo.element import el
+    from ruo.runtime import Root
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(200, 400))
+
+    def tree(height: int) -> Any:
+        return el(
+            "View",
+            style=Style(flexDirection="column"),
+            children=[
+                el("View", style=Style(height=height)),
+                el("View", style=Style(width=10, height=10)),
+            ],
+        )
+
+    root.render(tree(20))
+    column = container.children[0]
+    square = column.children[1]
+    assert square.frame is not None and square.frame.y == 20
+    root.render(tree(50))
+    assert square.frame is not None and (square.frame.y, square.frame.height) == (50, 10)

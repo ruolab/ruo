@@ -1717,7 +1717,9 @@ class Root:
             if node.constraints is None:
                 return False
             previous = node.lastSize
-            size = layoutSubtree(node, measure, self.theme, natural=True, viewport=self.size)
+            size = layoutSubtree(
+                node, measure, self.theme, natural=True, viewport=self.size, reuseClean=True
+            )
             if previous == size:
                 return True
             node = node.parent

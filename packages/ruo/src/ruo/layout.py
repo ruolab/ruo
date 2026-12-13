@@ -219,17 +219,22 @@ def layoutSubtree(
     *,
     natural: bool = False,
     viewport: Size | None = None,
+    reuseClean: bool = False,
 ) -> Size:
     """Re-run layout for *box* with the constraints of its previous layout.
 
     Used for incremental layout: only the changed subtree (and its ancestors
     when its size changes) is recomputed. With *natural*, the parent-imposed
-    width and height are dropped, so the box measures itself again.
+    width and height are dropped, so the box measures itself again. With
+    *reuseClean*, descendants whose ``fresh`` flag is False (the runtime kept
+    them and their whole subtree) are moved instead of laid out again when
+    their constraints did not change.
     """
     constraints = box.constraints
     if constraints is None:
         raise ValueError("box has never been laid out")
     engine = _Engine(measure, theme)
+    engine.reuseClean = reuseClean
     if viewport is not None:
         engine.rootFrame = Frame(0, 0, viewport.width, viewport.height)
     return engine._box(
@@ -654,6 +659,8 @@ class _Engine:
     def __init__(self, measure: MeasureText, theme: Theme) -> None:
         self.measure = measure
         self.theme = theme
+        #: Incremental runs skip unchanged subtrees whose constraints match.
+        self.reuseClean = False
         self.baseline: MeasureBaseline | None = None
         self.rootFrame = Frame(0, 0, 0, 0)
         self._intrinsicCache: dict[tuple[int, float], float] = {}
@@ -977,8 +984,20 @@ class _Engine:
         availH: float,
         stretch: bool = False,
     ) -> Size:
+        constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
+        if (
+            self.reuseClean
+            and not box.fresh
+            and box.lastSize is not None
+            and box.frame is not None
+            and box.constraints == constraints
+        ):
+            # A reused subtree (``fresh`` is False only when the runtime kept
+            # the box and, transitively, its children) laid out under the same
+            # constraints lands on the same frames: just move it.
+            return self._placeMeasured(box, x, y)
         box.origin = (x, y)
-        box.constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
+        box.constraints = constraints
         size = self._computeBox(box, x, y, forcedW, forcedH, availW, availH, stretch)
         self._applyRelativeOffset(box, availW, availH)
         box.lastSize = size
