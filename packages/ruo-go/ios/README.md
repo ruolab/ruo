@@ -27,6 +27,8 @@ Signing uses the Apple ID configured with `xtool auth login`.
 
 The app starts on the address stored in `ruo.address` (default
 `ruo://127.0.0.1:8000`). Enter the `ruo://` address printed by `ruo start`
-(Ruo Go / desktop terminal) and press **Connect**.
+(Ruo Go / desktop terminal) and press **Connect**, or scan the terminal QR
+code: it encodes `ruo://machine:port`, and the `ruo` URL scheme opens Ruo Go
+on that address. The refresh button reloads the web view.
 
 Local http is allowed through `NSAllowsLocalNetworking` (see `Info.plist`).
