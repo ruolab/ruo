@@ -26,6 +26,7 @@ from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
 from ruo.term import printError
 from ruo_skia import (
+    _cairoTransformTuple,
     _contentExtent,
     _cornerRadii,
     _cursorFor,
@@ -36,9 +37,6 @@ from ruo_skia import (
     _insetValue,
     _isSvgSource,
     _lengthValue,
-    _maskPositionPair,
-    _maskSizePair,
-    _maskTiles,
     _objectFitRect,
     _objectPosition,
     _outlineParts,
@@ -407,6 +405,19 @@ class Painter:
         """Draw mask layers as white content inside a ``push_mask`` node."""
         from gi.repository import Gdk
 
+        backend = getattr(self.widget, "backend", None)
+        renderer = getattr(backend, "renderMaskPng", None)
+        if callable(renderer):
+            png = renderer(style, frame, layers)
+            if png is not None:
+                with contextlib.suppress(Exception):
+                    from gi.repository import GLib
+
+                    texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+                    snapshot.append_texture(
+                        texture, self._rect(frame.x, frame.y, frame.width, frame.height)
+                    )
+                    return
         for layer in layers:
             gradient = _parseGradient(layer)
             if gradient is not None:
@@ -422,16 +433,10 @@ class Painter:
             path = Path(match.group(1))
             if not path.is_file():
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 texture = Gdk.Texture.new_from_filename(str(path))
-            except Exception:
-                continue
-            intrinsic = (float(texture.get_width()), float(texture.get_height()))
-            size = _maskSizePair(style.maskSize, frame, intrinsic)
-            position = _maskPositionPair(style.maskPosition, frame, size)
-            for tile in _maskTiles(style.maskRepeat, frame, position, size):
                 snapshot.append_texture(
-                    texture, self._rect(tile.x, tile.y, tile.width, tile.height)
+                    texture, self._rect(frame.x, frame.y, frame.width, frame.height)
                 )
 
     def _bar(self, snapshot: Any, bar: Any, style: Style | None = None) -> None:
@@ -705,23 +710,22 @@ class Painter:
             if transforms:
                 resolved = _resolveTransforms(transforms, frame)
                 originX, originY = _transformOrigin(style.transformOrigin, frame)
-                gskTransform = None
-                if hasattr(snapshot, "transform"):
-                    try:
-                        from gi.repository import Graphene, Gsk
+                affine = _cairoTransformTuple(style, frame) or _transformMatrix(
+                    resolved, originX, originY
+                )
+                applied = False
+                if hasattr(snapshot, "save") and hasattr(snapshot, "transform"):
+                    from gi.repository import Gsk
 
-                        gskTransform = Gsk.Transform.new_matrix(
-                            Graphene.Matrix().init_from_float(
-                                _gskMatrix(_transformMatrix(resolved, originX, originY))
-                            )
-                        )
-                    except Exception:
-                        gskTransform = None
-                if gskTransform is not None:
-                    snapshot.save()
-                    pushed.append("save")
-                    snapshot.transform(gskTransform)
-                else:
+                    gskTransform = Gsk.Transform.new().matrix_2d(
+                        affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]
+                    )
+                    if gskTransform is not None:
+                        snapshot.save()
+                        pushed.append("save")
+                        snapshot.transform(gskTransform)
+                        applied = True
+                if not applied:
                     offsetX = sum(t.x for t in resolved if t.kind == "translate")
                     offsetY = sum(t.y for t in resolved if t.kind == "translate")
                     if (offsetX or offsetY) and hasattr(snapshot, "save"):
@@ -2061,6 +2065,7 @@ def run(
     titlebar: Any | None = None,
     icon: str | Path | None = None,
     appId: str = "dev.ruo.gsk",
+    reloadConfig: Callable[[], Any] | None = None,
 ) -> None:
     """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window.
 
@@ -2105,9 +2110,31 @@ def run(
     }
 
     def currentStyles() -> StyleSheet:
-        if styles is None:
+        active = state.get("styles", styles)
+        if active is None:
             return StyleSheet(classes={})
-        return styles() if callable(styles) else styles
+        return cast(StyleSheet, active() if callable(active) else active)
+
+    def refreshConfig() -> None:
+        """Re-read ruoconfig.py: styles and window title follow the file."""
+        if reloadConfig is None:
+            return
+        try:
+            config = reloadConfig()
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+            return
+        previous = state.get("config")
+        state["config"] = config
+        state["styles"] = config.styles
+        window = state.get("window")
+        if window is not None:
+            window.set_title(config.title)
+            window.set_default_size(*config.size)
+        if previous is None or (previous.title, previous.size) != (config.title, config.size):
+            log("config reloaded")
 
     def mount(first: Element | None = None, reuse: bool = False) -> None:
         if not reuse:
@@ -2325,6 +2352,7 @@ def run(
         def finish() -> bool:
             state["busy"] = False
             state["overlay"] = None
+            refreshConfig()
             try:
                 mount()
             except Exception:
@@ -3034,6 +3062,7 @@ def run(
         state["view"] = None
 
     def openWindow() -> None:
+        refreshConfig()
         application = Gtk.Application(application_id=appId)
         state["app"] = application
         application.connect("shutdown", onShutdown)
