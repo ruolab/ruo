@@ -6,6 +6,9 @@ complete. Utility names follow shadcn / Tailwind conventions where supported.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
+
 _SPACING: dict[str, float] = {
     "0": 0.0,
     "px": 0.25,
@@ -94,10 +97,21 @@ def _px(value: float) -> str:
     return f"{value:g}px"
 
 
+_SPECIAL = ".:/[]#%(),"
+
+
+def _escapeClass(name: str) -> str:
+    """Escape a class token for a CSS selector (``gap-1.5`` -> ``gap-1\\.5``)."""
+    return "".join(f"\\{char}" if char in _SPECIAL else char for char in name)
+
+
 def _cls(name: str, body: str) -> str:
-    # `.gap-1.5` would mean class `gap-1` + class `5`: escape CSS-special characters.
-    selector = name.replace(".", "\\.").replace("/", "\\/")
-    return f".{selector} {{ {body} }}"
+    return f".{_escapeClass(name)} {{ {body} }}"
+
+
+def _variantRule(token: str, state: str, declarations: str) -> str:
+    """One state variant: ``hover:bg-primary`` -> ``.hover\\:bg-primary:hover``."""
+    return f".{_escapeClass(token)}:{state} {{ {declarations} }}"
 
 
 def _spacingUtilities() -> list[str]:
@@ -224,6 +238,22 @@ def _colorUtilities() -> list[str]:
             else:
                 mixed = f"color-mix(in srgb, {value} {alpha}%, transparent)"
             rules.append(_cls(f"bg-{name}/{alpha}", f"background-color: {mixed};"))
+            if alpha == 90:
+                rules.append(
+                    _variantRule(
+                        f"hover:bg-{name}/{alpha}",
+                        "hover",
+                        f"background-color: {mixed};",
+                    )
+                )
+        for state in ("hover", "focus-visible", "disabled"):
+            rules.extend(
+                [
+                    _variantRule(f"{state}:bg-{name}", state, f"background-color: {value};"),
+                    _variantRule(f"{state}:text-{name}", state, f"color: {value};"),
+                    _variantRule(f"{state}:border-{name}", state, f"border-color: {value};"),
+                ]
+            )
     return rules
 
 
@@ -256,17 +286,10 @@ _EXTRA_UTILITIES: dict[str, str] = {
     "opacity-60": "opacity: 0.6;",
 }
 
-#: State variants as raw escaped selectors. The class token must stay identical
-#: to what templates write in ``className`` (``hover:bg-primary/90``).
+#: State variants that are not generated from the color tables.
 _STATE_VARIANTS: tuple[str, ...] = (
     ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
     ".hover\\:underline:hover { text-decoration-line: underline; }",
-    ".hover\\:bg-primary\\/90:hover { background-color: color-mix(in srgb, var(--primary) 90%, transparent); }",
-    ".hover\\:bg-destructive\\/90:hover { background-color: color-mix(in srgb, var(--destructive) 90%, transparent); }",
-    ".hover\\:bg-secondary\\/80:hover { background-color: color-mix(in srgb, var(--secondary) 80%, transparent); }",
-    ".hover\\:bg-accent:hover { background-color: var(--accent); }",
-    ".hover\\:text-accent-foreground:hover { color: var(--accent-foreground); }",
-    ".focus-visible\\:border-ring:focus-visible { border-color: var(--ring); }",
     ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
     ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
     ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
@@ -280,8 +303,82 @@ def _extraUtilities() -> list[str]:
     return rules
 
 
-def tailwindCss() -> str:
-    """Return a renderer-compatible Tailwind utility subset as CSS."""
+#: Arbitrary value prefixes -> CSS properties. Pass the class tokens your app
+#: uses to ``tailwindCss(extraClasses)``: ``p-[4px]`` becomes a real rule.
+_ARBITRARY_PROPERTIES: dict[str, tuple[str, ...]] = {
+    "p": ("padding",),
+    "px": ("padding-left", "padding-right"),
+    "py": ("padding-top", "padding-bottom"),
+    "pt": ("padding-top",),
+    "pr": ("padding-right",),
+    "pb": ("padding-bottom",),
+    "pl": ("padding-left",),
+    "m": ("margin",),
+    "mx": ("margin-left", "margin-right"),
+    "my": ("margin-top", "margin-bottom"),
+    "mt": ("margin-top",),
+    "mr": ("margin-right",),
+    "mb": ("margin-bottom",),
+    "ml": ("margin-left",),
+    "gap": ("gap",),
+    "w": ("width",),
+    "h": ("height",),
+    "size": ("width", "height"),
+    "min-w": ("min-width",),
+    "min-h": ("min-height",),
+    "max-w": ("max-width",),
+    "max-h": ("max-height",),
+    "rounded": ("border-radius",),
+    "opacity": ("opacity",),
+    "z": ("z-index",),
+    "top": ("top",),
+    "right": ("right",),
+    "bottom": ("bottom",),
+    "left": ("left",),
+    "leading": ("line-height",),
+    "tracking": ("letter-spacing",),
+    "duration": ("transition-duration",),
+}
+
+
+def _looksColor(value: str) -> bool:
+    return value.startswith(("#", "rgb", "hsl", "oklch", "var(", "color("))
+
+
+def _arbitraryRule(token: str, declarations: dict[str, str]) -> str:
+    body = " ".join(f"{name}: {value};" for name, value in declarations.items())
+    return f".{_escapeClass(token)} {{ {body} }}"
+
+
+def _arbitraryRules(classes: Iterable[str]) -> list[str]:
+    """Rules for arbitrary values such as ``text-[10px]`` or ``ring-[3px]``."""
+    rules: list[str] = []
+    for token in classes:
+        match = re.fullmatch(r"([a-z-]+)-\[([^\]]+)\]", token)
+        if match is None:
+            continue
+        prefix, value = match.groups()
+        if prefix == "text":
+            prop = "color" if _looksColor(value) else "font-size"
+            rules.append(_arbitraryRule(token, {prop: value}))
+        elif prefix in ("bg", "border", "fill", "stroke"):
+            prop = {"bg": "background-color", "border": "border-color"}.get(prefix, prefix)
+            rules.append(_arbitraryRule(token, {prop: value}))
+        elif prefix == "ring":
+            rules.append(_arbitraryRule(token, {"outline-width": value, "outline-style": "solid"}))
+        elif prefix in _ARBITRARY_PROPERTIES:
+            rules.append(
+                _arbitraryRule(token, {prop: value for prop in _ARBITRARY_PROPERTIES[prefix]})
+            )
+    return rules
+
+
+def tailwindCss(extraClasses: Iterable[str] = ()) -> str:
+    """Return a renderer-compatible Tailwind utility subset as CSS.
+
+    *extraClasses* is the list of arbitrary-value tokens used by the app
+    (``tailwindCss(["text-[10px]"])``), since they cannot be enumerated.
+    """
     rules: list[str] = [
         _cls("block", "display: block;"),
         _cls("flex", "display: flex;"),
@@ -476,4 +573,5 @@ def tailwindCss() -> str:
     rules.extend(_sizingUtilities())
     rules.extend(_colorUtilities())
     rules.extend(_extraUtilities())
+    rules.extend(_arbitraryRules(extraClasses))
     return "@layer utilities {\n" + "\n".join(rules) + "\n}\n"
