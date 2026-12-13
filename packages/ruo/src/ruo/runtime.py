@@ -3469,6 +3469,9 @@ def _collect(
             else (cached.style if cached is not None else None)
         )
         sameStyle = cached is not None and (cachedStyle is style or cachedStyle == style)
+        if sameStyle and cachedStyle is not None:
+            # Keep the cached, equal object: identity-keyed caches then hit.
+            style = cachedStyle
         if (
             sameStyle
             and cached is not None
