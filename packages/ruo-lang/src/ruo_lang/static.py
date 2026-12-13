@@ -125,11 +125,14 @@ def _loadFile(target: Path, key: str | None, limit: Path) -> Any:
             f'use import "{target.name}" as {key}'
         )
     if suffix == ".css":
-        from ruo.css import registerGlobalStylesheet, stylesheetFromCss
+        from ruo.css import expandCssImports, registerGlobalStylesheet, stylesheetFromCss
 
-        sheet = stylesheetFromCss(target.read_text(encoding="utf-8"))
-        # Importing CSS applies it, like Vite.
-        registerGlobalStylesheet(sheet)
+        text = target.read_text(encoding="utf-8")
+        base = str(target.parent)
+        sheet = stylesheetFromCss(text, base=base)
+        # Importing CSS applies it, like Vite; the source text goes to the
+        # browser (imports expanded) so its cascade keeps working.
+        registerGlobalStylesheet(sheet, expandCssImports(text, base=base))
         return sheet
     if suffix == ".py":
         module = _loadModule(target, limit)
