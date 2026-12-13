@@ -3909,8 +3909,23 @@ def run(
 
         key.connect("key-released", onKeyReleased)
         window.add_controller(key)
+
+        def onMotionLeave(_controller: Any) -> None:
+            """The pointer left the view: leave every hovered node, like the DOM."""
+            previous = state.get("hoverPath") or []
+            state["hoverPath"] = []
+            for hover, hoverPath in hoverEvents(PointerEvent("pointermove"), previous, []):
+                dispatchEvent(hover, hoverPath)
+            hovered = state.get("hovered")
+            state["hovered"] = None
+            view._ruoHoveredNode = None
+            if hovered is not None and callable(hovered.props.get("onHover")):
+                hovered.props["onHover"](False)
+            view.queue_draw()
+
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", onMotion)
+        motion.connect("leave", onMotionLeave)
         view.add_controller(motion)
 
         def hitItem(x: float, y: float) -> Any:

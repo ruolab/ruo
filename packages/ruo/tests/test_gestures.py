@@ -209,3 +209,15 @@ def test_enter_listener_does_not_fire_for_bubbled_child_enter() -> None:
         dispatch(event, path, listeners)
     # Moving from P into its child A does not re-enter P.
     assert seen == []
+
+
+def test_hover_events_leave_everything_when_the_pointer_exits() -> None:
+    from ruo.events import PointerEvent, hoverEvents
+
+    left = hoverEvents(PointerEvent("pointermove"), ["a", "p", "r"], [])
+    assert [(event.type, path[0]) for event, path in left if event.type == "pointerleave"] == [
+        ("pointerleave", "a"),
+        ("pointerleave", "p"),
+        ("pointerleave", "r"),
+    ]
+    assert not any(event.type.endswith(("over", "enter")) for event, _path in left)
