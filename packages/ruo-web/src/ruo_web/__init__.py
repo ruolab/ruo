@@ -133,6 +133,9 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
         data["css"] = css
     if pressable:
         data["press"] = True
+    role = node.props.get("_role")
+    if role:
+        data["role"] = str(role)
     if node.kind in ("Input", "TextInput"):
         data["value"] = str(node.props.get("value") or "")
         data["placeholder"] = str(node.props.get("placeholder") or "")
