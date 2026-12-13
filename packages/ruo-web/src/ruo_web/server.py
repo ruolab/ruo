@@ -68,11 +68,11 @@ class WebApp:
         self.renderLock = threading.Lock()
 
     def rebuild(self) -> bool:
-        """Render a fresh tree and swap it in only when it fully succeeds.
+        """Render a fresh tree and publish it in one piece.
 
-        The reload is atomic: the browser keeps the previous tree until the
-        complete new one is ready, and a broken module leaves the old app
-        running instead of a half-updated one.
+        The reload is atomic: the browser receives either the complete new
+        app or the complete error screen, never a half-updated tree. Returns
+        whether the app itself rendered.
         """
         with self.renderLock:
             backend = WebBackend()
@@ -86,17 +86,25 @@ class WebApp:
                 size=Size(*self.size),
                 styles=self.styles() if callable(self.styles) else self.styles,
             )
+            rendered = True
             try:
                 element = self.app() if callable(self.app) else self.app
                 root.render(element)
             except Exception:
-                traceback.print_exc(file=sys.stderr)
-                return False
+                rendered = False
+                # Show the error over the app, like the desktop devtools: the
+                # next successful rebuild replaces it.
+                details = traceback.format_exc()
+                message = details.strip().splitlines()[-1]
+                print(details, file=sys.stderr, flush=True)
+                from ruo.inspector import ErrorOverlay
+
+                root.render(ErrorOverlay(message, details))
             self.backend = backend
             self.container = container
             self.root = root
             self.publish()
-            return True
+            return rendered
 
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
@@ -455,7 +463,7 @@ def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> C
                 elapsed = (time.perf_counter() - started) * 1000
                 print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
             else:
-                print("[ruo] reload failed - keeping the previous app", file=sys.stderr, flush=True)
+                print("[ruo] reload failed - showing the error", file=sys.stderr, flush=True)
         elif key in ("h", "?"):
             menu()
         elif key == "q":
