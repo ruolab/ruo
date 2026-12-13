@@ -33,7 +33,7 @@ def ui(tmp_path: Path) -> Iterator[ModuleType]:
             del sys.modules[name]
 
 
-def _render(element: Element) -> dict[str, Any]:
+def _render(element: Element) -> Any:
     backend = HeadlessBackend()
     container = backend.createRoot()
     root = Root(backend, container, size=Size(320, 200))
