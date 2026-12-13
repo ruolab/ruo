@@ -28,12 +28,37 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruo.element import Element
+from ruo.events import Event, MouseEvent, PointerEvent
 from ruo.layout import Size
 from ruo.runtime import Root
 from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
 
 __all__ = ["WebApp", "serve"]
+
+
+def _mouseCompat(event: Event) -> MouseEvent | None:
+    """The mouse event a pointer event also fires, like the DOM."""
+    if not isinstance(event, PointerEvent):
+        return None
+    kind = {
+        "pointerdown": "mousedown",
+        "pointerup": "mouseup",
+        "pointermove": "mousemove",
+    }.get(event.type)
+    if kind is None:
+        return None
+    detail = event.detail if isinstance(event, MouseEvent) else 0
+    return MouseEvent(
+        kind,
+        x=event.x,
+        y=event.y,
+        button=event.button,
+        buttons=event.buttons,
+        pointer_id=event.pointer_id,
+        pointer_type=event.pointer_type,
+        detail=detail,
+    )
 
 
 class WebApp:
@@ -48,7 +73,6 @@ class WebApp:
         self.app = app
         self.styles = styles
         self.size = size
-        self.viewport = Size(*size)
         self.backend = WebBackend()
         # The browser has no window to size: the app fills the viewport, like
         # react-native-web's root view. ``size`` only guides layout estimates.
@@ -70,18 +94,6 @@ class WebApp:
         # them so a tree is never half-updated.
         self.renderLock = threading.Lock()
 
-    def setViewport(self, width: int, height: int) -> bool:
-        """Resize the layout to the browser viewport (media queries, wrapping)."""
-        size = Size(max(width, 1), max(height, 1))
-        # Remembered so a rebuild (r) or the error overlay keeps the browser's
-        # size instead of falling back to the configured default.
-        self.viewport = size
-        if size == self.root.size:
-            return False
-        self.root.setSize(size)
-        self.publish()
-        return True
-
     def rebuild(self) -> bool:
         """Render a fresh tree and publish it in one piece.
 
@@ -98,7 +110,7 @@ class WebApp:
             root = Root(
                 backend,
                 container,
-                size=self.viewport,
+                size=Size(*self.size),
                 styles=self.styles() if callable(self.styles) else self.styles,
             )
             rendered = True
@@ -181,16 +193,32 @@ class WebApp:
     def handleEvent(self, payload: dict[str, Any]) -> None:
         nodeId = payload.get("id")
         kind = payload.get("type")
-        if not isinstance(nodeId, int):
+        if kind in {"press", "change"}:
+            if not isinstance(nodeId, int):
+                return
+            changed = False
+            if kind == "press":
+                changed = self.backend.press(nodeId)
+            else:
+                changed = self.backend.change(nodeId, str(payload.get("value") or ""))
+            if changed:
+                with self.renderLock:
+                    self.render()
+                    self.publish()
             return
-        changed = False
-        if kind == "press":
-            changed = self.backend.press(nodeId)
-        elif kind == "change":
-            changed = self.backend.change(nodeId, str(payload.get("value") or ""))
-        if changed:
+        built = self.backend.eventFromPayload(payload)
+        if built is None:
+            return
+        event, path = built
+        # High-frequency events only publish when a handler changed the tree.
+        before = self.currentTree() if kind in {"pointermove", "wheel"} else None
+        calls = self.root.dispatch(event, path).calls
+        compat = _mouseCompat(event)
+        if compat is not None:
+            calls += self.root.dispatch(compat, path).calls
+        changed = before is not None and self.currentTree() != before
+        if changed or (before is None and calls):
             with self.renderLock:
-                self.render()
                 self.publish()
 
 
@@ -200,8 +228,22 @@ _HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ruo</title>
+<link rel="stylesheet" href="/app.css">
 <style>
   /* @font-face */
+  /* The engine's defaults: Views are flex columns, text is inline. */
+  @layer ruo-base {
+    [data-ruo-kind] {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      box-sizing: border-box;
+    }
+    [data-ruo-kind="text"], [data-ruo-kind="textinput"], [data-ruo-kind="input"] {
+      display: inline;
+      position: static;
+    }
+  }
   html, body { margin: 0; height: 100%; font-family: "Adwaita Sans", system-ui, sans-serif; }
   [data-ruo-press] { cursor: pointer; }
   [data-ruo-text] { display: inline; }
@@ -213,11 +255,11 @@ _HTML = """<!doctype html>
   input::placeholder { color: inherit; opacity: 0.6; }
   /* The error overlay is a sheet on phones and a dialog on wide screens. */
   @media (min-width: 680px) {
-    [data-ruo="error-overlay"] {
+    [data-ruo-role="error-overlay"] {
       justify-content: center !important;
       padding: 24px !important;
     }
-    [data-ruo="error-sheet"] {
+    [data-ruo-role="error-sheet"] {
       border-radius: 16px !important;
       max-width: 640px !important;
       max-height: 85% !important;
@@ -231,11 +273,11 @@ function css(decl) {
   return Object.entries(decl || {}).map(([k, v]) => `${k}:${v}`).join(";");
 }
 
-function sendEvent(id, type, value) {
+function sendEvent(id, type, extra) {
   fetch("/event", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, type, value }),
+    body: JSON.stringify({ id, type, ...(extra || {}) }),
   });
 }
 
@@ -263,18 +305,21 @@ function renderNode(node) {
     default: el = document.createElement("div");
   }
   if (node.css) el.setAttribute("style", css(node.css));
+  el.dataset.ruoKind = node.kind.toLowerCase();
   if (node.kind === "Text") el.dataset.ruoText = "";
-  if (node.role) el.dataset.ruo = node.role;
-  if (node.press) {
-    // One delegated listener on <body> handles every press.
-    el.dataset.ruoPress = "";
+  if (node.role) el.dataset.ruoRole = node.role;
+  if (node.className) el.className = node.className;
+  if (node.press || node.events) {
+    // One delegated listener per event type handles the whole document.
+    if (node.press) el.dataset.ruoPress = "";
     el.dataset.ruoId = node.id;
+    if (node.events) el.dataset.ruoEvents = node.events.join(" ");
   }
   if (node.kind === "Input" || node.kind === "TextInput") {
     el.value = node.value || "";
     el.placeholder = node.placeholder || "";
     if (node.change) {
-      el.addEventListener("input", () => sendEvent(node.id, "change", el.value));
+      el.addEventListener("input", () => sendEvent(node.id, "change", { value: el.value }));
     }
   }
   for (const child of node.children || []) el.appendChild(renderNode(child));
@@ -288,14 +333,119 @@ document.body.addEventListener("click", (event) => {
   sendEvent(Number(pressed.dataset.ruoId), "press");
 });
 
+function ruoTarget(event) {
+  const target = event.target;
+  if (!target || !target.closest) return null;
+  return target.closest("[data-ruo-id]");
+}
+
+function ruoPath(target) {
+  // Target first, root last: the order the runtime dispatch expects.
+  const path = [];
+  let current = target;
+  while (current && current.dataset) {
+    if (current.dataset.ruoId !== undefined) path.push(Number(current.dataset.ruoId));
+    current = current.parentElement;
+  }
+  return path;
+}
+
+function ruoPoint(target, event) {
+  // Local coordinates: the browser already handles transforms, scroll and zoom.
+  const rect = target.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function ruoListens(target, type) {
+  return !!(target && target.closest(`[data-ruo-events~="${type}"]`));
+}
+
+// Implicit capture survives renderTree replacing the DOM: only ids and the
+// pressed element's origin are remembered.
+const captures = new Map();
+
+function sendPointerEvent(type, event) {
+  if (type === "pointerdown") {
+    const target = ruoTarget(event);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    captures.set(event.pointerId, {
+      id: Number(target.dataset.ruoId),
+      path: ruoPath(target),
+      rect: { left: rect.left, top: rect.top },
+    });
+  }
+  const capture = captures.get(event.pointerId);
+  let id, path, rect;
+  if (capture) {
+    ({ id, path, rect } = capture);
+  } else {
+    const target = ruoTarget(event);
+    if (!target) return;
+    const box = target.getBoundingClientRect();
+    id = Number(target.dataset.ruoId);
+    path = ruoPath(target);
+    rect = { left: box.left, top: box.top };
+  }
+  sendEvent(id, type, {
+    path,
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+    button: event.button,
+    buttons: event.buttons,
+    pointerId: event.pointerId,
+    pointerType: event.pointerType,
+  });
+  if (type === "pointerup" || type === "pointercancel") captures.delete(event.pointerId);
+}
+
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+  document.addEventListener(type, (event) => sendPointerEvent(type, event));
+}
+
+document.addEventListener("wheel", (event) => {
+  const target = ruoTarget(event);
+  if (!target) return;
+  sendEvent(Number(target.dataset.ruoId), "wheel", {
+    path: ruoPath(target),
+    ...ruoPoint(target, event),
+    deltaX: event.deltaX,
+    deltaY: event.deltaY,
+  });
+  if (ruoListens(target, "wheel")) event.preventDefault();
+}, { passive: false });
+
+document.addEventListener("contextmenu", (event) => {
+  const target = ruoTarget(event);
+  if (!target) return;
+  if (ruoListens(target, "contextmenu")) event.preventDefault();
+  sendEvent(Number(target.dataset.ruoId), "contextmenu", {
+    path: ruoPath(target),
+    ...ruoPoint(target, event),
+    button: event.button,
+  });
+});
+
+document.addEventListener("dblclick", (event) => {
+  const target = ruoTarget(event);
+  if (!target) return;
+  sendEvent(Number(target.dataset.ruoId), "dblclick", {
+    path: ruoPath(target),
+    ...ruoPoint(target, event),
+    detail: event.detail,
+  });
+});
+
 function applyToBody(node, baseCss) {
   // The app root is <body> itself (body.app), not a child div.
   const merged = { ...(baseCss || {}), ...(node.css || {}) };
   document.body.setAttribute("style", css(merged));
-  if (node.role) document.body.dataset.ruo = node.role;
-  if (node.press) {
-    document.body.dataset.ruoPress = "";
+  if (node.role) document.body.dataset.ruoRole = node.role;
+  document.body.className = node.className || "";
+  if (node.press || node.events) {
+    if (node.press) document.body.dataset.ruoPress = "";
     document.body.dataset.ruoId = node.id;
+    if (node.events) document.body.dataset.ruoEvents = node.events.join(" ");
   }
 }
 
@@ -314,24 +464,7 @@ function renderTree(tree) {
   for (const extra of nodes.slice(1)) document.body.appendChild(renderNode(extra));
 }
 
-function reportViewport() {
-  fetch("/resize", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ width: window.innerWidth, height: window.innerHeight }),
-  });
-}
-
-let resizeTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(reportViewport, 120);
-});
-reportViewport();
-
 function connect() {
-  // A reconnect or reload must not lose the browser's viewport size.
-  reportViewport();
   const events = new EventSource("/events");
   events.onmessage = (message) => renderTree(JSON.parse(message.data));
   events.onerror = () => {
@@ -435,6 +568,16 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/app.css":
+                from ruo.css import globalCss
+
+                data = globalCss().encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path.startswith("/font/"):
                 font = _fontFiles().get(path.rsplit("/", 1)[-1])
                 if font is None:
@@ -462,17 +605,6 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) or b"{}"
-            if path == "/resize":
-                try:
-                    payload = json.loads(raw)
-                    width = int(payload.get("width", 0))
-                    height = int(payload.get("height", 0))
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    self._json({"error": "invalid payload"}, 400)
-                    return
-                webApp.setViewport(width, height)
-                self._json({"ok": True})
-                return
             if path != "/event":
                 self._json({"error": "not found"}, 404)
                 return
