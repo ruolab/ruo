@@ -2179,6 +2179,8 @@ def run(
         """Expo-style command menu: key hints, printed once and on demand."""
         rows = [
             ("w", "open web"),
+            ("a", "show the Android target"),
+            ("i", "show the iOS target"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
@@ -2202,17 +2204,24 @@ def run(
         print(f"  {label:<8} {_link(url)}", file=sys.stderr, flush=True)
 
     def banner() -> None:
-        """QR code, app URL and command menu.
+        """QR code, the URL of the last chosen target, and the command menu.
 
-        The URL is the app's own ``ruo://<machine>:<port>`` one, like Expo's
-        ``exp://``: it addresses the app for Ruo Go. Native targets (Android,
-        iOS) and the web view are opened from the same server but are not
-        listed here.
+        The ``ruo://<machine>:<port>`` URL addresses the app itself (Ruo Go,
+        Android, iOS); w switches the display to the web URL.
         """
         port = webPort()
-        url = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
+        appUrl = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
+        target = state.get("target") or "go"
+        if target == "web" and state.get("webUrl"):
+            shown, url = "web", str(state["webUrl"])
+        elif target == "android":
+            shown, url = "Android", appUrl
+        elif target == "ios":
+            shown, url = "iOS", appUrl
+        else:
+            shown, url = "Ruo Go", appUrl
         _printQr(url)
-        urlLine("Ruo Go", url)
+        urlLine(shown, url)
         menu()
 
     def webPort() -> str:
@@ -2243,6 +2252,11 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
+            state["target"] = "web"
+            banner()
+            return
+        elif key in ("a", "i"):
+            state["target"] = "android" if key == "a" else "ios"
             banner()
             return
         elif key == "q":
