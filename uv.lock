@@ -19,6 +19,7 @@ members = [
     "ruo-lang",
     "ruo-router",
     "ruo-skia",
+    "ruo-tailwindcss",
     "ruo-test",
     "ruo-toga",
     "ruo-ui",
@@ -1027,6 +1028,17 @@ requires-dist = [
     { name = "skia-python", marker = "extra == 'skia'", specifier = ">=87" },
 ]
 provides-extras = ["skia"]
+
+[[package]]
+name = "ruo-tailwindcss"
+version = "0.1.0"
+source = { editable = "packages/ruo-tailwindcss" }
+dependencies = [
+    { name = "ruo" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
 
 [[package]]
 name = "ruo-test"
