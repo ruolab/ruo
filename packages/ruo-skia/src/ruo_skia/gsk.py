@@ -1276,6 +1276,11 @@ class Painter:
         layout, display, value, _multiline, originX, originY = self._textInputLayout(
             node, style, frame
         )
+        preedit = str(node.props.get("_preedit") or "")
+        if preedit:
+            # Uncommitted IME text sits at the caret until it is committed.
+            caret = max(0, min(int(node.props.get("_caretIndex", len(display))), len(display)))
+            layout.set_text(display[:caret] + preedit + display[caret:], -1)
         x = self._snap(originX)
         y = self._snap(originY)
         isPlaceholder = not value and bool(placeholder)
@@ -2871,6 +2876,31 @@ def run(
                     break
             view.queue_draw()
 
+        imContext = Gtk.IMContextSimple()
+        with contextlib.suppress(Exception):
+            imContext.set_client_widget(view)
+
+        def onImeCommit(_context: Any, text: str) -> None:
+            """Composed text (é, CJK...) replaces the preedit."""
+            focused = state.get("focused")
+            if focused is None or focused.kind != "Input" or not text:
+                return
+            focused.props["_preedit"] = ""
+            _editInput(focused, 0, text=text)
+            view.queue_draw()
+
+        def onImePreedit(_context: Any, text: str) -> None:
+            """The composition in progress is shown, not inserted yet."""
+            focused = state.get("focused")
+            if focused is None or focused.kind != "Input":
+                return
+            focused.props["_preedit"] = text
+            view.queue_draw()
+
+        imContext.connect("commit", onImeCommit)
+        imContext.connect("preedit-changed", onImePreedit)
+        state["ime"] = imContext
+
         def onKey(_controller: Any, keyval: int, _keycode: int, mods: int) -> bool:
             pressed = sendKey("keydown", keyval, mods)
             if pressed is not None and pressed.default_prevented:
@@ -2889,6 +2919,15 @@ def run(
                     target = order[-1] if shift else order[0]
                 setFocus(target, visible=True)
                 return True
+            imContext = state.get("ime")
+            if imContext is not None:
+                event = None
+                with contextlib.suppress(Exception):
+                    event = _controller.get_current_event()
+                # The input method composes dead keys and CJK before we see
+                # the text; it consumes the event while composing.
+                if event is not None and imContext.filter_keypress(event):
+                    return True
             focused = state.get("focused")
             if (
                 focused is not None
@@ -3350,11 +3389,11 @@ def run(
             view.scrollX = valueX
             view.scrollY = valueY
             if changed:
-                item = state.get("node")
-                if item is not None:
+                rootItem = state.get("node")
+                if rootItem is not None:
                     dispatchEvent(
                         ScrollEvent("scroll", scroll_x=valueX, scroll_y=valueY),
-                        nodePath(item),
+                        nodePath(rootItem),
                     )
                 view.queue_draw()
             return True
