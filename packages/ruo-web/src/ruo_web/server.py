@@ -48,6 +48,7 @@ class WebApp:
         self.app = app
         self.styles = styles
         self.size = size
+        self.viewport = Size(*size)
         self.backend = WebBackend()
         # The browser has no window to size: the app fills the viewport, like
         # react-native-web's root view. ``size`` only guides layout estimates.
@@ -72,6 +73,9 @@ class WebApp:
     def setViewport(self, width: int, height: int) -> bool:
         """Resize the layout to the browser viewport (media queries, wrapping)."""
         size = Size(max(width, 1), max(height, 1))
+        # Remembered so a rebuild (r) or the error overlay keeps the browser's
+        # size instead of falling back to the configured default.
+        self.viewport = size
         if size == self.root.size:
             return False
         self.root.setSize(size)
@@ -94,7 +98,7 @@ class WebApp:
             root = Root(
                 backend,
                 container,
-                size=Size(*self.size),
+                size=self.viewport,
                 styles=self.styles() if callable(self.styles) else self.styles,
             )
             rendered = True
@@ -326,6 +330,8 @@ window.addEventListener("resize", () => {
 reportViewport();
 
 function connect() {
+  // A reconnect or reload must not lose the browser's viewport size.
+  reportViewport();
   const events = new EventSource("/events");
   events.onmessage = (message) => renderTree(JSON.parse(message.data));
   events.onerror = () => {
