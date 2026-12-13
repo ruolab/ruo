@@ -4,6 +4,17 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>Ruo Go</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.ruo.go</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>ruo</string>
+            </array>
+        </dict>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Ruo Go connects to your Ruo dev server on the local network.</string>
     <key>NSAppTransportSecurity</key>
