@@ -2181,8 +2181,7 @@ def run(
             ("w", "open web"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
             ("r", "reload"),
-            ("s", f"switch target ({target()})"),
-            ("e", "select element" + (" (on)" if state.get("selectMode") else "")),
+            ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
             ("t", "devtools"),
             ("h", "show all commands"),
             ("q", "quit"),
@@ -2199,27 +2198,21 @@ def run(
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
 
-    targets = ("Ruo Go", "Android", "iOS")
-
-    def target() -> str:
-        return str(state.get("target") or targets[0])
-
     def urlLine(label: str, url: str) -> None:
         print(f"  {label:<8} {_link(url)}", file=sys.stderr, flush=True)
 
     def banner() -> None:
-        """QR code, target URL, optional web URL and command menu.
+        """QR code, app URL and command menu.
 
-        The main URL is the app's own ``ruo://<machine>:<port>`` one, like
-        Expo's ``exp://``: it addresses the app (Ruo Go or a native target),
-        not the web view. The web URL only appears after pressing w.
+        The URL is the app's own ``ruo://<machine>:<port>`` one, like Expo's
+        ``exp://``: it addresses the app for Ruo Go. Native targets (Android,
+        iOS) and the web view are opened from the same server but are not
+        listed here.
         """
         port = webPort()
         url = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
         _printQr(url)
-        urlLine(target(), url)
-        if state.get("webShown") and state.get("webUrl"):
-            urlLine("web", str(state["webUrl"]))
+        urlLine("Ruo Go", url)
         menu()
 
     def webPort() -> str:
@@ -2239,10 +2232,6 @@ def run(
         elif key == "t":
             toggleDevtools()
         elif key == "s":
-            order = targets
-            current = target()
-            state["target"] = order[(order.index(current) + 1) % len(order)]
-        elif key == "e":
             state["selectMode"] = not state.get("selectMode", False)
             log(f"select mode {'on' if state['selectMode'] else 'off'}")
             if state.get("devtools"):
@@ -2254,7 +2243,6 @@ def run(
                     toggleDevtools()
         elif key == "w":
             openWeb()
-            state["webShown"] = True
             banner()
             return
         elif key == "q":
