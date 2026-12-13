@@ -188,12 +188,21 @@ def _runWeb(root: Path, config: AppConfig) -> int:
         port=port,
         size=config.size,
         watch=root,
+        public=root / "public",
         onReady=lambda url: print(f"[ruo] web: {url}", file=sys.stderr, flush=True),
     )
     return 0
 
 
 def _installHook(root: Path) -> None:
+    """Load JSX files and make the project importable.
+
+    Both the project root and its ``src`` directory are on ``sys.path``, so
+    app code can write ``from components.Card import Card``.
+    """
+    for entry in (root / "src", root):
+        if entry.is_dir() and str(entry) not in sys.path:
+            sys.path.insert(0, str(entry))
     try:
         hook = importlib.import_module("ruo_lang.import_hook")
     except ImportError:
