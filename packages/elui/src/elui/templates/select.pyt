@@ -5,39 +5,51 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from component.ui.icons import Check, ChevronDown
 from utils.cn import cn
 
 
 def Select(
     items: list[dict[str, Any]] | None = None,
-    value: str = "",
+    value: str | None = None,
+    defaultValue: str = "",
     placeholder: str = "Select...",
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onOpenChange: Callable[[bool], None] | None = None,
     onChange: Callable[[str], None] | None = None,
     className: str = "",
 ) -> Element:
-    """A controlled dropdown list of options."""
+    """A dropdown list; controlled with *value* / *open*, or self-managed."""
     entries = items or []
-    current = next((entry for entry in entries if str(entry["value"]) == value), None)
+    internalOpen, setInternalOpen = useState(defaultOpen)
+    internalValue, setInternalValue = useState(defaultValue)
+    isOpen = open if open is not None else internalOpen
+    currentValue = value if value is not None else internalValue
+    current = next((entry for entry in entries if str(entry["value"]) == currentValue), None)
 
     def toggle() -> None:
+        nextOpen = not isOpen
+        if open is None:
+            setInternalOpen(nextOpen)
         if onOpenChange is not None:
-            onOpenChange(not open)
+            onOpenChange(nextOpen)
 
     def choose(nextValue: str) -> None:
+        if value is None:
+            setInternalValue(nextValue)
+            setInternalOpen(False)
         if onChange is not None:
             onChange(nextValue)
         if onOpenChange is not None:
             onOpenChange(False)
 
     options: list[Element] = []
-    if open:
+    if isOpen:
         for entry in entries:
             entryValue = str(entry["value"])
-            selected = entryValue == value
+            selected = entryValue == currentValue
             marker: list[Any] = [Check(size=14)] if selected else []
             options.append(
                 <View
@@ -65,7 +77,7 @@ def Select(
                         current is None and "text-muted-foreground" or "text-foreground",
                     )}
                 >
-                    {str(current.get("label", value)) if current is not None else placeholder}
+                    {str(current.get("label", currentValue)) if current is not None else placeholder}
                 </Text>
                 <ChevronDown size={16} />
             </View>

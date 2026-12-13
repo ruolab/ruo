@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -12,12 +12,15 @@ from utils.renderChildren import renderChildren
 def Tooltip(
     children: Any = None,
     content: Any = None,
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     className: str = "",
 ) -> Element:
-    """A controlled hint bubble shown above its trigger."""
+    """A hint bubble above its trigger; controlled or default-open."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
     bubble: list[Element] = []
-    if open and content is not None:
+    if isOpen and content is not None:
         bubble.append(
             <View
                 className="absolute bottom-full mb-2 flex flex-row items-center rounded-md bg-foreground px-2 py-1"

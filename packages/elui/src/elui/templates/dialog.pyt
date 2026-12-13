@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
 from component.ui.button import Button
 from component.ui.icons import X
 from utils.cn import cn
@@ -21,14 +21,24 @@ DIALOG_SIZES = {
 
 
 def Dialog(
-    open: bool = False,
+    open: bool | None = None,
+    defaultOpen: bool = False,
     onClose: Callable[[], None] | None = None,
     children: Any = None,
     size: str = "default",
     className: str = "",
 ) -> Element:
-    """A controlled modal panel drawn above the content."""
-    if not open:
+    """A modal panel; controlled with *open*, or opened by default."""
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
+    def close() -> None:
+        if open is None:
+            setInternal(False)
+        if onClose is not None:
+            onClose()
+
+    if not isOpen:
         return <View className="hidden" />
     return (
         <View
@@ -46,7 +56,7 @@ def Dialog(
             >
                 <View className="flex flex-row items-start justify-between gap-2">
                     <View className="flex flex-1 flex-col gap-1.5">{renderChildren(children)}</View>
-                    <DialogClose onPress={onClose} />
+                    <DialogClose onPress={close} />
                 </View>
             </View>
         </View>

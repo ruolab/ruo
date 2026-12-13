@@ -137,7 +137,7 @@
     },
     "elui/popover": {
       "files": {
-        "component/ui/popover.py": "a1b54cab674e3968b7da35fdf75ec51b5be06f85a76b40f61c45f723734b4dbd"
+        "component/ui/popover.py": "3ec6728f8a58fd0d5f51d2138e27890d8fb4738daa3839d9f057b08c9c8d1557"
       }
     },
     "elui/progress": {
@@ -222,7 +222,7 @@
     },
     "elui/tooltip": {
       "files": {
-        "component/ui/tooltip.py": "0d0ff6d6ab1d7d0efcf3c3272ee57408616194c25943fb3dd819e66b4ecfac70"
+        "component/ui/tooltip.py": "d8e9849ed1a92f289783f059e66526e299d381bd0d2952c6fee813842f04061c"
       }
     },
     "tailwind": {
