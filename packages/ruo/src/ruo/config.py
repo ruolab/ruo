@@ -15,13 +15,27 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 __all__ = ["CONFIG_FILE", "AppConfig", "loadConfig"]
 
 CONFIG_FILE = "ruoconfig.py"
+
+_aliases: dict[str, str] = {}
+
+
+def configuredAliases() -> Mapping[str, str]:
+    """The aliases of the loaded ruoconfig.py (``"@" -> "src"``)."""
+    return dict(_aliases)
+
+
+def setAliases(aliases: Mapping[str, str]) -> None:
+    """Replace the alias table used by static imports."""
+    _aliases.clear()
+    _aliases.update({str(key): str(value) for key, value in aliases.items()})
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,8 @@ class AppConfig:
     icon: str | None = None
     initial: Any = None
     app: Any = None
+    # Path aliases for static imports, like Vite's resolve.alias: {"@": "src"}.
+    aliases: Mapping[str, str] = field(default_factory=dict)
     reload: bool = True
     interval: float = 0.5
 
@@ -71,6 +87,7 @@ def loadConfig(root: str | Path) -> AppConfig:
         if hasattr(module, field)
     }
     config = AppConfig(**values)
+    setAliases(config.aliases)
     if not (
         isinstance(config.size, tuple)
         and len(config.size) == 2
