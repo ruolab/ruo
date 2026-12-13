@@ -11,6 +11,7 @@ import pytest
 
 from ruo import Element, Image, Input, Root, Style, View, component
 from ruo.css import Keyframe, Keyframes
+from ruo.element import el
 from ruo.layout import Frame, Size
 from ruo_skia import (
     GradientStop,
@@ -1227,6 +1228,42 @@ def test_mix_blend_mode_blends_with_the_backdrop() -> None:
     assert pixel("multiply") == (0, 0, 0, 255)
 
 
+def test_mix_blend_mode_applies_in_the_skia_renderer() -> None:
+    pytest.importorskip("skia")
+    import skia
+
+    def pixel(blend: str | None) -> tuple[int, ...]:
+        backend = SkiaBackend()
+        rootNode = backend.createInstance("View", {})
+        root = Root(backend, rootNode, size=Size(20, 20))
+        root.render(
+            View(
+                style=Style(width=20, height=20, backgroundColor="#FF0000"),
+                children=[
+                    View(
+                        style=Style(
+                            position="absolute",
+                            top=0,
+                            left=0,
+                            width=20,
+                            height=20,
+                            backgroundColor="#0000FF",
+                            mixBlendMode=blend,
+                        )
+                    )
+                ],
+            )
+        )
+        data = backend.renderPng(rootNode, 20, 20)
+        image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        assert image is not None
+        # toarray() yields BGRA.
+        return tuple(int(channel) for channel in image.toarray()[10][10])
+
+    assert pixel(None) == (255, 0, 0, 255)
+    assert pixel("multiply") == (0, 0, 0, 255)
+
+
 def test_per_side_border_widths_and_colors_render() -> None:
     pytest.importorskip("skia")
     backend = SkiaBackend()
@@ -1988,7 +2025,26 @@ def test_accessible_child_mirrors_the_semantic_role() -> None:
     assert isinstance(label, Gtk.Label)
     assert label.get_text() == "Hello"
 
+    from ruo import Root, View
+    from ruo.layout import Size
+
+    backend = SkiaBackend()
+    host = backend.createInstance("View", {"style": Style(width=200, height=100)})
+    root = Root(backend, host, size=Size(200, 100))
+    root.render(
+        View(
+            children=[
+                el("Button", children=["Delete"]),
+                el("Text", children=["Title"]),
+                el("Input", value="typed"),
+            ]
+        )
+    )
     view = _make_view_class()()
-    assert view.get_first_accessible_child() is None
-    view._ruoAccessibleChild = button
-    assert view.get_first_accessible_child() is button
+    view.node = host
+    mirror = view.get_first_accessible_child()
+    assert mirror is not None
+    children = list(mirror.observe_children())
+    roles = [child.get_accessible_role() for child in children]
+    assert len(children) >= 3
+    assert Gtk.AccessibleRole.BUTTON in roles
