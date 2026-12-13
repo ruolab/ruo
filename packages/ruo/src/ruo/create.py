@@ -25,7 +25,26 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["ruo-test>=0.1.0"]
+dev = [
+    "pytest>=8.0",
+    "ruo-test>=0.1.0",
+    "ruff>=0.9",
+    "ty>=0.0.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["src/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ty]
+# Astral's type checker, default settings.
 """,
     "README.md": """\
 # __APP_NAME__
@@ -41,10 +60,16 @@ uv run ruo start --backend toga   # native Toga window
 
 ## Structure
 
-- `src/global.css`: the app stylesheet (theme tokens, base styles)
-- `src/app/index.py`: the home screen
+- `src/global.css`: theme tokens and the Tailwind-style utilities
+- `src/app/index.py`: the dashboard screen
 - `src/app/about.py`: a second screen
-- `src/app/layout.py`: the layout shared by every screen
+- `src/app/layout.py`: the responsive shell shared by every screen
+- `src/components/`: `AppShell` (sidebar on desktop, bottom bar on mobile),
+  `Sidebar`, `BottomNav`, `Card`
+- `src/hooks/`: reusable hooks (`useToggle`)
+- `src/utils/`: helpers (`cn`, navigation items)
+- `src/tests/`: rendered-structure tests (`uv run pytest`)
+- `public/`: static files served as-is by the web backend (`/favicon.svg`)
 """,
     ".gitignore": """\
 .venv/
@@ -54,7 +79,7 @@ tmp/
 .ruo/
 """,
     "src/global.css": """\
-/* Theme tokens, in the spirit of Expo's template: one file, light and dark. */
+/* Theme tokens and the Tailwind-style utilities the app uses. */
 :root {
     --background: #FFFFFF;
     --foreground: #11181C;
@@ -82,70 +107,250 @@ tmp/
     height: 100%;
 }
 
-.hero {
-    background-color: var(--accent);
-    padding: 36px 24px 30px;
-    gap: 8px;
+@layer utilities {
+    .flex { display: flex; }
+    .flex-col { flex-direction: column; }
+    .flex-row { flex-direction: row; }
+    .flex-wrap { flex-wrap: wrap; }
+    .flex-1 { flex: 1; }
+    .items-center { align-items: center; }
+    .justify-between { justify-content: space-between; }
+    .justify-around { justify-content: space-around; }
+    .gap-1 { gap: 4px; }
+    .gap-2 { gap: 8px; }
+    .gap-3 { gap: 12px; }
+    .gap-4 { gap: 16px; }
+    .p-3 { padding: 12px; }
+    .p-4 { padding: 16px; }
+    .p-5 { padding: 20px; }
+    .px-2 { padding-left: 8px; padding-right: 8px; }
+    .px-3 { padding-left: 12px; padding-right: 12px; }
+    .py-1 { padding-top: 4px; padding-bottom: 4px; }
+    .py-2 { padding-top: 8px; padding-bottom: 8px; }
+    .min-w-0 { min-width: 0; }
+    .overflow-auto { overflow: auto; }
+    .w-60 { width: 240px; }
+    .w-full { width: 100%; }
+    .h-full { height: 100%; }
+    .text-xs { font-size: 12px; }
+    .text-sm { font-size: 14px; }
+    .text-lg { font-size: 18px; }
+    .text-2xl { font-size: 24px; }
+    .font-medium { font-weight: 500; }
+    .font-bold { font-weight: bold; }
+    .rounded-md { border-radius: 6px; }
+    .rounded-lg { border-radius: 10px; }
+    .rounded-full { border-radius: 999px; }
+    .border { border: 1px solid var(--border); }
+    .border-r { border-right: 1px solid var(--border); }
+    .border-t { border-top: 1px solid var(--border); }
+    .bg-card { background-color: var(--card); }
+    .bg-accent { background-color: var(--accent); }
+    .text-muted { color: var(--muted); }
+    .text-accent-foreground { color: var(--accent-foreground); }
+    .cursor-pointer { cursor: pointer; }
 }
 
-.hero-title {
-    color: var(--accent-foreground);
-    font-size: 34px;
-    font-weight: bold;
-}
+/* Responsive shell: the sidebar is the desktop model, the bottom bar the
+   mobile one. Only one of them is displayed. */
+.sidebar { display: flex; }
+.bottom-nav { display: none; }
 
-.hero-subtitle {
-    color: #FFFFFFCC;
-    font-size: 15px;
+@media (max-width: 767px) {
+    .sidebar { display: none; }
+    .bottom-nav { display: flex; }
 }
+""",
+    "src/components/AppShell.py": """\
+from ruo import View
 
-.content {
-    padding: 20px 24px 40px;
-    gap: 12px;
-}
+from components.BottomNav import BottomNav
+from components.Sidebar import Sidebar
 
-.card {
-    background-color: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 16px;
-    gap: 6px;
-}
 
-.card-title {
-    font-size: 15px;
-    font-weight: 600;
-}
+def AppShell(children=()):
+    # The responsive frame: sidebar on desktop, bottom bar on mobile.
+    return (
+        <View className="app flex-col">
+            <View className="flex-1 flex-row min-w-0">
+                <Sidebar />
+                <View className="flex-1 flex-col gap-4 p-5 overflow-auto">{children}</View>
+            </View>
+            <BottomNav />
+        </View>
+    )
+""",
+    "src/components/Sidebar.py": """\
+from ruo import Text, View, useRouter
 
-.card-body {
-    font-size: 13px;
-    color: var(--muted);
-}
+from utils.cn import cn
+from utils.nav import ITEMS
 
-.primary {
-    background-color: var(--accent);
-    border-radius: 8px;
-    padding: 12px 16px;
-    align-items: center;
-}
 
-.primary-label {
-    color: var(--accent-foreground);
-    font-size: 14px;
-    font-weight: 600;
-}
+def Sidebar():
+    router = useRouter()
+    return (
+        <View className="sidebar flex-col gap-1 p-3 border-r w-60">
+            <Text className="text-lg font-bold px-3 py-2">Ruo</Text>
+            {[
+                <View
+                    className={cn(
+                        "flex-row items-center gap-2 px-3 py-2 rounded-md cursor-pointer text-sm",
+                        "bg-card font-medium" if path == router.pathname else "text-muted",
+                    )}
+                    onPress={lambda target=path: router.push(target)}
+                >
+                    <Text>{label}</Text>
+                </View>
+                for label, path in ITEMS
+            ]}
+        </View>
+    )
+""",
+    "src/components/BottomNav.py": """\
+from ruo import Text, View, useRouter
 
-.link {
-    color: var(--accent);
-    font-size: 14px;
-    font-weight: 500;
-}
+from utils.cn import cn
+from utils.nav import ITEMS
 
-.footer {
-    align-items: center;
-    gap: 6px;
-    padding-top: 8px;
-}
+
+def BottomNav():
+    router = useRouter()
+    return (
+        <View className="bottom-nav flex-row justify-around py-2 border-t">
+            {[
+                <View
+                    className={cn(
+                        "flex-col items-center gap-1 px-2 cursor-pointer",
+                        "font-medium" if path == router.pathname else "text-muted",
+                    )}
+                    onPress={lambda target=path: router.push(target)}
+                >
+                    <Text className="text-xs">{label}</Text>
+                </View>
+                for label, path in ITEMS
+            ]}
+        </View>
+    )
+""",
+    "src/components/Card.py": """\
+from ruo import Text, View
+
+
+def Card(label, value):
+    return (
+        <View className="flex-1 flex-col gap-1 bg-card rounded-lg border p-4">
+            <Text className="text-xs text-muted">{label}</Text>
+            <Text className="text-lg font-bold">{value}</Text>
+        </View>
+    )
+""",
+    "src/hooks/useToggle.py": """\
+from collections.abc import Callable
+
+from ruo import useState
+
+
+def useToggle(initial: bool = False) -> tuple[bool, Callable[[], None]]:
+    # Boolean state with a toggle, for show/hide UI.
+    value, setValue = useState(initial)
+
+    def toggle() -> None:
+        setValue(not value)
+
+    return value, toggle
+""",
+    "src/utils/cn.py": """\
+def cn(*classes: str) -> str:
+    # Join the class names that are set (the usual Tailwind helper).
+    return " ".join(name for name in classes if name)
+""",
+    "src/utils/nav.py": """\
+ITEMS = (
+    ("Home", "/"),
+    ("About", "/about"),
+)
+""",
+    "src/tests/test_app.py": """\
+# Rendered structure of the starter screens.
+
+from pathlib import Path
+
+from ruo import Element, Root
+from ruo.element import el
+from ruo.layout import Size
+from ruo_lang.import_hook import install
+from ruo_router import Router
+from ruo_test import HeadlessBackend, Node, TextNode
+
+ROOT = Path(__file__).resolve().parents[1]
+install([ROOT])
+
+from app.index import Home  # noqa: E402  (needs the JSX hook above)
+from app.layout import Layout  # noqa: E402
+from ruo.link import RouterContext  # noqa: E402
+
+
+def render(element: Element, size: tuple[int, int] = (1024, 800)) -> Node:
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(*size))
+    root.render(element)
+    return container
+
+
+def texts(node: Node | TextNode) -> str:
+    if isinstance(node, TextNode):
+        return node.text
+    return "".join(texts(child) for child in node.children)
+
+
+def findByClass(node: Node, class_name: str) -> Node | None:
+    if class_name in str(node.props.get("className") or ""):
+        return node
+    for child in node.children:
+        if isinstance(child, Node):
+            found = findByClass(child, class_name)
+            if found is not None:
+                return found
+    return None
+
+
+def test_home_shows_the_dashboard() -> None:
+    container = render(el(Home, params={}))
+    page = texts(container)
+    assert "Dashboard" in page
+    assert "Visitors" in page
+
+
+def test_shell_is_desktop_first() -> None:
+    router = Router(())
+    shell = RouterContext.provider(
+        value=router,
+        children=(el(Layout, children=()),),
+    )
+    desktop = findByClass(render(shell, (1024, 800)), "sidebar")
+    mobile = findByClass(render(shell, (390, 844)), "sidebar")
+    assert desktop is not None and mobile is not None
+    assert desktop.props["style"].display != "none"
+    # The sidebar model is hidden on mobile, where the bottom bar shows.
+    assert mobile.props["style"].display == "none"
+""",
+    "public/favicon.svg": """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#4630EB"/>
+  <rect x="17" y="17" width="30" height="8" rx="4" fill="#FFFFFF"/>
+  <rect x="17" y="29" width="20" height="8" rx="4" fill="#FFFFFF" opacity="0.72"/>
+  <rect x="17" y="41" width="24" height="6" rx="3" fill="#FFFFFF" opacity="0.44"/>
+</svg>
+""",
+    "public/logo.svg": """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#4630EB"/>
+  <rect x="17" y="17" width="30" height="8" rx="4" fill="#FFFFFF"/>
+  <rect x="17" y="29" width="20" height="8" rx="4" fill="#FFFFFF" opacity="0.72"/>
+  <rect x="17" y="41" width="24" height="6" rx="3" fill="#FFFFFF" opacity="0.44"/>
+</svg>
 """,
     "ruoconfig.py": """\
 title = "My App"
@@ -153,61 +358,57 @@ size = (900, 640)
 backend = "auto"  # desktop window, or web without a display
 """,
     "src/app/layout.py": """\
-from ruo import View, useRouter
+from ruo import View
 
-# Imported CSS applies to the app, like Vite: no config needed.
+# Importing CSS applies it, like Vite: no config needed.
 import "../global.css"
 
+from components.AppShell import AppShell
 
-def Layout(children):
-    useRouter()
-    return <View className="app" style={{"padding": 16}}>{children}</View>
+
+def Layout(children=()):
+    return <AppShell>{children}</AppShell>
 """,
     "src/app/index.py": """\
-from ruo import Text, View, useRouter
+from ruo import Text, View
+
+from components.Card import Card
 
 
 def Home(params):
-    router = useRouter()
-
-    def openAbout():
-        router.push("/about")
-
+    stats = (
+        ("Visitors", "12,480"),
+        ("Conversion", "3.2%"),
+        ("Revenue", "$8,920"),
+    )
+    activity = (
+        ("Isabella Davis", "Signed up", "2 min"),
+        ("Jackson Lee", "Upgraded", "18 min"),
+        ("Martin Kim", "Invited a teammate", "1 h"),
+    )
     return (
-        <View className="app" style={{"overflow": "auto"}}>
-            <View className="hero">
-                <Text className="hero-title">Welcome!</Text>
-                <Text className="hero-subtitle">
-                    Get started with Ruo: edit src/app/index.py and save, the app reloads.
+        <View className="flex-col gap-4">
+            <View className="flex-col gap-1">
+                <Text className="text-2xl font-bold">Dashboard</Text>
+                <Text className="text-sm text-muted">
+                    A Ruo starter: file-based routing, Tailwind-style utilities
+                    and a responsive shell.
                 </Text>
             </View>
-            <View className="content">
-                <View className="card">
-                    <Text className="card-title">File-based routing</Text>
-                    <Text className="card-body">
-                        Screens live in src/app: index.py is /, about.py is /about,
-                        [id].py takes a param.
-                    </Text>
-                </View>
-                <View className="card">
-                    <Text className="card-title">Styling</Text>
-                    <Text className="card-body">
-                        src/global.css holds the theme tokens. Any CSS can be imported:
-                        import "./file.css".
-                    </Text>
-                </View>
-                <View className="card">
-                    <Text className="card-title">Fast to iterate</Text>
-                    <Text className="card-body">
-                        Save a file and both the desktop window and the web view reload.
-                    </Text>
-                </View>
-                <View className="primary" onPress={openAbout}>
-                    <Text className="primary-label">About Ruo</Text>
-                </View>
-                <View className="footer">
-                    <Text className="card-body">Documentation: ruo.dev</Text>
-                </View>
+            <View className="flex-row flex-wrap gap-3">
+                {[<Card label={label} value={value} /> for label, value in stats]}
+            </View>
+            <View className="flex-col gap-2 bg-card rounded-lg border p-4">
+                <Text className="text-lg font-bold">Recent activity</Text>
+                {[
+                    <View className="flex-row justify-between py-1">
+                        <Text className="text-sm">{who}</Text>
+                        <Text className="text-xs text-muted">
+                            {what} - {when}
+                        </Text>
+                    </View>
+                    for who, what, when in activity
+                ]}
             </View>
         </View>
     )
@@ -223,14 +424,13 @@ def About(params):
         router.back()
 
     return (
-        <View
-            className="app"
-            style={{"alignItems": "center", "justifyContent": "center", "gap": 12}}
-        >
-            <Text style={{"fontSize": 26, "fontWeight": "bold"}}>About Ruo</Text>
-            <Text className="card-body">One codebase, native rendering, no bridge.</Text>
-            <View className="link" onPress={goBack}>
-                <Text className="link">Go back</Text>
+        <View className="flex-col gap-3">
+            <Text className="text-2xl font-bold">About</Text>
+            <Text className="text-sm text-muted">
+                One codebase, native rendering, no bridge.
+            </Text>
+            <View className="flex-row items-center gap-2 cursor-pointer" onPress={goBack}>
+                <Text className="text-sm font-medium">Go back</Text>
             </View>
         </View>
     )
