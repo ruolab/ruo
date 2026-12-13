@@ -762,3 +762,29 @@ def test_tailwind_import_expands_the_utilities() -> None:
 def test_unknown_css_module_import_is_ignored() -> None:
     sheet = stylesheetFromCss('@import "not-a-css-module";\n.card { padding: 8px; }')
     assert len(sheet.rules) == 1
+
+
+def test_css_imports_expand_for_the_browser() -> None:
+    from ruo.css import expandCssImports
+
+    pytest.importorskip("ruo_tailwindcss")
+    expanded = expandCssImports('@import "tailwindcss";\n.card { padding: 8px; }')
+    assert "@import" not in expanded
+    assert ".flex" in expanded
+    assert ".card" in expanded
+
+
+def test_imported_css_source_is_kept() -> None:
+    from ruo.css import (
+        clearGlobalStylesheets,
+        globalCss,
+        registerGlobalStylesheet,
+        stylesheetFromCss,
+    )
+
+    clearGlobalStylesheets()
+    try:
+        registerGlobalStylesheet(stylesheetFromCss(".x { color: red; }"), ".x { color: red; }")
+        assert globalCss() == ".x { color: red; }"
+    finally:
+        clearGlobalStylesheets()
