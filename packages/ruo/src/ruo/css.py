@@ -155,6 +155,7 @@ STYLE_ALIASES = {
     "grid-template-columns": "gridTemplateColumns",
     "grid-template-rows": "gridTemplateRows",
     "grid-auto-flow": "gridAutoFlow",
+    "grid-column": "gridColumn",
     "backdrop-filter": "backdropFilter",
     "transform-origin": "transformOrigin",
     "transition-property": "transitionProperty",

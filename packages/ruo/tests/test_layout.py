@@ -825,3 +825,24 @@ def test_per_side_border_widths_affect_content_size() -> None:
     run(root)
     child = root.children[0]
     assert frameOf(child) == Frame(7, 15, 84, 74)
+
+
+def test_grid_column_spans_and_lines() -> None:
+    root = Box(
+        Style(width=300, display="grid", gridTemplateColumns="100 100 100", alignItems="start"),
+        children=[
+            Box(Style(height=10, gridColumn="span 2 / span 2")),
+            Box(Style(height=10)),
+            Box(Style(height=10, gridColumn="1 / -1")),
+            Box(Style(height=10, gridColumn="2 / span 2")),
+            Box(Style(height=10, gridColumn="span 2")),
+        ],
+    )
+    run(root)
+    wide, single, full, late, wrapped = root.children
+    assert wide.frame == Frame(0, 0, 200, 10)
+    assert single.frame == Frame(200, 0, 100, 10)
+    assert full.frame == Frame(0, 10, 300, 10)
+    assert late.frame == Frame(100, 20, 200, 10)
+    # Does not fit after the item ending the row: wraps to the next one.
+    assert wrapped.frame == Frame(0, 30, 200, 10)

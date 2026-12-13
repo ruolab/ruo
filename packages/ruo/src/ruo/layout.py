@@ -101,6 +101,62 @@ class _GridItem:
     marginR: float
     marginB: float
     marginL: float
+    span: int = 1
+
+
+def _gridColumn(value: object, columns: int) -> tuple[int | None, int]:
+    """(0-based start or ``None`` for auto, span) for a ``grid-column`` value."""
+    if value is None:
+        return None, 1
+    parts = [part.strip().lower() for part in str(value).split("/")]
+
+    def line(text: str) -> int | None:
+        try:
+            number = int(text)
+        except ValueError:
+            return None
+        return number if number > 0 else columns + 2 + number if number < 0 else None
+
+    def span(text: str) -> int | None:
+        if text.startswith("span"):
+            try:
+                return max(int(text[4:].strip()), 1)
+            except ValueError:
+                return None
+        return None
+
+    first = parts[0]
+    second = parts[1] if len(parts) > 1 else "auto"
+    start = line(first)
+    count = span(first) or span(second)
+    if start is not None and count is None:
+        end = line(second)
+        count = end - start if end is not None and end > start else 1
+    return (start - 1 if start is not None else None), (count or 1)
+
+
+def _placeRowMajor(items: list[Box], columns: int) -> list[tuple[Box, int, int, int]]:
+    """Row-major auto-placement honouring ``grid-column`` starts and spans."""
+    placements: list[tuple[Box, int, int, int]] = []
+    row = column = 0
+    for child in items:
+        start, span = _gridColumn(child.style.gridColumn, columns)
+        span = min(span, columns)
+        if start is not None:
+            start = min(start, columns - 1)
+            if start < column:
+                row += 1
+            column = start
+            span = min(span, columns - start)
+        elif column + span > columns and column > 0:
+            row += 1
+            column = 0
+        placements.append((child, row, column, span))
+        column += span
+        if column >= columns:
+            row += 1
+            column = 0
+    return placements
 
 
 def layout(
@@ -1817,27 +1873,26 @@ class _Engine:
             else []
         )
         columnFlow = bool(rowTracks) and (box.style.gridAutoFlow or "").startswith("column")
-        placements: list[tuple[Box, int, int]] = []
+        placements: list[tuple[Box, int, int, int]] = []
         if columnFlow:
             rows = len(rowTracks)
             for index, child in enumerate(items):
-                placements.append((child, index % rows, index // rows))
+                placements.append((child, index % rows, index // rows, 1))
         else:
-            for index, child in enumerate(items):
-                placements.append((child, index // columns, index % columns))
-        neededColumns = max((column for _child, _row, column in placements), default=0) + 1
+            placements = _placeRowMajor(items, columns)
+        neededColumns = max((column + span for _child, _row, column, span in placements), default=1)
         if neededColumns > len(tracks):
             remaining = max(contentW - sum(tracks) - colGap * max(len(tracks) - 1, 0), 0.0)
             extra = neededColumns - len(tracks)
             share = max((remaining - colGap * extra) / extra, 0.0)
             tracks.extend([share] * extra)
             columns = len(tracks)
-        neededRows = max((row for _child, row, _column in placements), default=0) + 1
+        neededRows = max((row for _child, row, _column, _span in placements), default=0) + 1
 
         records: list[_GridItem] = []
         rowHeights: list[float] = [0.0] * neededRows
-        for child, rowIndex, columnIndex in placements:
-            cellW = tracks[columnIndex]
+        for child, rowIndex, columnIndex, span in placements:
+            cellW = sum(tracks[columnIndex : columnIndex + span]) + colGap * (span - 1)
             marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
             itemJustify = self._alignName(child.style.justifySelf or justify)
             explicit = self._resolveBoxSize(child.style.width, child, cellW)
@@ -1862,6 +1917,7 @@ class _Engine:
                     marginR,
                     marginB,
                     marginL,
+                    span,
                 )
             )
             rowHeights[rowIndex] = max(rowHeights[rowIndex], size.height + marginT + marginB)
@@ -1891,7 +1947,7 @@ class _Engine:
 
         for item in records:
             child = item.box
-            cellW = tracks[item.column]
+            cellW = sum(tracks[item.column : item.column + item.span]) + colGap * (item.span - 1)
             cellX = trackX[item.column]
             cellY = rowY[item.row]
             rowH = rowHeights[item.row]
