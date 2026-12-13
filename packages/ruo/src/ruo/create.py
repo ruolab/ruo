@@ -54,18 +54,97 @@ tmp/
 .ruo/
 """,
     "src/global.css": """\
+/* Theme tokens, in the spirit of Expo's template: one file, light and dark. */
 :root {
-    --background: #FAFAFA;
-    --foreground: #09090B;
-    --muted: #71717A;
-    --accent: #7C5CFF;
+    --background: #FFFFFF;
+    --foreground: #11181C;
+    --muted: #687076;
+    --card: #F8F8F8;
+    --border: #E6E8EB;
+    --accent: #4630EB;
+    --accent-foreground: #FFFFFF;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #000000;
+        --foreground: #ECEDEE;
+        --muted: #9BA1A6;
+        --card: #1A1A1A;
+        --border: #2A2A2A;
+    }
 }
 
 .app {
     background-color: var(--background);
     color: var(--foreground);
-    height: 100%;
     width: 100%;
+    height: 100%;
+}
+
+.hero {
+    background-color: var(--accent);
+    padding: 36px 24px 30px;
+    gap: 8px;
+}
+
+.hero-title {
+    color: var(--accent-foreground);
+    font-size: 34px;
+    font-weight: bold;
+}
+
+.hero-subtitle {
+    color: #FFFFFFCC;
+    font-size: 15px;
+}
+
+.content {
+    padding: 20px 24px 40px;
+    gap: 12px;
+}
+
+.card {
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    gap: 6px;
+}
+
+.card-title {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.card-body {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.primary {
+    background-color: var(--accent);
+    border-radius: 8px;
+    padding: 12px 16px;
+    align-items: center;
+}
+
+.primary-label {
+    color: var(--accent-foreground);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.link {
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.footer {
+    align-items: center;
+    gap: 6px;
+    padding-top: 8px;
 }
 """,
     "ruoconfig.py": """\
@@ -95,13 +174,40 @@ def Home(params):
         router.push("/about")
 
     return (
-        <View style={{"gap": 12}}>
-            <Text style={{"fontSize": 28, "fontWeight": "bold"}}>Welcome to Ruo</Text>
-            <Text style={{"opacity": 0.7}}>
-                Edit app/index.py and save: the app reloads automatically.
-            </Text>
-            <View onPress={openAbout}>
-                <Text>About Ruo</Text>
+        <View className="app" style={{"overflow": "auto"}}>
+            <View className="hero">
+                <Text className="hero-title">Welcome!</Text>
+                <Text className="hero-subtitle">
+                    Get started with Ruo: edit src/app/index.py and save, the app reloads.
+                </Text>
+            </View>
+            <View className="content">
+                <View className="card">
+                    <Text className="card-title">File-based routing</Text>
+                    <Text className="card-body">
+                        Screens live in src/app: index.py is /, about.py is /about,
+                        [id].py takes a param.
+                    </Text>
+                </View>
+                <View className="card">
+                    <Text className="card-title">Styling</Text>
+                    <Text className="card-body">
+                        src/global.css holds the theme tokens. Any CSS can be imported:
+                        import "./file.css".
+                    </Text>
+                </View>
+                <View className="card">
+                    <Text className="card-title">Fast to iterate</Text>
+                    <Text className="card-body">
+                        Save a file and both the desktop window and the web view reload.
+                    </Text>
+                </View>
+                <View className="primary" onPress={openAbout}>
+                    <Text className="primary-label">About Ruo</Text>
+                </View>
+                <View className="footer">
+                    <Text className="card-body">Documentation: ruo.dev</Text>
+                </View>
             </View>
         </View>
     )
@@ -117,11 +223,14 @@ def About(params):
         router.back()
 
     return (
-        <View style={{"gap": 12}}>
-            <Text style={{"fontSize": 24, "fontWeight": "bold"}}>About</Text>
-            <Text style={{"opacity": 0.7}}>One codebase, native rendering, no bridge.</Text>
-            <View onPress={goBack}>
-                <Text>Go back</Text>
+        <View
+            className="app"
+            style={{"alignItems": "center", "justifyContent": "center", "gap": 12}}
+        >
+            <Text style={{"fontSize": 26, "fontWeight": "bold"}}>About Ruo</Text>
+            <Text className="card-body">One codebase, native rendering, no bridge.</Text>
+            <View className="link" onPress={goBack}>
+                <Text className="link">Go back</Text>
             </View>
         </View>
     )
