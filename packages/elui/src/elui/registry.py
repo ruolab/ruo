@@ -425,6 +425,7 @@ REGISTRY: dict[str, RegistryItem] = {
             "SidebarGroupLabel",
             "SidebarItem",
         ),
+        registryDependencies=("utils", "elui/theme", "elui/icon"),
     ),
     "elui/chart": _component(
         "chart",

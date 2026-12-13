@@ -3,24 +3,48 @@
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Text, View
+from ruo import Element, Text, View, useState
+from component.ui.icons import Menu
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
 def Sidebar(
     children: Any = None,
-    open: bool = True,
+    open: bool | None = None,
+    defaultOpen: bool = True,
     collapsible: str = "icon",
+    showTrigger: bool = False,
+    onOpenChange: Callable[[bool], None] | None = None,
     className: str = "",
 ) -> Element:
     """A sidebar that collapses to icons, slides away or keeps its width."""
-    if open or collapsible == "none":
+    internal, setInternal = useState(defaultOpen)
+    isOpen = open if open is not None else internal
+
+    def toggle() -> None:
+        nextOpen = not isOpen
+        if open is None:
+            setInternal(nextOpen)
+        if onOpenChange is not None:
+            onOpenChange(nextOpen)
+
+    if isOpen or collapsible == "none":
         width = "w-56"
     elif collapsible == "offcanvas":
         width = "hidden"
     else:
         width = "w-14"
+    trigger: list[Element] = []
+    if showTrigger:
+        trigger.append(
+            <View
+                onPress={toggle}
+                className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-accent"
+            >
+                <Menu size={16} />
+            </View>
+        )
     return (
         <View
             className={cn(
@@ -29,6 +53,7 @@ def Sidebar(
                 className,
             )}
         >
+            {trigger}
             {renderChildren(children)}
         </View>
     )
