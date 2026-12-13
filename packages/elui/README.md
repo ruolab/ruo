@@ -86,6 +86,9 @@ Un fichier modifié n'est supprimé qu'avec `--force`. Les dépendances partagé
 | `elui/pagination` | `Pagination`, `PaginationLink`, `PaginationPrevious`, `PaginationNext`, `PaginationEllipsis` |
 | `elui/dialog` | `Dialog`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogClose` |
 | `elui/select` | `Select` |
+| `elui/native-select` | `NativeSelect` |
+| `elui/button-group` | `ButtonGroup`, `ButtonGroupText`, `ButtonGroupSeparator` |
+| `elui/item` | `Item`, `ItemGroup`, `ItemSeparator`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`, `ItemHeader`, `ItemFooter` |
 | `elui/table` | `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption` |
 | `elui/tooltip` | `Tooltip` |
 | `elui/popover` | `Popover` |

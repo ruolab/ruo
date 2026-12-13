@@ -216,6 +216,32 @@ REGISTRY: dict[str, RegistryItem] = {
         ),
         registryDependencies=("utils", "elui/theme", "elui/button", "elui/icon"),
     ),
+    "elui/native-select": _component(
+        "native-select",
+        "Native-looking select on Ruo's accessible Select.",
+        ("NativeSelect",),
+    ),
+    "elui/button-group": _component(
+        "button-group",
+        "Group of buttons + text + separator.",
+        ("ButtonGroup", "ButtonGroupText", "ButtonGroupSeparator"),
+    ),
+    "elui/item": _component(
+        "item",
+        "List item + group + media + content + title + description + actions.",
+        (
+            "Item",
+            "ItemGroup",
+            "ItemSeparator",
+            "ItemMedia",
+            "ItemContent",
+            "ItemTitle",
+            "ItemDescription",
+            "ItemActions",
+            "ItemHeader",
+            "ItemFooter",
+        ),
+    ),
     "elui/select": _component(
         "select",
         "Controlled select with a dropdown list.",
