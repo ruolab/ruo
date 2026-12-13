@@ -131,6 +131,12 @@ def test_transition_shorthand_delay_is_the_second_time() -> None:
 
     assert _transitionDelay(Style(transition="display 1s allow-discrete")) == 0.0
     assert _transitionDelay(Style(transition="opacity 200ms ease 50ms")) == 0.05
+    assert _transitionDelay(
+        Style(transition="opacity 200ms cubic-bezier(0.4, 0, 0.2, 1) 100ms")
+    ) == pytest.approx(0.1)
+    assert _transitionDelay(Style(transition="opacity .3s .5s")) == pytest.approx(0.5)
+    assert _transitionDelay(Style(transition="opacity 1s -200ms")) == pytest.approx(-0.2)
+    # Limitation: one delay applies to every property, taken from the first one.
     assert _transitionDelay(Style(transition="opacity 1s, transform 2s 3s")) == 0.0
     assert _transitionDelay(Style(transitionDelay="250ms", transition="opacity 1s")) == 0.25
 

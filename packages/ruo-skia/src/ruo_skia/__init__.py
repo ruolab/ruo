@@ -4998,8 +4998,10 @@ def _transitionDelay(style: Style) -> float:
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return max(float(raw), 0.0) / 1000.0
     shorthand = style.transitionDelay is None
-    text = str(raw).split(",")[0] if shorthand else str(raw)
-    times = re.findall(r"(?<![\w.-])(\d+(?:\.\d+)?)(ms|s)\b", text)
+    # Only top-level commas separate transitions: cubic-bezier(0.4, 0, ...) has its own.
+    parts = _splitTopLevel(str(raw), ",")
+    text = parts[0] if parts else ""
+    times = re.findall(r"(?<![\w.])(-?(?:\d+(?:\.\d+)?|\.\d+))(ms|s)\b", text)
     # In the shorthand, the first time is the duration and the second the delay:
     # a lone time is a duration, never a delay.
     if shorthand:
