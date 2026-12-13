@@ -85,9 +85,41 @@ _EXPRESSION_START = frozenset(
 )
 
 
+_STATIC_IMPORT = re.compile(
+    r"^(?P<indent>[ \t]*)from\s+(?P<quote>[\"'])"
+    r"(?P<path>[^\"']+)(?P=quote)\s+import\s+(?P<names>.+?)\s*$",
+    re.MULTILINE,
+)
+
+
+def _rewriteStaticImports(source: str) -> str:
+    """Rewrite ``from "x.css" import styles`` as a static asset load.
+
+    JS-style static imports let a module pull in a CSS file, an SVG or any
+    asset: ``__ruo_static__`` resolves the path relative to the importing
+    file. Line numbers are preserved (one line in, one line out).
+    """
+
+    def rewrite(match: re.Match[str]) -> str:
+        indent = match.group("indent")
+        path = match.group("path")
+        targets: list[str] = []
+        for part in match.group("names").split(","):
+            words = part.split()
+            if not words:
+                continue
+            if len(words) == 3 and words[1] == "as":
+                targets.append(f"{words[2]} = __ruo_static__({path!r})")
+            else:
+                targets.append(f"{words[0]} = __ruo_static__({path!r})")
+        return indent + "; ".join(targets)
+
+    return _STATIC_IMPORT.sub(rewrite, source)
+
+
 def transform(source: str, filename: str = "<unknown>") -> str:
     """Rewrite every JSX element in *source* as Python calls."""
-    return _Transformer(source, filename).run()
+    return _Transformer(_rewriteStaticImports(source), filename).run()
 
 
 def _braceExpression(
