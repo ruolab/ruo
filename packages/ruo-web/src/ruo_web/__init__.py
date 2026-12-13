@@ -272,6 +272,19 @@ class WebBackend:
         self._byId[node.id] = node
 
     def createInstance(self, kind: str, props: Mapping[str, Any]) -> WebNode:
+        from ruo.host import hostFactory
+
+        factory = hostFactory(kind)
+        if factory is not None:
+            # A plugin renders this kind: it must return a web node, which is
+            # registered like any other so its events (press, change) work.
+            custom = factory(dict(props))
+            if not isinstance(custom, WebNode):
+                raise TypeError(
+                    f"host component {kind!r} must build a web node, got {type(custom).__name__}"
+                )
+            self._register(custom)
+            return custom
         node = WebNode(kind, dict(props))
         self._register(node)
         return node
@@ -473,7 +486,9 @@ class WebBackend:
                 elapsed_time=_number(payload.get("elapsedTime")),
                 pseudo_element=str(payload.get("pseudoElement") or ""),
             )
-        elif kind == "scroll":
+        elif kind in {"submit", "reset", "invalid"}:
+            event = Event(kind)
+        elif kind in {"scroll", "scrollend"}:
             event = ScrollEvent(
                 kind,
                 scroll_x=_number(payload.get("scrollX")),
