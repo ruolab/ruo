@@ -28,7 +28,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruo.element import Element
-from ruo.events import Event, MouseEvent, PointerEvent
+from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent
+from ruo.gestures import GestureDetector
 from ruo.layout import Size
 from ruo.runtime import Root
 from ruo.style import StyleSheet
@@ -93,6 +94,13 @@ class WebApp:
         # Renders happen from HTTP handlers and the reload thread: serialize
         # them so a tree is never half-updated.
         self.renderLock = threading.Lock()
+        # High-level gestures (tap, pan, pinch...) recognized from the
+        # pointer/touch stream the browser already sends.
+        self.gestures = GestureDetector()
+        # The long-press timer ticks the detector from another thread.
+        self.gestureLock = threading.Lock()
+        self.gesturePath: list[str] | None = None
+        self._gestureTimer: threading.Timer | None = None
 
     def rebuild(self) -> bool:
         """Render a fresh tree and publish it in one piece.
@@ -213,12 +221,70 @@ class WebApp:
         # High-frequency events only publish when a handler changed the tree.
         before = self.currentTree() if kind in {"pointermove", "wheel"} else None
         calls = self.root.dispatch(event, path).calls
+        calls += self._trackGestures(event, path)
         compat = _mouseCompat(event)
         if compat is not None:
             calls += self.root.dispatch(compat, path).calls
         changed = before is not None and self.currentTree() != before
         if changed or (before is None and calls):
             with self.renderLock:
+                self.publish()
+
+    # -- gestures ----------------------------------------------------------
+
+    def _trackGestures(self, event: Event, path: list[str]) -> int:
+        """Feed the detector and dispatch the gestures it recognizes.
+
+        Returns how many gesture listeners ran so ``handleEvent`` still
+        publishes when a gesture handler changed the tree.
+        """
+        if not isinstance(event, (PointerEvent, TouchEvent)):
+            return 0
+        if isinstance(event, PointerEvent) and event.pointer_type == "touch":
+            # A touchscreen sends pointer events too; the touch stream is the
+            # one that carries the multi-finger payload.
+            return 0
+        with self.gestureLock:
+            if self.gesturePath is None:
+                self.gesturePath = list(path)
+            target = self.gesturePath or list(path)
+            gestures = self.gestures.feed(event)
+            if event.type in ("pointerdown", "touchstart"):
+                self._scheduleLongPress()
+            elif event.type in ("pointerup", "pointercancel", "touchend", "touchcancel"):
+                self._cancelLongPress()
+            if not self.gestures.active:
+                self.gesturePath = None
+        calls = 0
+        for gesture in gestures:
+            calls += self.root.dispatch(gesture, target).calls
+        return calls
+
+    def _scheduleLongPress(self) -> None:
+        """Tick the detector once the long-press threshold elapses."""
+        self._cancelLongPress()
+        timer = threading.Timer(self.gestures.long_press, self._tickGestures)
+        timer.daemon = True
+        self._gestureTimer = timer
+        timer.start()
+
+    def _cancelLongPress(self) -> None:
+        timer = self._gestureTimer
+        if timer is not None:
+            timer.cancel()
+            self._gestureTimer = None
+
+    def _tickGestures(self) -> None:
+        with self.gestureLock:
+            path = self.gesturePath
+            if path is None:
+                return
+            gestures = self.gestures.tick()
+        if not gestures:
+            return
+        with self.renderLock:
+            calls = sum(self.root.dispatch(gesture, path).calls for gesture in gestures)
+            if calls:
                 self.publish()
 
 

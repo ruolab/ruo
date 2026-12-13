@@ -101,6 +101,30 @@ def test_pointer_mouse_and_wheel_payloads_dispatch_locally() -> None:
     ]
 
 
+def test_touch_gesture_props_dispatch_tap_and_pan() -> None:
+    from ruo_web.server import WebApp
+
+    seen: list[tuple[str, float, float]] = []
+    webApp = WebApp(
+        View(
+            onTap=lambda event: seen.append((event.type, event.x, event.y)),
+            onPan=lambda event: seen.append((event.type, event.delta_x, event.delta_y)),
+        )
+    )
+    webApp.render()
+    node = _find(webApp.currentTree(), lambda item: "events" in item)
+    assert node["events"] == ["tap", "pan"]
+    base = {"id": node["id"], "path": [node["id"]]}
+
+    webApp.handleEvent({**base, "type": "pointerdown", "x": 10, "y": 10})
+    webApp.handleEvent({**base, "type": "pointerup", "x": 10, "y": 10})
+    assert seen == [("tap", 10, 10)]
+
+    webApp.handleEvent({**base, "type": "pointerdown", "x": 0, "y": 0})
+    webApp.handleEvent({**base, "type": "pointermove", "x": 40, "y": 0})
+    assert seen[-1] == ("pan", 40, 0)
+
+
 def _readEvent(stream: Any) -> dict[str, Any]:
     """Next SSE event payload, skipping the blank separator lines."""
     while True:
