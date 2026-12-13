@@ -174,9 +174,18 @@ def test_rebuild_is_atomic() -> None:
 
     state["broken"] = True
     assert webApp.rebuild() is False
-    # The failed rebuild left the previous tree untouched.
-    assert webApp.currentTree() == before
+    # The failure is shown (the error overlay) instead of the old tree...
+    failed = webApp.currentTree()
+    assert failed != before
 
+    def text(node: dict[str, Any]) -> str:
+        if "text" in node:
+            return str(node["text"])
+        return " ".join(text(child) for child in node.get("children", []))
+
+    assert "boom" in text(failed)
+
+    # ...and the next successful rebuild restores the app.
     state["broken"] = False
     assert webApp.rebuild() is True
     assert webApp.currentTree()["children"][0]["kind"] == "View"
@@ -213,3 +222,22 @@ def test_watch_rebuilds_after_a_settled_change(tmp_path: Path) -> None:
     finally:
         stop.set()
         thread.join(timeout=2)
+
+
+def test_public_files_are_served_by_name_or_under_public(tmp_path: Path) -> None:
+    from ruo_web.server import _publicFile
+
+    public = tmp_path / "public"
+    public.mkdir()
+    (public / "logo.svg").write_text("<svg/>")
+    (public / "nested").mkdir()
+    (public / "nested" / "data.json").write_text("{}")
+    (tmp_path / "secret.txt").write_text("no")
+
+    assert _publicFile(public, "/logo.svg") == (public / "logo.svg").resolve()
+    assert _publicFile(public, "/public/logo.svg") == (public / "logo.svg").resolve()
+    assert _publicFile(public, "/nested/data.json") == (public / "nested" / "data.json").resolve()
+    # Outside the public directory (or missing) is never served.
+    assert _publicFile(public, "/../secret.txt") is None
+    assert _publicFile(public, "/missing.svg") is None
+    assert _publicFile(None, "/logo.svg") is None
