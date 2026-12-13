@@ -17,6 +17,7 @@ from typing import Any, cast
 from ruo.css import (
     Environment,
     MatchNode,
+    combinedStylesheet,
     dynamicPseudoClasses,
     emptyStyle,
     hasContainerQueries,
@@ -28,7 +29,7 @@ from ruo.css import (
 )
 from ruo.element import Component, Element, normalizeChildren
 from ruo.host import HostConfig
-from ruo.layout import Box, MeasureText, Size, layout, layoutSubtree
+from ruo.layout import Box, Frame, MeasureText, Size, layout, layoutSubtree
 from ruo.motion import (
     AnimationControls,
     MotionValue,
@@ -221,6 +222,7 @@ class HostInstance:
     key: str | int | None
     mounted: list[Instance] = field(default_factory=list)
     exiting: bool = False
+    lastFrame: Frame | None = None
 
 
 @dataclass
@@ -924,15 +926,188 @@ def _renderPassThrough(children: Any = (), **_props: Any) -> Any:
     return children
 
 
-AnimatePresence = Component(_renderPassThrough)
+@dataclass
+class _ExitTracker:
+    """Pending exit animations shared by an AnimatePresence subtree."""
+
+    pending: int = 0
+    callback: Callable[[], None] | None = None
+
+
+def _withExitTracker(value: Any, tracker: _ExitTracker) -> Any:
+    if isinstance(value, Element):
+        props = dict(value.props)
+        props.setdefault("_exitTracker", tracker)
+        cloned = Element(value.type, props, value.children)
+        object.__setattr__(cloned, "key", value.key)
+        return cloned
+    if isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
+        return [_withExitTracker(item, tracker) for item in value]
+    return value
+
+
+def _instanceHasExit(instance: Instance) -> bool:
+    """Whether a mounted subtree carries an exit animation."""
+    if isinstance(instance, ComponentInstance):
+        if "exit" in instance.motionProps:
+            return True
+        return any(_instanceHasExit(child) for child in instance.mounted)
+    if isinstance(instance, HostInstance):
+        if "_exitStyle" in instance.props:
+            return True
+        return any(_instanceHasExit(child) for child in instance.mounted)
+    return False
+
+
+def _renderAnimatePresence(
+    children: Any = (),
+    onExitComplete: Callable[[], None] | None = None,
+    mode: str = "sync",
+    **_props: Any,
+) -> Any:
+    instance = _requireComponent()
+    tracker = useRef(_ExitTracker())
+    requested = list(normalizeChildren(children))
+    nextChildren = useRef(requested)
+    displayed = useRef(requested)
+    waiting = useRef(False)
+
+    def complete() -> None:
+        if callable(onExitComplete):
+            onExitComplete()
+        instance.root.scheduleUpdate(instance)
+
+    tracker.current.callback = complete
+    waitMode = str(mode or "sync").strip().lower() == "wait"
+    justStartedWait = False
+
+    if requested != nextChildren.current:
+        nextChildren.current = requested
+        if not waitMode:
+            displayed.current = requested
+        elif displayed.current:
+            if any(_instanceHasExit(item) for item in instance.mounted):
+                waiting.current = True
+                displayed.current = []
+                justStartedWait = True
+            else:
+                displayed.current = requested
+                waiting.current = False
+    if waitMode and waiting.current and not justStartedWait and tracker.current.pending == 0:
+        displayed.current = nextChildren.current
+        waiting.current = False
+    if not waitMode:
+        displayed.current = requested
+    return _withExitTracker(displayed.current, tracker.current)
+
+
+AnimatePresence = Component(_renderAnimatePresence)
 LayoutGroup = Component(_renderPassThrough)
 
 
-class _ReorderNamespace:
-    """Compatibility namespace; drag reordering is not implemented."""
+@dataclass
+class _ReorderState:
+    """Shared reorder state of a ``Reorder.Group``."""
 
-    Group = Component(_renderPassThrough)
-    Item = Component(_renderPassThrough)
+    values: list[Any]
+    move: Callable[[Any, int], None]
+    axis: str
+    extent: float = 40.0
+
+
+_ReorderContext = createContext(None)
+
+
+def _renderReorderGroup(
+    values: Any = (),
+    onReorder: Any = None,
+    axis: str = "y",
+    itemSize: Any = 40,
+    children: Any = (),
+    **_props: Any,
+) -> Any:
+    current, setCurrent = useState(list(values))
+
+    def move(value: Any, step: int) -> None:
+        order = list(current)
+        if value not in order or step == 0:
+            return
+        index = order.index(value)
+        target = max(0, min(index + step, len(order) - 1))
+        if target == index:
+            return
+        order.pop(index)
+        order.insert(target, value)
+        setCurrent(order)
+        if callable(onReorder):
+            onReorder(order)
+
+    extent = float(itemSize) if isinstance(itemSize, (int, float)) and itemSize > 0 else 40.0
+    state = _ReorderState(list(current), move, axis, extent)
+    items = [child for child in normalizeChildren(children) if isinstance(child, Element)]
+
+    def keyed(child: Element) -> Element:
+        raw = child.props.get("value")
+        if raw is None or child.key is not None:
+            return child
+        # Reorder.Item elements must be keyed for the reconciler to move the
+        # instances instead of remounting them in place.
+        cloned = Element(child.type, {**child.props, "key": raw}, child.children)
+        return cloned
+
+    def sortKey(child: Element) -> int:
+        raw = child.props.get("value")
+        return current.index(raw) if raw in current else len(current)
+
+    return Element(
+        _ReorderContext.provider,
+        {"value": state},
+        tuple(keyed(child) for child in sorted(items, key=sortKey)),
+    )
+
+
+def _renderReorderItem(
+    value: Any = None,
+    children: Any = (),
+    **_props: Any,
+) -> Element:
+    state = useContext(_ReorderContext)
+    progress = {"steps": 0}
+
+    def onDragStart(_x: float, _y: float) -> None:
+        progress["steps"] = 0
+
+    def onDrag(_dx: float, dy: float) -> None:
+        if state is None or not isinstance(state, _ReorderState):
+            return
+        extent = state.extent if state.extent > 0 else 40.0
+        steps = int(dy / extent)
+        delta = steps - progress["steps"]
+        if delta:
+            progress["steps"] = steps
+            state.move(value, delta)
+
+    def onDragEnd() -> None:
+        progress["steps"] = 0
+
+    return Element(
+        "View",
+        {
+            "key": value,
+            "layout": True,
+            "onDragStart": onDragStart,
+            "onDrag": onDrag,
+            "onDragEnd": onDragEnd,
+        },
+        normalizeChildren(children),
+    )
+
+
+class _ReorderNamespace:
+    """Reorder containers; items move when their drag delta crosses a slot."""
+
+    Group = Component(_renderReorderGroup)
+    Item = Component(_renderReorderItem)
 
 
 Reorder = _ReorderNamespace()
@@ -1126,7 +1301,9 @@ class Root:
         self.host = host
         self.container = container
         self.theme = theme
-        self.styles = styles or StyleSheet({})
+        # CSS imported for its side effect (import "x.css") applies to
+        # every root, like Vite injecting imported CSS.
+        self.styles = combinedStylesheet(styles)
         self.environment = environment or Environment()
         for name, keyframes in getattr(self.styles, "keyframes", {}).items():
             define = getattr(host, "defineKeyframes", None)
@@ -1170,6 +1347,68 @@ class Root:
         if self._element is not None:
             self.scheduleUpdate()
 
+    def startViewTransition(
+        self,
+        update: Callable[[], None],
+        duration: float | None = None,
+    ) -> bool:
+        """Run *update* and crossfade from the previous frame to the new one.
+
+        Returns whether a transition was started; without a backend that can
+        capture frames, *update* simply runs.
+        """
+        capture = getattr(self.host, "captureViewTransition", None)
+        start = getattr(self.host, "startViewTransition", None)
+        if not callable(capture) or not callable(start):
+            update()
+            return False
+        outgoing = capture(self.container, int(self.size.width), int(self.size.height))
+        update()
+        incoming = capture(self.container, int(self.size.width), int(self.size.height))
+        if outgoing is None:
+            return False
+        timing = self._viewTransitionTiming()
+        if duration is not None:
+            timing["duration"] = max(float(duration), 0.01)
+        start(outgoing, incoming, timing)
+        self.scheduleUpdate()
+        return True
+
+    def _viewTransitionTiming(self) -> dict[str, Any]:
+        """Duration and layer opacities of the four view-transition pseudos."""
+        timing: dict[str, Any] = {
+            "duration": 0.25,
+            "oldOpacity": 1.0,
+            "newOpacity": 1.0,
+        }
+        if not self.styles:
+            return timing
+        matchNode = MatchNode(kind="Root", root=True, scope=True)
+        pseudoStyles = {
+            name: _pseudoStyle(name, matchNode, self.styles, self.size, self.environment)
+            for name in (
+                "view-transition-group",
+                "view-transition-image-pair",
+                "view-transition-old",
+                "view-transition-new",
+            )
+        }
+        durations = [
+            seconds
+            for style in pseudoStyles.values()
+            if (seconds := _cssSeconds(style.animationDuration or style.transitionDuration))
+            is not None
+        ]
+        if durations:
+            timing["duration"] = max(durations)
+        oldStyle = pseudoStyles["view-transition-old"]
+        newStyle = pseudoStyles["view-transition-new"]
+        if isinstance(oldStyle.opacity, (int, float)) and not isinstance(oldStyle.opacity, bool):
+            timing["oldOpacity"] = max(0.0, min(float(oldStyle.opacity), 1.0))
+        if isinstance(newStyle.opacity, (int, float)) and not isinstance(newStyle.opacity, bool):
+            timing["newOpacity"] = max(0.0, min(float(newStyle.opacity), 1.0))
+        return timing
+
     def after(self, delay: float, callback: Callable[[], None]) -> None:
         """Run *callback* after *delay* seconds on the UI thread when possible."""
         if delay <= 0:
@@ -1209,7 +1448,28 @@ class Root:
         return unsubscribe
 
     def render(self, element: Element | str) -> None:
-        """Mount or update the root element."""
+        """Mount or update the root element.
+
+        With ``@view-transition { navigation: auto }``, replacing the root
+        element (different type or key) crossfades from the previous view.
+        """
+        previous = self._element
+        if (
+            previous is not None
+            and _autoViewTransition(self.styles)
+            and _rootIdentity(element) != _rootIdentity(previous)
+        ):
+            capture = getattr(self.host, "captureViewTransition", None)
+            start = getattr(self.host, "startViewTransition", None)
+            if callable(capture) and callable(start):
+                outgoing = capture(self.container, int(self.size.width), int(self.size.height))
+                self._element = element
+                self._rootDirty = True
+                self._flush()
+                if outgoing is not None:
+                    start(outgoing, None, self._viewTransitionTiming())
+                    self.scheduleUpdate()
+                return
         self._element = element
         self._rootDirty = True
         self._flush()
@@ -1366,6 +1626,26 @@ class Root:
                 contentWidth = max(contentWidth, box.frame.x + box.frame.width)
                 contentHeight = max(contentHeight, box.frame.y + box.frame.height)
         self.contentSize = Size(contentWidth, contentHeight)
+        self._animateLayoutChanges()
+
+    def _animateLayoutChanges(self) -> None:
+        """FLIP-animate hosts whose frame changed with ``layout`` / ``layoutId``."""
+        animate = getattr(self.host, "animateLayout", None)
+        if not callable(animate) or self._instance is None:
+            return
+        for instance in _iterInstances(self._instance):
+            if not isinstance(instance, HostInstance):
+                continue
+            box = self._boxByInstance.get(id(instance))
+            if box is None or box.frame is None:
+                continue
+            previous = instance.lastFrame
+            instance.lastFrame = box.frame
+            if previous is None or previous == box.frame:
+                continue
+            if not (instance.props.get("layout") or instance.props.get("layoutId")):
+                continue
+            animate(instance.node, previous, box.frame)
 
     def _dirtyLayoutRoot(self, rootBox: Box) -> Box | None:
         """The box to re-layout for the pending changes, or ``None``."""
@@ -1453,6 +1733,9 @@ _MOTION_PROP_NAMES = (
     "whileFocus",
     "whileDrag",
     "exit",
+    "layout",
+    "layoutId",
+    "_exitTracker",
 )
 
 
@@ -1597,9 +1880,18 @@ _INHERITED_STYLE_FIELDS = frozenset(
     {
         "color",
         "cursor",
+        "direction",
+        "writingMode",
         "fontFamily",
+        "fontFeatureSettings",
+        "fontKerning",
         "fontSize",
+        "fontStretch",
+        "fontStyle",
+        "fontVariant",
+        "fontVariationSettings",
         "fontWeight",
+        "wordSpacing",
         "letterSpacing",
         "lineHeight",
         "pointerEvents",
@@ -1637,6 +1929,13 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
                 inherited = copy.copy(style)
             object.__setattr__(inherited, name, value)
     result = inherited if inherited is not None else style
+    if (
+        isinstance(result.color, str)
+        and result.color.strip().lower() == "currentcolor"
+        and isinstance(parent.color, str)
+        and parent.color.strip().lower() != "currentcolor"
+    ):
+        result = replaceStyle(result, color=parent.color)
     # Styles are immutable, so the result only depends on these two objects.
     # Holding them keeps their ids unique while the entry lives.
     if len(_inheritCache) >= 4096:
@@ -1695,6 +1994,36 @@ def _pseudoStyle(
         matchNode=matchNode,
         pseudoElement=pseudoElement,
     )
+
+
+def _autoViewTransition(styles: StyleSheet | None) -> bool:
+    """Whether ``@view-transition { navigation: auto }`` opted into transitions."""
+    if styles is None:
+        return False
+    return any(
+        str(rule.descriptors.get("navigation", "")).strip().lower() == "auto"
+        for rule in getattr(styles, "viewTransitions", ())
+    )
+
+
+def _rootIdentity(element: Element | str) -> Any:
+    """Identity used to detect a root replacement (type + key)."""
+    if isinstance(element, Element):
+        return (element.type, element.key)
+    return element
+
+
+def _cssSeconds(value: Any) -> float | None:
+    """A CSS time value in seconds ("300ms", "0.3s", 0.3)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return max(float(value), 0.01)
+    match = re.search(r"([\d.]+)\s*(ms|s)", str(value))
+    if match is None:
+        return None
+    seconds = float(match.group(1))
+    return max(seconds / 1000 if match.group(2) == "ms" else seconds, 0.01)
 
 
 def _matchNodeForElement(
@@ -1930,7 +2259,11 @@ def _generatedPseudoElements(
     )
     if not content:
         return None
-    return Element("Text", {"style": pseudoStyle}, (content,))
+    return Element(
+        "Text",
+        {"style": pseudoStyle, "_generatedPseudo": pseudoElement},
+        (content,),
+    )
 
 
 def _counterSystemSymbols(counterStyle: Any, sheet: StyleSheet) -> tuple[list[str], str, str, str]:
@@ -2052,6 +2385,9 @@ def _childrenWithGeneratedPseudo(
     root: Root,
     style: Style | None = None,
 ) -> tuple[Element | str, ...]:
+    if matchNode.attributes.get("_generatedPseudo"):
+        # A generated pseudo-element must not generate its own pseudos.
+        return children
     before = _generatedPseudoElements("before", matchNode, root)
     marker = _generatedPseudoElements("marker", matchNode, root)
     if marker is None and style is not None:
@@ -2060,7 +2396,11 @@ def _childrenWithGeneratedPseudo(
             markerStyle = _pseudoStyle(
                 "marker", matchNode, root.styles, root.size, root.environment
             )
-            marker = Element("Text", {"style": markerStyle}, (markerText,))
+            marker = Element(
+                "Text",
+                {"style": markerStyle, "_generatedPseudo": "marker"},
+                (markerText,),
+            )
     after = _generatedPseudoElements("after", matchNode, root)
     if before is None and marker is None and after is None:
         return children
@@ -2070,6 +2410,93 @@ def _childrenWithGeneratedPseudo(
         *children,
         *((after,) if after is not None else ()),
     )
+
+
+_CONTAINER_UNIT = re.compile(r"(-?[\d.]+)\s*(cqw|cqh|cqi|cqb|cqmin|cqmax)\b", re.IGNORECASE)
+
+
+_FONT_FEATURE_FUNCTIONS: dict[str, Callable[[str], str]] = {
+    "styleset": lambda value: f'"ss{int(float(value.split()[0])):02d}" 1',
+    "stylistic": lambda value: f'"salt" {value.split()[0]}',
+    "character-variant": lambda value: f'"cv{int(float(value.split()[0])):02d}" 1',
+    "swash": lambda value: f'"swsh" {value.split()[0]}',
+    "ornaments": lambda value: f'"ornm" {value.split()[0]}',
+    "annotation": lambda value: f'"anot" {value.split()[0]}',
+}
+
+
+def _resolveFontFeatureValues(style: Style, values: Mapping[str, Any]) -> str | None:
+    """Turn ``font-variant-alternates`` into OpenType feature settings."""
+    family = (style.fontFamily or "").split(",")[0].strip().strip("'\"")
+    familyValues = values.get(family.lower())
+    if not familyValues:
+        return style.fontFeatureSettings
+    result = style.fontFeatureSettings or ""
+    for match in re.finditer(
+        r"(styleset|stylistic|character-variant|swash|ornaments|annotation)\(([^)]*)\)",
+        style.fontVariantAlternates or "",
+        re.IGNORECASE,
+    ):
+        kind = match.group(1).lower()
+        for name in (part.strip() for part in match.group(2).split(",")):
+            raw = familyValues.get(kind, {}).get(name)
+            if raw is None:
+                continue
+            rendered = _FONT_FEATURE_FUNCTIONS[kind](raw)
+            if rendered not in result:
+                result = f"{result} {rendered}".strip()
+    return result
+
+
+def _containsContainerUnits(value: Any) -> bool:
+    """Whether a prop value uses CSS container query units."""
+    if isinstance(value, str):
+        return _CONTAINER_UNIT.search(value) is not None
+    if isinstance(value, Style):
+        return any(
+            _containsContainerUnits(getattr(value, item.name))
+            for item in dataclasses.fields(value)
+            if getattr(value, item.name) is not None
+        )
+    if isinstance(value, Mapping):
+        return any(_containsContainerUnits(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_containsContainerUnits(item) for item in value)
+    return False
+
+
+def _resolveContainerUnits(value: Any, size: Size) -> Any:
+    """Substitute ``cq*`` units against the nearest container size."""
+    if isinstance(value, str):
+
+        def replace(match: re.Match[str]) -> str:
+            number = float(match.group(1))
+            unit = match.group(2).lower()
+            if unit == "cqw" or unit == "cqi":
+                length = size.width * number / 100
+            elif unit == "cqh" or unit == "cqb":
+                length = size.height * number / 100
+            elif unit == "cqmin":
+                length = min(size.width, size.height) * number / 100
+            else:
+                length = max(size.width, size.height) * number / 100
+            return f"{length:g}px"
+
+        return _CONTAINER_UNIT.sub(replace, value)
+    if isinstance(value, Style):
+        changes = {
+            item.name: _resolveContainerUnits(getattr(value, item.name), size)
+            for item in dataclasses.fields(value)
+            if _containsContainerUnits(getattr(value, item.name))
+        }
+        return replaceStyle(value, **changes) if changes else value
+    if isinstance(value, Mapping):
+        return {name: _resolveContainerUnits(item, size) for name, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_resolveContainerUnits(item, size) for item in value)
+    if isinstance(value, list):
+        return [_resolveContainerUnits(item, size) for item in value]
+    return value
 
 
 def _hostProps(
@@ -2086,7 +2513,8 @@ def _hostProps(
     elementId = rawId if isinstance(rawId, str) else None
     container = None
     containerNames: set[str] = set()
-    if styles is not None and hasContainerQueries(styles):
+    usesContainerUnits = _containsContainerUnits(props)
+    if styles is not None and (hasContainerQueries(styles) or usesContainerUnits):
         ancestor = parentNode
         while ancestor is not None:
             ancestorProps = getattr(ancestor, "props", None)
@@ -2105,6 +2533,8 @@ def _hostProps(
                         containerNames = {name.strip() for name in names.split(",") if name.strip()}
                     break
             ancestor = getattr(ancestor, "parent", None)
+    if usesContainerUnits and container is not None:
+        props = _resolveContainerUnits(props, container)
     traits = selectorTraits(styles) if styles is not None else None
     resolvedMatchNode = matchNode or _matchNodeForElement(
         element, withAttributes=traits.attributes if traits is not None else True
@@ -2156,6 +2586,17 @@ def _hostProps(
         props["style"] = _inheritStyle(style, parentStyle)
     elif parentStyle is not None:
         props["style"] = _inheritStyle(Style(), parentStyle)
+
+    finalStyle = props.get("style")
+    if (
+        styles is not None
+        and isinstance(finalStyle, Style)
+        and isinstance(finalStyle.fontVariantAlternates, str)
+        and styles.fontFeatureValues
+    ):
+        features = _resolveFontFeatureValues(finalStyle, styles.fontFeatureValues)
+        if features:
+            props["style"] = replaceStyle(finalStyle, fontFeatureSettings=features)
 
     finalStyle = props.get("style")
     if (
@@ -2263,6 +2704,19 @@ def _nodes(instance: Instance) -> list[Any]:
     return [node for child in children for node in _nodes(child)]
 
 
+def _iterInstances(instance: Instance) -> Iterator[Instance]:
+    """Walk an instance tree, including Suspense fallback output."""
+    yield instance
+    if isinstance(instance, ComponentInstance):
+        for child in instance.mounted:
+            yield from _iterInstances(child)
+        for child in instance.suspenseFallbackMounted:
+            yield from _iterInstances(child)
+    elif isinstance(instance, HostInstance):
+        for child in instance.mounted:
+            yield from _iterInstances(child)
+
+
 def _unmount(instance: Instance, root: Root) -> None:
     if isinstance(instance, ComponentInstance):
         instance.alive = False
@@ -2304,7 +2758,18 @@ def _unmount(instance: Instance, root: Root) -> None:
             duration = (
                 max(float(rawDuration), 0.0) if isinstance(rawDuration, (int, float)) else 0.2
             )
-            root.after(duration, lambda: _unmount(instance, root))
+            tracker = updated.get("_exitTracker")
+            if isinstance(tracker, _ExitTracker):
+                tracker.pending += 1
+
+            def finish() -> None:
+                _unmount(instance, root)
+                if isinstance(tracker, _ExitTracker):
+                    tracker.pending = max(tracker.pending - 1, 0)
+                    if tracker.pending == 0 and callable(tracker.callback):
+                        tracker.callback()
+
+            root.after(duration, finish)
             return
         for child in list(instance.mounted):
             _unmount(child, root)
