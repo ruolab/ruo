@@ -437,7 +437,9 @@ def test_block_preserves_line_count() -> None:
 
 
 def test_static_imports_are_rewritten_to_the_loader() -> None:
-    assert transform('from "global.css" import styles') == "styles = __ruo_static__('global.css')"
+    assert transform('from "global.css" import styles') == (
+        "styles = __ruo_static__('global.css', key='styles')"
+    )
     assert (
         transform("from './icon.svg' import icon as logo") == "logo = __ruo_static__('./icon.svg')"
     )
