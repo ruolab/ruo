@@ -38,11 +38,42 @@ _RED = "#F87171"
 _DIM = "#A1A1AA"
 
 
+def _frameworkRoots() -> tuple[Path, ...]:
+    """Directories of the loaded ruo packages, to skip their frames."""
+    import sys
+
+    roots: list[Path] = []
+    for name, module in list(sys.modules.items()):
+        if not name.split(".")[0].startswith("ruo"):
+            continue
+        moduleFile = getattr(module, "__file__", None)
+        if not moduleFile:
+            continue
+        try:
+            roots.append(Path(moduleFile).resolve().parent)
+        except OSError:
+            continue
+    return tuple(roots)
+
+
 def errorLocation(details: str) -> tuple[str | None, int | None]:
-    """File and line of the deepest frame in a traceback string."""
+    """File and line of the deepest frame in a traceback string.
+
+    Frames inside the Ruo packages are skipped when the traceback also
+    contains application frames: a TypeError raised by the runtime is the
+    developer's mistake in their own file, which is what they need to see.
+    """
     matches = _LOCATION.findall(details)
     if not matches:
         return None, None
+    roots = _frameworkRoots()
+    for path, line in reversed(matches):
+        try:
+            resolved = Path(path).resolve()
+        except OSError:
+            resolved = Path(path)
+        if not any(resolved.is_relative_to(root) for root in roots):
+            return path, int(line)
     path, line = matches[-1]
     return path, int(line)
 
@@ -143,8 +174,11 @@ def ErrorOverlay(message: str, details: str = "", compact: bool = True) -> Eleme
     return View(
         _role="error-overlay",
         style=Style(
-            position="absolute",
-            inset=0,
+            position="fixed",
+            top=0 if not compact else None,
+            left=0,
+            right=0,
+            bottom=0,
             backgroundColor="#000000D9",
             display="flex",
             flexDirection="column",
