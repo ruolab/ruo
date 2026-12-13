@@ -434,3 +434,15 @@ def test_block_preserves_line_count() -> None:
     result = transform(source)
     assert result.count("\n") == source.count("\n")
     compile(result, "<test>", "exec")
+
+
+def test_static_imports_are_rewritten_to_the_loader() -> None:
+    assert transform('from "global.css" import styles') == "styles = __ruo_static__('global.css')"
+    assert (
+        transform("from './icon.svg' import icon as logo") == "logo = __ruo_static__('./icon.svg')"
+    )
+    # Line numbers are preserved for tracebacks.
+    source = 'x = 1\nfrom "a.css" import a\nraise SystemExit\n'
+    result = transform(source)
+    assert result.count("\n") == source.count("\n")
+    compile(result, "<test>", "exec")
