@@ -467,3 +467,33 @@ def test_style_to_css_forwards_modern_properties() -> None:
     assert css["transition-delay"] == "50ms"
     assert css["mix-blend-mode"] == "multiply"
     assert css["isolation"] == "isolate"
+
+
+def test_pointer_moves_fire_enter_and_leave() -> None:
+    from ruo_web.server import WebApp
+
+    seen: list[str] = []
+    webApp = WebApp(
+        View(
+            children=[
+                View(
+                    onPointerEnter=lambda event: seen.append("enter a"),
+                    onMouseLeave=lambda event: seen.append("leave a"),
+                ),
+                View(onPointerEnter=lambda event: seen.append("enter b")),
+            ]
+        )
+    )
+    webApp.render()
+    first = _find(webApp.currentTree(), lambda item: "pointerenter" in item.get("events", ()))
+    assert first
+    second = _find(
+        webApp.currentTree(),
+        lambda item: "pointerenter" in item.get("events", ()) and item["id"] != first["id"],
+    )
+    assert second
+    move = {"type": "pointermove", "x": 1, "y": 1, "pointerType": "mouse"}
+    webApp.handleEvent({**move, "id": first["id"], "path": [first["id"]]})
+    webApp.handleEvent({**move, "id": first["id"], "path": [first["id"]]})
+    webApp.handleEvent({**move, "id": second["id"], "path": [second["id"]]})
+    assert seen == ["enter a", "leave a", "enter b"]

@@ -28,7 +28,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ruo.element import Element
-from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent
+from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
 from ruo.gestures import GestureDetector
 from ruo.layout import Size
 from ruo.runtime import Root
@@ -97,6 +97,8 @@ class WebApp:
         # High-level gestures (tap, pan, pinch...) recognized from the
         # pointer/touch stream the browser already sends.
         self.gestures = GestureDetector()
+        # Target-first path under the mouse, for over/out/enter/leave.
+        self.hoverPath: list[str] = []
         # The long-press timer ticks the detector from another thread.
         self.gestureLock = threading.Lock()
         self.gesturePath: list[str] | None = None
@@ -220,7 +222,9 @@ class WebApp:
         event, path = built
         # High-frequency events only publish when a handler changed the tree.
         before = self.currentTree() if kind in {"pointermove", "wheel"} else None
-        calls = self.root.dispatch(event, path).calls
+        # Boundary events (over/out/enter/leave) precede the move itself.
+        calls = self._trackHover(event, path)
+        calls += self.root.dispatch(event, path).calls
         calls += self._trackGestures(event, path)
         compat = _mouseCompat(event)
         if compat is not None:
@@ -229,6 +233,18 @@ class WebApp:
         if changed or (before is None and calls):
             with self.renderLock:
                 self.publish()
+
+    def _trackHover(self, event: Event, path: list[str]) -> int:
+        """Fire over/out/enter/leave when the pointer changes target."""
+        if not isinstance(event, PointerEvent) or event.pointer_type == "touch":
+            return 0
+        if event.type not in ("pointermove", "pointerdown", "pointerup"):
+            return 0
+        previous, self.hoverPath = self.hoverPath, list(path)
+        return sum(
+            self.root.dispatch(hover, hoverPath).calls
+            for hover, hoverPath in hoverEvents(event, previous, path)
+        )
 
     # -- gestures ----------------------------------------------------------
 
