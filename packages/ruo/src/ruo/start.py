@@ -127,6 +127,8 @@ def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
             icon=(root / config.icon)
             if config.icon and not Path(config.icon).is_absolute()
             else config.icon,
+            # r / d re-read ruoconfig.py, so styles and title follow the file.
+            reloadConfig=lambda: loadConfig(root),
         )
     finally:
         _releaseInstanceFile(root)
