@@ -293,6 +293,7 @@ _STATE_VARIANTS: tuple[str, ...] = (
     ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
     ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
     ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
+    ".placeholder\\:text-muted-foreground::placeholder { color: var(--muted-foreground); }",
 )
 
 

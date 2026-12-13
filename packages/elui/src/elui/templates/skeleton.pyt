@@ -7,4 +7,4 @@ from utils.cn import cn
 
 
 def Skeleton(className: str = "") -> Element:
-    return <View className={cn("h-4 w-full rounded-md bg-muted opacity-60", className)} />
+    return <View className={cn("h-4 w-full rounded-md bg-accent animate-pulse", className)} />

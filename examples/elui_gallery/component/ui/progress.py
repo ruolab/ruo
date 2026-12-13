@@ -13,7 +13,7 @@ PROGRESS_VARIANTS = {
     "destructive": "bg-destructive",
 }
 
-PROGRESS_SIZES = {"sm": "h-1", "default": "h-1.5", "lg": "h-2.5"}
+PROGRESS_SIZES = {"sm": "h-1", "default": "h-2", "lg": "h-3"}
 
 
 def Progress(
@@ -26,7 +26,7 @@ def Progress(
     return (
         <View
             className={cn(
-                "w-full overflow-hidden rounded-full bg-input",
+                "w-full overflow-hidden rounded-full bg-primary/20",
                 PROGRESS_SIZES.get(size, PROGRESS_SIZES["default"]),
                 className,
             )}

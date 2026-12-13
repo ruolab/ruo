@@ -34,7 +34,10 @@ def Input(
     return (
         <RuoInput
             className={cn(
-                "w-full min-w-0 rounded-md shadow-xs transition-colors",
+                "w-full min-w-0 rounded-md shadow-xs transition-colors outline-none",
+                "focus-visible:border-ring focus-visible:ring-2",
+                "disabled:opacity-50 disabled:pointer-events-none",
+                "placeholder:text-muted-foreground",
                 INPUT_VARIANTS.get(variant, INPUT_VARIANTS["default"]),
                 INPUT_SIZES.get(size, INPUT_SIZES["default"]),
                 className,

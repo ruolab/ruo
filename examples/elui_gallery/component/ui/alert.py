@@ -9,8 +9,8 @@ from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 ALERT_VARIANTS = {
-    "default": "bg-background text-foreground border-border",
-    "destructive": "bg-background text-destructive border-destructive",
+    "default": "bg-card text-card-foreground border-border",
+    "destructive": "bg-card text-destructive border-destructive",
 }
 
 
@@ -18,7 +18,7 @@ def Alert(children: Any, variant: str = "default", className: str = "") -> Eleme
     return (
         <View
             className={cn(
-                "flex flex-col gap-1 rounded-md border px-3 py-2",
+                "flex flex-col gap-1 rounded-lg border px-4 py-3 text-sm",
                 ALERT_VARIANTS.get(variant, ALERT_VARIANTS["default"]),
                 className,
             )}
@@ -30,7 +30,7 @@ def Alert(children: Any, variant: str = "default", className: str = "") -> Eleme
 
 def AlertTitle(children: Any, className: str = "") -> Element:
     return (
-        <Text className={cn("text-sm font-semibold", className)}>
+        <Text className={cn("text-sm font-medium tracking-tight", className)}>
             {renderChildren(children)}
         </Text>
     )

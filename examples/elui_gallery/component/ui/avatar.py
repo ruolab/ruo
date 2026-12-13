@@ -27,7 +27,7 @@ def Avatar(
     return (
         <View
             className={cn(
-                "flex shrink-0 items-center justify-center overflow-hidden rounded-full",
+                "flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full",
                 AVATAR_VARIANTS.get(variant, AVATAR_VARIANTS["default"]),
                 AVATAR_SIZES.get(size, AVATAR_SIZES["default"]),
                 className,
@@ -44,7 +44,7 @@ def AvatarImage(src: str, className: str = "") -> Element:
 
 def AvatarFallback(children: Any, className: str = "") -> Element:
     return (
-        <Text className={cn("text-xs font-medium text-muted-foreground", className)}>
+        <Text className={cn("text-sm text-muted-foreground", className)}>
             {renderChildren(children)}
         </Text>
     )

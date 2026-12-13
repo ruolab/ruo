@@ -21,7 +21,7 @@ def Card(children: Any, variant: str = "default", className: str = "") -> Elemen
     return (
         <View
             className={cn(
-                "flex flex-col gap-4 rounded-xl py-4",
+                "flex flex-col gap-6 rounded-xl py-6",
                 CARD_VARIANTS.get(variant, CARD_VARIANTS["default"]),
                 className,
             )}
@@ -33,7 +33,7 @@ def Card(children: Any, variant: str = "default", className: str = "") -> Elemen
 
 def CardHeader(children: Any, className: str = "") -> Element:
     return (
-        <View className={cn("flex flex-col gap-2 px-4", className)}>
+        <View className={cn("flex flex-col items-start gap-2 px-6", className)}>
             {renderChildren(children)}
         </View>
     )
@@ -52,8 +52,8 @@ def CardAction(children: Any, className: str = "") -> Element:
 
 
 def CardContent(children: Any, className: str = "") -> Element:
-    return <View className={cn("px-4", className)}>{renderChildren(children)}</View>
+    return <View className={cn("px-6", className)}>{renderChildren(children)}</View>
 
 
 def CardFooter(children: Any, className: str = "") -> Element:
-    return <View className={cn("flex items-center px-4", className)}>{renderChildren(children)}</View>
+    return <View className={cn("flex items-center px-6", className)}>{renderChildren(children)}</View>
