@@ -1869,22 +1869,26 @@ _LAYOUT_STYLE_FIELDS = tuple(
 _layoutStyleValues = operator.attrgetter(*_LAYOUT_STYLE_FIELDS)
 
 
+#: Style caches hold weak references: a cache entry never keeps a style (a
+#: ~200-field object) alive, so their size bounds memory by small tuples only.
+_StyleRef = weakref.ref[Style]
+
 #: Bound of the per-style caches: large enough for a whole tree of distinct
 #: styles, so one render pass never evicts what the next lookup needs.
 _CACHE_LIMIT = 1 << 15
 
-_styleLayoutKeys: dict[int, tuple[Style, tuple[Any, ...]]] = {}
+_styleLayoutKeys: dict[int, tuple[weakref.ref[Style], tuple[Any, ...]]] = {}
 
 
 def _styleLayoutKey(style: Style) -> tuple[Any, ...]:
     """The style fields layout depends on, ignoring paint-only ones."""
     cached = _styleLayoutKeys.get(id(style))
-    if cached is not None and cached[0] is style:
+    if cached is not None and cached[0]() is style:
         return cached[1]
     key: tuple[Any, ...] = _layoutStyleValues(style)
     if len(_styleLayoutKeys) >= _CACHE_LIMIT:
         _styleLayoutKeys.clear()
-    _styleLayoutKeys[id(style)] = (style, key)
+    _styleLayoutKeys[id(style)] = (weakref.ref(style), key)
     return key
 
 
@@ -1933,7 +1937,7 @@ _INHERITED_STYLE_FIELDS = frozenset(
 )
 
 
-_inheritCache: dict[tuple[int, int], tuple[Style, Style, Style]] = {}
+_inheritCache: dict[tuple[int, int], tuple[_StyleRef, _StyleRef, _StyleRef]] = {}
 
 
 def _inheritStyle(style: Style, parent: Style | None) -> Style:
@@ -1942,8 +1946,10 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
         return style
     key = (id(style), id(parent))
     hit = _inheritCache.get(key)
-    if hit is not None and hit[0] is style and hit[1] is parent:
-        return hit[2]
+    if hit is not None and hit[0]() is style and hit[1]() is parent:
+        cachedResult = hit[2]()
+        if cachedResult is not None:
+            return cachedResult
     inherited = None
     for name in _INHERITED_STYLE_FIELDS:
         if getattr(style, name) is not None:
@@ -1962,10 +1968,10 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
     ):
         result = replaceStyle(result, color=parent.color)
     # Styles are immutable, so the result only depends on these two objects.
-    # Holding them keeps their ids unique while the entry lives.
+    # Weak references: a dead entry never matches, even if its id is reused.
     if len(_inheritCache) >= _CACHE_LIMIT:
         _inheritCache.clear()
-    _inheritCache[key] = (style, parent, result)
+    _inheritCache[key] = (weakref.ref(style), weakref.ref(parent), weakref.ref(result))
     return result
 
 
@@ -2545,7 +2551,7 @@ def _resolveFontFeatureValues(style: Style, values: Mapping[str, Any]) -> str | 
     return result
 
 
-_containerUnitStyles: dict[int, tuple[Style, bool]] = {}
+_containerUnitStyles: dict[int, tuple[weakref.ref[Style], bool]] = {}
 
 
 def _containsContainerUnits(value: Any) -> bool:
@@ -2554,14 +2560,14 @@ def _containsContainerUnits(value: Any) -> bool:
         return _CONTAINER_UNIT.search(value) is not None
     if isinstance(value, Style):
         cached = _containerUnitStyles.get(id(value))
-        if cached is not None and cached[0] is value:
+        if cached is not None and cached[0]() is value:
             return cached[1]
         found = any(
             _containsContainerUnits(item) for item in vars(value).values() if item is not None
         )
         if len(_containerUnitStyles) >= _CACHE_LIMIT:
             _containerUnitStyles.clear()
-        _containerUnitStyles[id(value)] = (value, found)
+        _containerUnitStyles[id(value)] = (weakref.ref(value), found)
         return found
     if isinstance(value, Mapping):
         return any(_containsContainerUnits(item) for item in value.values())
@@ -3375,19 +3381,21 @@ def _placeChildren(
             root.host.appendChild(parentNode, node)
 
 
-_mergeCache: dict[tuple[int, int], tuple[Style, Style, Style]] = {}
+_mergeCache: dict[tuple[int, int], tuple[_StyleRef, _StyleRef, _StyleRef]] = {}
 
 
 def _mergeStyle(base: Style, over: Style) -> Style:
     """``mergeStyles`` memoized on the two source styles' identity."""
     key = (id(base), id(over))
     hit = _mergeCache.get(key)
-    if hit is not None and hit[0] is base and hit[1] is over:
-        return hit[2]
+    if hit is not None and hit[0]() is base and hit[1]() is over:
+        cachedResult = hit[2]()
+        if cachedResult is not None:
+            return cachedResult
     result = mergeStyles(base, over)
     if len(_mergeCache) >= _CACHE_LIMIT:
         _mergeCache.clear()
-    _mergeCache[key] = (base, over, result)
+    _mergeCache[key] = (weakref.ref(base), weakref.ref(over), weakref.ref(result))
     return result
 
 
