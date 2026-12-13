@@ -847,3 +847,23 @@ def test_grid_column_spans_and_lines() -> None:
     assert late.frame == Frame(100, 20, 200, 10)
     # Does not fit after the item ending the row: wraps to the next one.
     assert wrapped.frame == Frame(0, 30, 200, 10)
+
+
+def test_grid_row_spans_reserve_cells() -> None:
+    root = Box(
+        Style(width=200, display="grid", gridTemplateColumns="100 100", alignItems="start"),
+        children=[
+            Box(Style(height=50, gridRow="span 2")),
+            Box(Style(height=20)),
+            Box(Style(height=20)),
+            Box(Style(height=10, gridRow="4", gridColumn="2")),
+        ],
+    )
+    run(root)
+    tall, right, below, placed = root.children
+    assert tall.frame == Frame(0, 0, 100, 50)
+    assert right.frame == Frame(100, 0, 100, 20)
+    # Column 1 of row 2 is taken by the tall item: the next one goes beside it.
+    assert below.frame is not None and (below.frame.x, below.frame.y) == (100, 20)
+    # The span grows the last spanned row so the tall item fits: 20 + 30.
+    assert placed.frame is not None and (placed.frame.x, placed.frame.y) == (100, 50)

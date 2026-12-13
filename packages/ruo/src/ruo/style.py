@@ -168,6 +168,7 @@ class Style:
     gridTemplateRows: str | None = None
     gridAutoFlow: Literal["row", "column"] | None = None
     gridColumn: str | int | None = None
+    gridRow: str | int | None = None
     boxSizing: Literal["border-box", "content-box"] | None = None
     # Anchor positioning: @position-try fallbacks resolved by the runtime.
     positionTryFallbacks: str | None = None

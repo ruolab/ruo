@@ -102,10 +102,15 @@ class _GridItem:
     marginB: float
     marginL: float
     span: int = 1
+    rowSpan: int = 1
 
 
-def _gridColumn(value: object, columns: int) -> tuple[int | None, int]:
-    """(0-based start or ``None`` for auto, span) for a ``grid-column`` value."""
+def _gridLine(value: object, columns: int) -> tuple[int | None, int]:
+    """(0-based start or ``None`` for auto, span) for ``grid-column``/``grid-row``.
+
+    *columns* is the explicit track count, used to resolve negative lines;
+    with no explicit tracks a negative line is treated as auto.
+    """
     if value is None:
         return None, 1
     parts = [part.strip().lower() for part in str(value).split("/")]
@@ -115,7 +120,11 @@ def _gridColumn(value: object, columns: int) -> tuple[int | None, int]:
             number = int(text)
         except ValueError:
             return None
-        return number if number > 0 else columns + 2 + number if number < 0 else None
+        if number > 0:
+            return number
+        if number < 0 and columns + 2 + number > 0:
+            return columns + 2 + number
+        return None
 
     def span(text: str) -> int | None:
         if text.startswith("span"):
@@ -135,27 +144,58 @@ def _gridColumn(value: object, columns: int) -> tuple[int | None, int]:
     return (start - 1 if start is not None else None), (count or 1)
 
 
-def _placeRowMajor(items: list[Box], columns: int) -> list[tuple[Box, int, int, int]]:
-    """Row-major auto-placement honouring ``grid-column`` starts and spans."""
-    placements: list[tuple[Box, int, int, int]] = []
-    row = column = 0
+def _placeGrid(items: list[Box], columns: int, rows: int) -> list[tuple[Box, int, int, int, int]]:
+    """Row-major auto-placement with ``grid-column``/``grid-row`` lines and spans.
+
+    Returns ``(box, row, column, rowSpan, columnSpan)``. Cells are tracked so
+    spanning and explicitly placed items never overlap (sparse packing).
+    """
+    occupied: set[tuple[int, int]] = set()
+    placements: list[tuple[Box, int, int, int, int]] = []
+    cursorRow = cursorColumn = 0
+
+    def fits(row: int, column: int, rowSpan: int, columnSpan: int) -> bool:
+        if column + columnSpan > columns:
+            return False
+        return all(
+            (r, c) not in occupied
+            for r in range(row, row + rowSpan)
+            for c in range(column, column + columnSpan)
+        )
+
     for child in items:
-        start, span = _gridColumn(child.style.gridColumn, columns)
-        span = min(span, columns)
-        if start is not None:
-            start = min(start, columns - 1)
-            if start < column:
-                row += 1
-            column = start
-            span = min(span, columns - start)
-        elif column + span > columns and column > 0:
-            row += 1
-            column = 0
-        placements.append((child, row, column, span))
-        column += span
-        if column >= columns:
-            row += 1
-            column = 0
+        columnStart, columnSpan = _gridLine(child.style.gridColumn, columns)
+        rowStart, rowSpan = _gridLine(child.style.gridRow, rows)
+        columnSpan = min(columnSpan, columns)
+        if columnStart is not None:
+            columnStart = min(columnStart, columns - 1)
+            columnSpan = min(columnSpan, columns - columnStart)
+        if rowStart is not None:
+            row = rowStart
+            if columnStart is not None:
+                column = columnStart
+            else:
+                column = next((c for c in range(columns) if fits(row, c, rowSpan, columnSpan)), 0)
+        else:
+            row, column = cursorRow, cursorColumn
+            while True:
+                if columnStart is not None:
+                    if columnStart < column:
+                        row, column = row + 1, 0
+                        continue
+                    column = columnStart
+                if fits(row, column, rowSpan, columnSpan):
+                    break
+                column += 1
+                if column + columnSpan > columns:
+                    row, column = row + 1, 0
+            cursorRow, cursorColumn = row, column + columnSpan
+            if cursorColumn >= columns:
+                cursorRow, cursorColumn = cursorRow + 1, 0
+        for r in range(row, row + rowSpan):
+            for c in range(column, column + columnSpan):
+                occupied.add((r, c))
+        placements.append((child, row, column, rowSpan, columnSpan))
     return placements
 
 
@@ -1874,25 +1914,30 @@ class _Engine:
             else []
         )
         columnFlow = bool(rowTracks) and (box.style.gridAutoFlow or "").startswith("column")
-        placements: list[tuple[Box, int, int, int]] = []
+        placements: list[tuple[Box, int, int, int, int]] = []
         if columnFlow:
             rows = len(rowTracks)
             for index, child in enumerate(items):
-                placements.append((child, index % rows, index // rows, 1))
+                placements.append((child, index % rows, index // rows, 1, 1))
         else:
-            placements = _placeRowMajor(items, columns)
-        neededColumns = max((column + span for _child, _row, column, span in placements), default=1)
+            placements = _placeGrid(items, columns, len(rowTracks))
+        neededColumns = max(
+            (column + span for _child, _row, column, _rowSpan, span in placements), default=1
+        )
         if neededColumns > len(tracks):
             remaining = max(contentW - sum(tracks) - colGap * max(len(tracks) - 1, 0), 0.0)
             extra = neededColumns - len(tracks)
             share = max((remaining - colGap * extra) / extra, 0.0)
             tracks.extend([share] * extra)
             columns = len(tracks)
-        neededRows = max((row for _child, row, _column, _span in placements), default=0) + 1
+        neededRows = max(
+            (row + rowSpan for _child, row, _column, rowSpan, _span in placements), default=1
+        )
 
         records: list[_GridItem] = []
         rowHeights: list[float] = [0.0] * neededRows
-        for child, rowIndex, columnIndex, span in placements:
+        spanning: list[tuple[int, int, float]] = []
+        for child, rowIndex, columnIndex, rowSpan, span in placements:
             cellW = sum(tracks[columnIndex : columnIndex + span]) + colGap * (span - 1)
             marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
             itemJustify = self._alignName(child.style.justifySelf or justify)
@@ -1919,11 +1964,22 @@ class _Engine:
                     marginB,
                     marginL,
                     span,
+                    rowSpan,
                 )
             )
-            rowHeights[rowIndex] = max(rowHeights[rowIndex], size.height + marginT + marginB)
+            outer = size.height + marginT + marginB
+            if rowSpan == 1:
+                rowHeights[rowIndex] = max(rowHeights[rowIndex], outer)
+            else:
+                spanning.append((rowIndex, rowSpan, outer))
         for index in range(min(len(rowTracks), neededRows)):
             rowHeights[index] = rowTracks[index]
+        for rowIndex, rowSpan, outer in spanning:
+            # A spanning item grows its last auto row by what the rows lack.
+            covered = sum(rowHeights[rowIndex : rowIndex + rowSpan]) + rowGap * (rowSpan - 1)
+            last = rowIndex + rowSpan - 1
+            if outer > covered and last >= len(rowTracks):
+                rowHeights[last] += outer - covered
 
         alignContent, justifyContent = self._contentAlignment(box.style)
         totalH = sum(rowHeights) + rowGap * max(len(rowHeights) - 1, 0)
@@ -1951,7 +2007,7 @@ class _Engine:
             cellW = sum(tracks[item.column : item.column + item.span]) + colGap * (item.span - 1)
             cellX = trackX[item.column]
             cellY = rowY[item.row]
-            rowH = rowHeights[item.row]
+            rowH = sum(rowHeights[item.row : item.row + item.rowSpan]) + rowGap * (item.rowSpan - 1)
             itemAlign = self._alignName(child.style.alignSelf or align)
             itemJustify = self._alignName(child.style.justifySelf or justify)
             if itemJustify == "center":
