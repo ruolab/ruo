@@ -3098,10 +3098,15 @@ class _FrozenKey:
         return self.hash
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, _FrozenKey) and self.value == other.value
+        return self is other or (
+            isinstance(other, _FrozenKey) and self.hash == other.hash and self.value == other.value
+        )
 
 
-_matchNodeKeys: dict[int, tuple[MatchNode, _FrozenKey]] = {}
+#: Hash-consed keys: equal keys share one object, so comparing two keys that
+#: embed the same parent or sibling key stops at an identity check.
+_internedKeys: dict[_FrozenKey, _FrozenKey] = {}
+_INTERNED_LIMIT = 1 << 16
 
 
 @dataclass(frozen=True)
@@ -3136,60 +3141,104 @@ def selectorTraits(sheet: StyleSheet) -> SelectorTraits:
     return traits
 
 
-def _matchNodeKey(node: MatchNode | None, limit: int = 32) -> _FrozenKey:
-    """Cheap, bounded fingerprint of a match node and its ancestors.
+def _intern(key: _FrozenKey) -> _FrozenKey:
+    existing = _internedKeys.get(key)
+    if existing is not None:
+        return existing
+    if len(_internedKeys) >= _INTERNED_LIMIT:
+        _internedKeys.clear()
+    _internedKeys[key] = key
+    return key
 
-    ``repr(node)`` walks parent, children and siblings, which explodes
-    exponentially on a real tree; the cache only needs identity-relevant
-    fields. The result is memoized per node: the same element resolves many
-    pseudo states (hover, focus, ...) against the same node.
+
+def _cachedKey(node: MatchNode, slot: str) -> _FrozenKey | None:
+    key = node.__dict__.get(slot)
+    return key if isinstance(key, _FrozenKey) else None
+
+
+def _siblingChainKey(node: MatchNode | None) -> _FrozenKey | None:
+    """Fingerprint of *node* and every sibling before it (kind, id, classes).
+
+    Built from the previous sibling's chain, so a row of n siblings costs O(n)
+    in total instead of O(n²).
+    """
+    if node is None:
+        return None
+    pending: list[MatchNode] = []
+    current: MatchNode | None = node
+    previousKey: _FrozenKey | None = None
+    while current is not None:
+        cached = _cachedKey(current, "_ruoSiblingKey")
+        if cached is not None:
+            previousKey = cached
+            break
+        pending.append(current)
+        current = current.previousSiblings[-1] if current.previousSiblings else None
+    for item in reversed(pending):
+        previousKey = _intern(_FrozenKey((item.kind, item.elementId, item.classes, previousKey)))
+        object.__setattr__(item, "_ruoSiblingKey", previousKey)
+    return previousKey
+
+
+def _ownKey(node: MatchNode) -> tuple[Any, ...]:
+    attributes = tuple(
+        sorted(
+            ((str(k), _scalarKey(v)) for k, v in node.attributes.items()),
+            key=lambda pair: pair[0],
+        )
+    )
+    previous = node.previousSiblings[-1] if node.previousSiblings else None
+    return (
+        node.kind,
+        node.elementId,
+        node.classes,
+        attributes,
+        node.pseudo,
+        node.root,
+        node.scope,
+        node.siblingCount,
+        node.typeCount,
+        node.empty,
+        node.checked,
+        node.disabled,
+        node.required,
+        node.valid,
+        node.placeholderShown,
+        node.readOnly,
+        node.lang,
+        node.direction,
+        _siblingChainKey(previous),
+    )
+
+
+def _matchNodeKey(node: MatchNode | None) -> _FrozenKey:
+    """Cheap fingerprint of a match node, its ancestors and previous siblings.
+
+    ``repr(node)`` walks parent, children and siblings, which explodes on a
+    real tree. The key is composed from the parent's key and the previous
+    sibling chain, memoized on each node and hash-consed, so a whole tree is
+    fingerprinted in linear time and equal keys compare by identity.
     """
     if node is None:
         return _FrozenKey(())
-    cached = _matchNodeKeys.get(id(node))
-    if cached is not None and cached[0] is node:
-        return cached[1]
-    parts: list[Any] = []
+    cached = _cachedKey(node, "_ruoMatchKey")
+    if cached is not None:
+        return cached
+    pending: list[MatchNode] = []
     current: MatchNode | None = node
-    depth = 0
-    while current is not None and depth < limit:
-        attributes = tuple(
-            sorted(
-                ((str(k), _scalarKey(v)) for k, v in current.attributes.items()),
-                key=lambda pair: pair[0],
-            )
-        )
-        parts.append(
-            (
-                current.kind,
-                current.elementId,
-                current.classes,
-                attributes,
-                current.pseudo,
-                current.root,
-                current.scope,
-                current.siblingCount,
-                current.typeCount,
-                current.empty,
-                current.checked,
-                current.disabled,
-                current.required,
-                current.valid,
-                current.placeholderShown,
-                current.readOnly,
-                current.lang,
-                current.direction,
-                tuple((s.kind, s.elementId, s.classes) for s in current.previousSiblings),
-            )
-        )
+    parentKey: _FrozenKey | None = None
+    while current is not None:
+        found = _cachedKey(current, "_ruoMatchKey")
+        if found is not None:
+            parentKey = found
+            break
+        pending.append(current)
         current = current.parent
-        depth += 1
-    result = _FrozenKey(tuple(parts))
-    if len(_matchNodeKeys) >= 4096:
-        _matchNodeKeys.clear()
-    # Holding the node keeps its id unique while the entry lives.
-    _matchNodeKeys[id(node)] = (node, result)
-    return result
+    for item in reversed(pending):
+        parentKey = _intern(_FrozenKey((_ownKey(item), parentKey)))
+        object.__setattr__(item, "_ruoMatchKey", parentKey)
+    assert parentKey is not None
+    return parentKey
 
 
 def resolveStyleSheet(
