@@ -651,9 +651,28 @@ function renderTree(tree) {
   for (const extra of nodes.slice(1)) document.body.appendChild(renderNode(extra));
 }
 
+const CACHED_TREE = "ruo-tree";
+
+function cacheTree(data) {
+  try {
+    localStorage.setItem(CACHED_TREE, data);
+  } catch (error) {
+    // Storage full or disabled: the app still works online.
+  }
+}
+
+// Show the last known tree immediately (and offline), then follow the server.
+try {
+  const saved = localStorage.getItem(CACHED_TREE);
+  if (saved) renderTree(JSON.parse(saved));
+} catch (error) {}
+
 function connect() {
   const events = new EventSource("/events");
-  events.onmessage = (message) => renderTree(JSON.parse(message.data));
+  events.onmessage = (message) => {
+    cacheTree(message.data);
+    renderTree(JSON.parse(message.data));
+  };
   events.onerror = () => {
     events.close();
     setTimeout(connect, 1000);
