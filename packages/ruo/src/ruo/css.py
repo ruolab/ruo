@@ -14,6 +14,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ruo.layout import Size
@@ -32,6 +33,8 @@ __all__ = [
     "combinedStylesheet",
     "cssModuleSource",
     "dynamicPseudoClasses",
+    "expandCssImports",
+    "globalCss",
     "globalStylesheets",
     "hasContainerQueries",
     "parseContainerQuery",
@@ -227,6 +230,9 @@ _LOGICAL_CSS_ALIASES = {
 }
 STYLE_ALIASES.update(_LOGICAL_CSS_ALIASES)
 STYLE_ALIASES.setdefault("position-try", "positionTryFallbacks")
+for _side in ("top", "right", "bottom", "left"):
+    STYLE_ALIASES.setdefault(f"border-{_side}", f"border{_side.capitalize()}")
+del _side
 
 # Shorthand keys that _expandShorthands knows about but Style does not.
 _SHORTHAND_INPUT_KEYS = {
@@ -444,6 +450,23 @@ def _expandShorthands(values: Mapping[str, Any]) -> dict[str, Any]:
                 expanded.setdefault("borderStyle", token)
             else:
                 expanded.setdefault("borderColor", token)
+        # CSS resets omitted sub-properties to their initial values.
+        expanded.setdefault("borderWidth", "3px")
+        expanded.setdefault("borderColor", "currentColor")
+
+    for side in ("Top", "Right", "Bottom", "Left"):
+        value = expanded.pop(f"border{side}", None)
+        if not isinstance(value, str):
+            continue
+        for token in _splitValues(value):
+            if token.endswith("px") or token.replace(".", "", 1).isdigit():
+                expanded.setdefault(f"border{side}Width", token)
+            elif token in {"solid", "dashed", "dotted", "double", "none", "hidden"}:
+                expanded.setdefault(f"border{side}Style", token)
+            else:
+                expanded.setdefault(f"border{side}Color", token)
+        expanded.setdefault(f"border{side}Width", "3px")
+        expanded.setdefault(f"border{side}Color", "currentColor")
 
     for cornerShorthand, cornerSides in {
         "borderTopRadius": ("borderTopLeftRadius", "borderTopRightRadius"),
@@ -2724,10 +2747,51 @@ def _expandApply(text: str) -> str:
 _globalStylesheets: list[StyleSheet] = []
 
 
-def registerGlobalStylesheet(sheet: StyleSheet) -> None:
-    """Add a stylesheet imported for its side effect (``import "x.css"``)."""
+_globalCss: list[str] = []
+
+
+def registerGlobalStylesheet(sheet: StyleSheet, css: str | None = None) -> None:
+    """Add a stylesheet imported for its side effect (``import "x.css"``).
+
+    *css* keeps the source text, which the web backend serves to the browser
+    (module imports expanded) so the browser applies the real cascade.
+    """
     if sheet not in _globalStylesheets:
         _globalStylesheets.append(sheet)
+    if css:
+        _globalCss.append(css)
+
+
+def globalCss() -> str:
+    """The source CSS of the imported stylesheets, concatenated."""
+    return "\n".join(_globalCss)
+
+
+def expandCssImports(text: str, base: str | None = None, depth: int = 0) -> str:
+    """Inline ``@import`` statements: modules (tailwindcss) and local files."""
+    if depth > 8:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        url = match.group(1) or match.group(2)
+        if url is None:
+            return match.group(0)
+        moduleCss = cssModuleSource(url)
+        if moduleCss is not None:
+            return expandCssImports(moduleCss, base, depth + 1)
+        if base is not None and not re.match(r"^[a-z]+://", url, re.IGNORECASE):
+            path = (Path(base) / url).resolve()
+            if path.is_file():
+                return expandCssImports(
+                    path.read_text(encoding="utf-8"), str(path.parent), depth + 1
+                )
+        return match.group(0)
+
+    return re.sub(
+        r"@import\s+(?:url\(\s*)?[\"']([^\"']+)[\"']\s*\)?\s*;",
+        replace,
+        text,
+    )
 
 
 def globalStylesheets() -> tuple[StyleSheet, ...]:
@@ -2738,6 +2802,7 @@ def globalStylesheets() -> tuple[StyleSheet, ...]:
 def clearGlobalStylesheets() -> None:
     """Forget the registered stylesheets (tests and full reloads)."""
     _globalStylesheets.clear()
+    _globalCss.clear()
 
 
 def combinedStylesheet(sheet: StyleSheet | None = None) -> StyleSheet:
