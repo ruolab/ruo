@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from ruo.build import buildApp
 from ruo.create import createApp
 from ruo.registry import addComponent, removeComponent, renderComponentDocs, updateComponent
 from ruo.start import start
@@ -61,6 +62,11 @@ def buildParser() -> argparse.ArgumentParser:
         default=None,
         help="rendering backend (default: ruoconfig.py, else headless)",
     )
+
+    buildCommand = subcommands.add_parser("build", help="bundle the app for the desktop")
+    buildCommand.add_argument("--out", default=None, help="output directory (default: dist/)")
+    buildCommand.add_argument("--name", default=None, help="application name")
+    buildCommand.add_argument("--icon", default=None, help="icon path (default: public/)")
     return parser
 
 
@@ -144,6 +150,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             Path(args.output).write_text(content, encoding="utf-8")
         else:
             print(content, end="")
+        return 0
+    if args.command == "build":
+        built = buildApp(Path.cwd(), out=args.out, name=args.name, icon=args.icon)
+        print(f"Built {built.bundle}")
+        print(f"Desktop entry {built.desktopEntry}")
+        if built.icon is not None:
+            print(f"Icon {built.icon}")
         return 0
     if args.command == "start":
         return start(
