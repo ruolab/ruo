@@ -76,6 +76,7 @@ from ruo_skia.gsk import (
     _gskMatrix,
     _gskShadows,
     _halfLeading,
+    _Ime,
     _inputDisplayText,
     _inputMultiline,
     _inputType,
@@ -2048,3 +2049,26 @@ def test_accessible_child_mirrors_the_semantic_role() -> None:
     roles = [child.get_accessible_role() for child in children]
     assert len(children) >= 3
     assert Gtk.AccessibleRole.BUTTON in roles
+
+
+def test_ime_commit_and_preedit_reach_the_handlers() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    try:
+        Gtk.init()
+    except Exception:
+        pytest.skip("needs a display")
+
+    commits: list[str] = []
+    preedits: list[str] = []
+    ime = _Ime(_make_view_class()(), commits.append, preedits.append)
+
+    # The composition in progress, then the committed text: exactly what an
+    # input method emits (no dead key needed).
+    ime.preedit("e\u0301")
+    ime.commit("\u00e9")
+
+    assert preedits == ["e\u0301"]
+    assert commits == ["\u00e9"]
