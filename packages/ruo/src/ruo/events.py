@@ -8,7 +8,7 @@ bubble listeners with the same semantics as the DOM.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 __all__ = [
@@ -34,6 +34,7 @@ __all__ = [
     "TransitionEvent",
     "WheelEvent",
     "dispatch",
+    "hoverEvents",
     "listenersFromProps",
 ]
 
@@ -56,6 +57,16 @@ EVENT_PROPS: dict[str, str] = {
     "onDblClick": "dblclick",
     "onContextMenu": "contextmenu",
     "onWheel": "wheel",
+    "onAuxClick": "auxclick",
+    # Hover transitions, see :func:`hoverEvents`.
+    "onPointerOver": "pointerover",
+    "onPointerOut": "pointerout",
+    "onPointerEnter": "pointerenter",
+    "onPointerLeave": "pointerleave",
+    "onMouseOver": "mouseover",
+    "onMouseOut": "mouseout",
+    "onMouseEnter": "mouseenter",
+    "onMouseLeave": "mouseleave",
     "onPointerDownCapture": "capture:pointerdown",
     "onPointerMoveCapture": "capture:pointermove",
     "onPointerUpCapture": "capture:pointerup",
@@ -174,12 +185,12 @@ EVENT_PROPS: dict[str, str] = {
 EVENT_DEFAULTS: dict[str, tuple[bool, bool]] = {
     "pointerenter": (False, False),
     "pointerleave": (False, False),
+    "mouseenter": (False, False),
+    "mouseleave": (False, False),
     "pointerrawupdate": (True, False),
     "pointercancel": (True, False),
     "gotpointercapture": (True, False),
     "lostpointercapture": (True, False),
-    "mouseenter": (False, False),
-    "mouseleave": (False, False),
     "focus": (False, False),
     "blur": (False, False),
     "focusin": (True, False),
@@ -458,6 +469,51 @@ class DispatchResult:
 
     calls: int = 0
     default_prevented: bool = False
+
+
+def hoverEvents(
+    event: PointerEvent, previous: Sequence[str], current: Sequence[str]
+) -> list[tuple[Event, list[str]]]:
+    """The over/out/enter/leave events a pointer move from *previous* to *current* fires.
+
+    Paths are target-first. Returns ``(event, path)`` pairs in DOM order:
+    ``pointerout``, ``pointerleave`` (deepest first), ``mouseout``, ``mouseleave``,
+    then ``pointerover``, ``pointerenter`` (outermost first), ``mouseover``,
+    ``mouseenter``. Enter/leave only reach the nodes the pointer entered or left.
+    """
+    if list(previous[:1]) == list(current[:1]):
+        return []
+    kept = set(previous) & set(current)
+    left = [index for index, node in enumerate(previous) if node not in kept]
+    entered = [index for index, node in enumerate(current) if node not in kept]
+    pairs: list[tuple[Event, list[str]]] = []
+
+    def fire(kind: str, path: Sequence[str], mouse: bool) -> None:
+        values = {item.name: getattr(event, item.name) for item in fields(PointerEvent)}
+        values.update(
+            type=kind,
+            bubbles=None,
+            cancelable=None,
+            target=None,
+            phase="target",
+            default_prevented=False,
+            propagation_stopped=False,
+        )
+        values.pop("path", None)
+        values.pop("immediate_stopped", None)
+        pairs.append(((MouseEvent if mouse else PointerEvent)(**values), list(path)))
+
+    if previous:
+        for prefix, mouse in (("pointer", False), ("mouse", True)):
+            fire(f"{prefix}out", previous, mouse)
+            for index in left:
+                fire(f"{prefix}leave", previous[index:], mouse)
+    if current:
+        for prefix, mouse in (("pointer", False), ("mouse", True)):
+            fire(f"{prefix}over", current, mouse)
+            for index in reversed(entered):
+                fire(f"{prefix}enter", current[index:], mouse)
+    return pairs
 
 
 def dispatch(event: Event, path: list[str], listeners: Listeners) -> DispatchResult:

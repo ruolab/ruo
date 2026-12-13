@@ -171,3 +171,41 @@ def test_event_props_map_to_distinct_event_types() -> None:
     # listenersFromProps walks the props instead of EVENT_PROPS: that is only
     # equivalent while no two props share an event type.
     assert len(set(EVENT_PROPS.values())) == len(EVENT_PROPS)
+
+
+def test_hover_events_follow_dom_order() -> None:
+    from ruo.events import PointerEvent, hoverEvents
+
+    # Paths are target-first: leaf A inside panel P inside root R, then leaf B in P.
+    moved = hoverEvents(PointerEvent("pointermove", x=1, y=2), ["a", "p", "r"], ["b", "p", "r"])
+    assert [(event.type, path[0]) for event, path in moved] == [
+        ("pointerout", "a"),
+        ("pointerleave", "a"),
+        ("mouseout", "a"),
+        ("mouseleave", "a"),
+        ("pointerover", "b"),
+        ("pointerenter", "b"),
+        ("mouseover", "b"),
+        ("mouseenter", "b"),
+    ]
+    assert all(
+        isinstance(event, PointerEvent) and (event.x, event.y) == (1, 2) for event, _path in moved
+    )
+    leave = next(event for event, _path in moved if event.type == "pointerleave")
+    assert leave.bubbles is False
+
+    entered = hoverEvents(PointerEvent("pointermove"), [], ["c", "q", "r"])
+    # Outermost first; "r" is new too since nothing was hovered before.
+    assert [path[0] for event, path in entered if event.type == "pointerenter"] == ["r", "q", "c"]
+    assert hoverEvents(PointerEvent("pointermove"), ["a", "r"], ["a", "r"]) == []
+
+
+def test_enter_listener_does_not_fire_for_bubbled_child_enter() -> None:
+    from ruo.events import PointerEvent, dispatch, hoverEvents
+
+    seen: list[str] = []
+    listeners = {"p": {"pointerenter": lambda event: seen.append(str(event.target))}}
+    for event, path in hoverEvents(PointerEvent("pointermove"), ["p", "r"], ["a", "p", "r"]):
+        dispatch(event, path, listeners)
+    # Moving from P into its child A does not re-enter P.
+    assert seen == []
