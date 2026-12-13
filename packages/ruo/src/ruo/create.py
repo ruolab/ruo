@@ -70,7 +70,7 @@ tmp/
 """,
     "ruoconfig.py": """\
 title = "My App"
-size = (390, 844)
+size = (900, 640)
 backend = "auto"  # desktop window, or web without a display
 """,
     "src/app/layout.py": """\
