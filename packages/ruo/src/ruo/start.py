@@ -65,6 +65,10 @@ def purgeModules(root: Path) -> None:
             del sys.modules[name]
 
 
+# Router per project root, kept across reloads.
+_routers: dict[str, Any] = {}
+
+
 def _appElement(root: Path, config: AppConfig) -> Any:
     """The element to run: the config's app, or the router over ``app/``."""
     if config.app is not None:
@@ -73,7 +77,16 @@ def _appElement(root: Path, config: AppConfig) -> Any:
     from ruo_router import Router, RouterView, scanApp
 
     scanned = scanApp(root / "app")
-    router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
+    # One router for the app's lifetime: a reload re-scans the routes but must
+    # keep the navigation stack, or back() has nothing to pop.
+    router = _routers.get(str(root))
+    if router is None:
+        router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
+        _routers[str(root)] = router
+    else:
+        router.routes = scanned.routes
+        router.notFound = scanned.notfound
+        router.errors = scanned.errors
     return el(RouterView, router=router)
 
 
