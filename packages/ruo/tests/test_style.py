@@ -44,3 +44,18 @@ def test_theme_colors() -> None:
     assert DEFAULT_THEME.resolveColor("accent/50") == "#7C5CFF/50"
     assert DEFAULT_THEME.resolveColor("#123456") == "#123456"
     assert DEFAULT_THEME.resolveColor(None) is None
+
+
+def test_style_equality_follows_every_field() -> None:
+    from dataclasses import fields, replace
+    from typing import Any
+
+    from ruo.style import Style
+
+    base = Style(flexDirection="row", gap=4)
+    assert base == Style(flexDirection="row", gap=4)
+    assert hash(base) == hash(Style(flexDirection="row", gap=4))
+    for item in fields(Style):
+        value: Any = "x" if getattr(base, item.name) != "x" else "y"
+        changed = replace(base, **{item.name: value})
+        assert changed != base, item.name

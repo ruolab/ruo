@@ -374,7 +374,9 @@ def _styleEq(self: Style, other: object) -> Any:
         theirs = _cachedHash(other)
         if theirs is not None and theirs != mine:
             return False
-    return bool(_STYLE_FIELDS(self) == _STYLE_FIELDS(other))
+    # Every field takes part in equality and an instance dict holds exactly the
+    # fields, so comparing the dicts in C avoids building two 200-item tuples.
+    return bool(self.__dict__ == other.__dict__)
 
 
 def _styleHash(self: Style) -> int:
