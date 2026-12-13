@@ -21,9 +21,11 @@ func ruoWebURL(from address: String) -> URL? {
 struct RuoWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: Int
+    @Binding var error: String?
 
     func makeUIView(context: Context) -> WKWebView {
         let view = WKWebView()
+        view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: url))
         return view
     }
@@ -38,11 +40,33 @@ struct RuoWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(error: $error)
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, WKNavigationDelegate {
         var lastReload = 0
+        @Binding var error: String?
+
+        init(error: Binding<String?>) {
+            _error = error
+        }
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            error = nil
+        }
+
+        func webView(
+            _ view: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError failure: Error
+        ) {
+            let code = (failure as NSError).code
+            error = code == NSURLErrorCannotConnectToHost
+                || code == NSURLErrorTimedOut
+                || code == NSURLErrorCannotFindHost
+                ? "Cannot reach the Ruo server. Same Wi-Fi? Is ruo start running, and the port right? Local network permission allowed for Ruo Go?"
+                : failure.localizedDescription
+        }
     }
 }
 
@@ -50,6 +74,7 @@ struct ContentView: View {
     @AppStorage("ruo.address") private var address = "ruo://127.0.0.1:8000"
     @State private var target: URL?
     @State private var reloadToken = 0
+    @State private var error: String?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -73,8 +98,15 @@ struct ContentView: View {
                 }
             }
             .padding(.horizontal)
+            if let error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
             if let target {
-                RuoWebView(url: target, reloadToken: reloadToken)
+                RuoWebView(url: target, reloadToken: reloadToken, error: $error)
             } else {
                 Text("Enter the ruo:// address printed by `ruo start`.")
                     .font(.footnote)
