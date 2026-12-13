@@ -2232,9 +2232,16 @@ def _injectPseudoEvents(
     if dynamic & {"focus", "focus-visible", "focus-within"}:
         originalOnFocus = props.get("onFocus")
 
-        def onFocus(focused: bool) -> None:
+        def onFocus(focused: bool | Event) -> None:
+            # Backends call this with a bool for the lightweight focus state;
+            # the DOM focus family dispatches a FocusEvent through the same
+            # prop (see EVENT_PROPS).
+            if isinstance(focused, Event):
+                active = focused.type in {"focus", "focusin"}
+            else:
+                active = bool(focused)
             state = _pseudoStates.setdefault(key, set())
-            if focused:
+            if active:
                 state.update({"focus", "focus-visible", "focus-within"})
             else:
                 state.difference_update({"focus", "focus-visible", "focus-within"})

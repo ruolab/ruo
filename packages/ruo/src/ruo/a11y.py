@@ -61,8 +61,12 @@ def _textContent(children: Any) -> str:
     for child in children or ():
         if isinstance(child, str):
             parts.append(child)
-        else:
-            parts.append(_textContent(getattr(child, "children", ())))
+            continue
+        # Text host nodes carry their text, elements carry children.
+        text = getattr(child, "text", None)
+        if isinstance(text, str) and text:
+            parts.append(text)
+        parts.append(_textContent(getattr(child, "children", ())))
     return "".join(parts).strip()
 
 
