@@ -2332,6 +2332,9 @@ def _generatedPseudoElements(
     kind = matchNode.kind
     if kind is None:
         return None
+    # Generated content only comes from rules naming this pseudo-element.
+    if pseudoElement not in selectorTraits(root.styles).pseudoElements:
+        return None
     pseudoStyle = _pseudoStyle(pseudoElement, matchNode, root.styles, root.size, root.environment)
     content = pseudoContent(
         root.styles,
