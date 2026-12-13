@@ -144,3 +144,58 @@ def test_named_import_of_a_non_json_asset_is_rejected(tmp_path: Path) -> None:
         sys.path.remove(str(tmp_path))
         uninstall(finder)
         sys.modules.pop("module", None)
+
+
+def test_global_css_import_registers_app_styles(tmp_path: Path) -> None:
+    from ruo.css import clearGlobalStylesheets, globalStylesheets
+    from ruo.runtime import Root
+    from ruo_test import HeadlessBackend
+
+    clearGlobalStylesheets()
+    (tmp_path / "global.css").write_text(".title { color: red; }\n")
+    (tmp_path / "module.py").write_text('import "./global.css"\n', encoding="utf-8")
+
+    finder = install([tmp_path])
+    sys.path.insert(0, str(tmp_path))
+    try:
+        importlib.import_module("module")
+        assert len(globalStylesheets()) == 1
+        # A root created afterwards picks the imported CSS up, like Vite.
+        backend = HeadlessBackend()
+        root = Root(backend, backend.createRoot())
+        assert root.styles.rules
+    finally:
+        sys.path.remove(str(tmp_path))
+        uninstall(finder)
+        sys.modules.pop("module", None)
+        clearGlobalStylesheets()
+
+
+def test_aliases_dotted_names_and_python_imports(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    (project / "src" / "app").mkdir(parents=True)
+    (project / "src" / "global.css").write_text(".x { color: red; }\n")
+    (project / "src" / "app" / "screen.py").write_text(
+        "from ruo import Text\n\n\ndef Home():\n    return Text(children=['home'])\n"
+    )
+    # A module at the project root: dotted names resolve from there.
+    (project / "boot.py").write_text(
+        'import "@/global.css" as styles\nfrom "src.app.screen" import Home\n',
+        encoding="utf-8",
+    )
+
+    from ruo.config import setAliases
+
+    setAliases({"@": "src"})
+    finder = install([project])
+    sys.path.insert(0, str(project))
+    try:
+        module = importlib.import_module("boot")
+        assert len(module.styles.rules) == 1
+        # A dotted name maps to app/screen.py and the key to its attribute.
+        assert module.Home.__name__ == "Home"
+    finally:
+        sys.path.remove(str(project))
+        uninstall(finder)
+        sys.modules.pop("boot", None)
+        setAliases({})
