@@ -12,12 +12,28 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ruo.events import EVENT_PROPS, Event, MouseEvent, PointerEvent, WheelEvent
 from ruo.layout import Frame, Size
 from ruo.style import Style
 
 __all__ = ["WebBackend", "WebNode", "WebText", "serialize"]
 
 _nextId = itertools.count(1)
+
+#: DOM event types built as :class:`ruo.events.MouseEvent` (not pointer).
+_MOUSE_EVENTS = {"mousedown", "mouseup", "mousemove", "dblclick", "contextmenu"}
+
+
+def _number(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return default
+
+
+def _integer(value: Any, default: int = 0) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return default
 
 
 @dataclass
@@ -109,12 +125,30 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
         return {"id": node.id, "text": node.text}
     style = node.props.get("style")
     pressable = callable(node.props.get("onPress"))
+    eventTypes: list[str] = []
+    for prop, eventType in EVENT_PROPS.items():
+        if not callable(node.props.get(prop)):
+            continue
+        base = eventType.removeprefix("capture:")
+        if base not in eventTypes:
+            eventTypes.append(base)
     data: dict[str, Any] = {
         "id": node.id,
         "kind": node.kind,
         "children": [_serializeNode(child) for child in node.children],
     }
-    if isinstance(style, Style):
+    className = node.props.get("className")
+    if isinstance(className, str) and className.strip():
+        # The browser applies the class CSS itself (media queries included);
+        # only the element's own inline style is sent along.
+        data["className"] = className
+        inline = node.props.get("_inline")
+        css = _styleToCss(inline) if isinstance(inline, Style) else {}
+        if node.kind == "Text":
+            css.setdefault("white-space", "pre-wrap")
+        if css:
+            data["css"] = css
+    elif isinstance(style, Style):
         css = _styleToCss(style)
         if node.kind == "Text":
             # Ruo keeps the text as written and uses a 1.4 line box.
@@ -133,6 +167,8 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
         data["css"] = css
     if pressable:
         data["press"] = True
+    if eventTypes:
+        data["events"] = eventTypes
     role = node.props.get("_role")
     if role:
         data["role"] = str(role)
@@ -240,3 +276,69 @@ class WebBackend:
             return False
         handler(value)
         return True
+
+    def eventFromPayload(self, payload: Mapping[str, Any]) -> tuple[Event, list[str]] | None:
+        """Build an event and its target-first path from a browser payload.
+
+        The browser sends serialized node ids; the runtime listener registry is
+        keyed by ``str(id(node))``, so every id is resolved to its live object.
+        """
+        kind = payload.get("type")
+        if not isinstance(kind, str):
+            return None
+        rawPath = payload.get("path")
+        ids: list[int] = []
+        if isinstance(rawPath, list):
+            ids = [item for item in rawPath if isinstance(item, int) and not isinstance(item, bool)]
+        else:
+            nodeId = payload.get("id")
+            if isinstance(nodeId, int) and not isinstance(nodeId, bool):
+                ids = [nodeId]
+        path: list[str] = []
+        for nodeId in ids:
+            node = self._byId.get(nodeId)
+            if node is not None:
+                path.append(str(id(node)))
+        if not path:
+            return None
+        x = _number(payload.get("x"))
+        y = _number(payload.get("y"))
+        button = _integer(payload.get("button"))
+        buttons = _integer(payload.get("buttons"))
+        pointerId = _integer(payload.get("pointerId"))
+        pointerType = str(payload.get("pointerType") or "mouse")
+        event: Event
+        if kind == "wheel":
+            event = WheelEvent(
+                kind,
+                x=x,
+                y=y,
+                button=button,
+                buttons=buttons,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
+                delta_x=_number(payload.get("deltaX")),
+                delta_y=_number(payload.get("deltaY")),
+            )
+        elif kind in _MOUSE_EVENTS:
+            event = MouseEvent(
+                kind,
+                x=x,
+                y=y,
+                button=button,
+                buttons=buttons,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
+                detail=_integer(payload.get("detail")),
+            )
+        else:
+            event = PointerEvent(
+                kind,
+                x=x,
+                y=y,
+                button=button,
+                buttons=buttons,
+                pointer_id=pointerId,
+                pointer_type=pointerType,
+            )
+        return event, path
