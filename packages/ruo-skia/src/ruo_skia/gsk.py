@@ -24,6 +24,7 @@ from ruo.devkeys import installKeyCommands as _installKeyCommands
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.source import readSourceBytes
+from ruo.term import printError
 from ruo_skia import (
     _contentExtent,
     _cornerRadii,
@@ -2167,7 +2168,8 @@ def run(
 
             details = traceback.format_exc()
             message = details.strip().splitlines()[-1]
-            state["overlay"] = ErrorOverlay(message, details)
+            state["overlay"] = ErrorOverlay(message, details, compact=width < 680)
+            printError(message, details)
             state["errorMode"] = True
             state["devtools"] = False
             mount(None, reuse=False)
@@ -2329,7 +2331,9 @@ def run(
                 import traceback
 
                 details = traceback.format_exc()
-                state["overlay"] = ErrorOverlay(details.strip().splitlines()[-1], details)
+                message = details.strip().splitlines()[-1]
+                state["overlay"] = ErrorOverlay(message, details, compact=width < 680)
+                printError(message, details)
                 state["errorMode"] = True
                 try:
                     mount(None, reuse=False)
