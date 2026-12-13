@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ruo_web import WebBackend, serialize
+from ruo_web import WebBackend, WebNode, serialize
 from ruo_web.server import serve
 
 from ruo import Element, Text, View, useState
@@ -360,3 +360,34 @@ def test_semantics_are_serialized_as_aria() -> None:
 
     plain = serialize(backend.createInstance("View", {}))
     assert "aria" not in plain
+
+
+def test_custom_host_component_mounts_updates_and_presses() -> None:
+    from ruo_web.server import WebApp
+
+    from ruo import View, registerHostComponent
+    from ruo.host import unregisterHostComponent
+
+    pressed: list[str] = []
+    registerHostComponent("Chart", lambda props: WebNode("Chart", dict(props)))
+    try:
+        webApp = WebApp(
+            lambda: View(
+                children=[el("Chart", label="visits", onPress=lambda: pressed.append("visits"))]
+            )
+        )
+        webApp.render()
+        tree = webApp.currentTree()
+        chart = tree["children"][0]["children"][0]
+        assert chart["kind"] == "Chart"
+        assert chart["press"] is True
+
+        webApp.handleEvent({"id": chart["id"], "type": "press"})
+        assert pressed == ["visits"]
+
+        webApp.app = lambda: View(children=[el("Chart", label="clicks")])
+        webApp.render()
+        updated = webApp.currentTree()["children"][0]["children"][0]
+        assert updated["id"] == chart["id"]  # the same custom node was updated
+    finally:
+        unregisterHostComponent("Chart")
