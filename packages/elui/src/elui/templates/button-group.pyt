@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 from ruo import Element, View
@@ -13,6 +14,29 @@ BUTTON_GROUP_ORIENTATIONS = {
     "horizontal": "flex-row",
     "vertical": "flex-col",
 }
+
+
+#: Classes that join adjacent children into one control (first, middle, last).
+_JOIN = {
+    "horizontal": ("rounded-r-none", "rounded-none border-l-0", "rounded-l-none border-l-0"),
+    "vertical": ("rounded-b-none", "rounded-none border-t-0", "rounded-t-none border-t-0"),
+}
+
+
+def _joined(children: Any, orientation: str) -> list[Any]:
+    """Children with the inner corners and the shared borders removed."""
+    items = list(children) if isinstance(children, (list, tuple)) else [children]
+    elements = [index for index, item in enumerate(items) if isinstance(item, Element)]
+    if len(elements) < 2:
+        return items
+    first, middle, last = _JOIN.get(orientation, _JOIN["horizontal"])
+    for position, index in enumerate(elements):
+        extra = first if position == 0 else last if position == len(elements) - 1 else middle
+        item = items[index]
+        items[index] = dataclasses.replace(
+            item, props={**item.props, "className": cn(item.props.get("className", ""), extra)}
+        )
+    return items
 
 
 def ButtonGroup(
@@ -29,7 +53,7 @@ def ButtonGroup(
                 className,
             )}
         >
-            {renderChildren(children)}
+            {renderChildren(_joined(children, orientation))}
         </View>
     )
 
