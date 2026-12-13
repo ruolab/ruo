@@ -4997,11 +4997,16 @@ def _transitionDelay(style: Style) -> float:
         return 0.0
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return max(float(raw), 0.0) / 1000.0
-    times = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(raw))
+    shorthand = style.transitionDelay is None
+    text = str(raw).split(",")[0] if shorthand else str(raw)
+    times = re.findall(r"(?<![\w.-])(\d+(?:\.\d+)?)(ms|s)\b", text)
+    # In the shorthand, the first time is the duration and the second the delay:
+    # a lone time is a duration, never a delay.
+    if shorthand:
+        times = times[1:2]
     if not times:
         return 0.0
-    # In the shorthand, the first time is the duration and the second the delay.
-    value, unit = times[1] if style.transitionDelay is None and len(times) > 1 else times[0]
+    value, unit = times[0]
     number = float(value)
     return number if unit == "s" else number / 1000.0
 

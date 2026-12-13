@@ -94,10 +94,6 @@ def test_paused_animation_holds_its_progress() -> None:
     assert backend._cssAnimated[id(node)]["opacity"] == 0.25
 
 
-@pytest.mark.xfail(
-    reason="discrete transition overlay stays at the from-value past 50%; investigate",
-    strict=False,
-)
 def test_discrete_transition_with_allow_discrete() -> None:
     backend = SkiaBackend()
     node = backend.createInstance(
@@ -128,6 +124,15 @@ def test_discrete_transition_with_allow_discrete() -> None:
     assert backend._style(node).display == "flex"
     backend.advanceAnimations(animation.start + 0.75)
     assert backend._style(node).display == "block"
+
+
+def test_transition_shorthand_delay_is_the_second_time() -> None:
+    from ruo_skia import _transitionDelay
+
+    assert _transitionDelay(Style(transition="display 1s allow-discrete")) == 0.0
+    assert _transitionDelay(Style(transition="opacity 200ms ease 50ms")) == 0.05
+    assert _transitionDelay(Style(transition="opacity 1s, transform 2s 3s")) == 0.0
+    assert _transitionDelay(Style(transitionDelay="250ms", transition="opacity 1s")) == 0.25
 
 
 def test_3d_transform_parsing_and_projection() -> None:
