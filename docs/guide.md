@@ -53,6 +53,7 @@ async def Profile(userId: str) -> Element:
     data = await fetchProfile(userId)
     return Text(children=[data.name])
 
+
 Profile(userId="1", fallback=Skeleton())
 ```
 
@@ -77,7 +78,7 @@ ruo add / remove / docs
 ```python
 title = "My app"
 size = (1280, 800)
-backend = "gsk"        # "gsk" (fenêtre GTK), "toga" ou "headless"
+backend = "gsk"  # "gsk" (fenêtre GTK), "toga" ou "headless"
 styles = myStyleSheet  # StyleSheet ou callable
 icon = "assets/icon-desktop.svg"
 decorated = True
