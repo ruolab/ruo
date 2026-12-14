@@ -2651,8 +2651,8 @@ def run(
         """Expo-style command menu: key hints, printed once and on demand."""
         rows = [
             ("w", "open web"),
-            ("a", "show the Android target"),
-            ("i", "show the iOS target"),
+            ("a", "open Ruo Go on Android"),
+            ("i", "open Ruo Go on iOS"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
@@ -2675,6 +2675,15 @@ def run(
     def urlLine(label: str, url: str) -> None:
         print(f"  {label:<8} {_link(url)}", file=sys.stderr, flush=True)
 
+    def pairingUrl() -> str:
+        """The one-time pairing URL of the running web server, or empty."""
+        port = webPort()
+        if not port:
+            return ""
+        address = f"ruo://{_lanAddress()}:{port}/go"
+        pairing = state.get("pairing")
+        return pairing.address(address) if pairing is not None else address
+
     def banner() -> None:
         """QR code, the URL of the last chosen target, and the command menu.
 
@@ -2683,7 +2692,6 @@ def run(
         """
         port = webPort()
         appUrl = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
-        pairing = state.get("pairing")
         if not state.get("go", True):
             state["target"] = "web"
         target = state.get("target") or "go"
@@ -2696,11 +2704,7 @@ def run(
         else:
             shown, url = "Ruo Go", appUrl
         # The pairing QR opens /go: the token is redeemed once, then the app.
-        qrUrl = (
-            pairing.address(url + "/go")
-            if pairing is not None and port and target != "web"
-            else url
-        )
+        qrUrl = url if target == "web" else (pairingUrl() or url)
         _printQr(qrUrl)
         urlLine(shown, url)
         menu()
@@ -2737,8 +2741,22 @@ def run(
             banner()
             return
         elif key in ("a", "i"):
-            state["target"] = "android" if key == "a" else "ios"
-            banner()
+            target = "android" if key == "a" else "ios"
+            state["target"] = target
+            url = pairingUrl()
+            launch: Callable[[str], bool] | None = None
+            if url:
+                try:
+                    from ruo_web.go import launchAndroid, launchIos
+                except ImportError:
+                    pass
+                else:
+                    launch = launchAndroid if target == "android" else launchIos
+            if launch is not None and launch(url):
+                log(f"opened Ruo Go on {target}")
+            else:
+                # No native client reachable: show the QR code to scan.
+                banner()
             return
         elif key == "q":
             state["quit"] = True

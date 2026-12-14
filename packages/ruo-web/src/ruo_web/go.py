@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import hmac
 import secrets
+import shutil
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -23,6 +26,8 @@ __all__ = [
     "PairingStore",
     "PairingToken",
     "RuoGoSession",
+    "launchAndroid",
+    "launchIos",
     "parseRuoUrl",
     "tokenFromUrl",
 ]
@@ -158,3 +163,36 @@ class PairingStore:
         now = self.clock()
         self._token = PairingToken(secrets.token_urlsafe(16), now, now + self.ttl)
         return self._token
+
+
+def _runLauncher(command: list[str]) -> bool:
+    """Run a native launcher command, bounded: False when it cannot open."""
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def launchIos(url: str) -> bool:
+    """Open *url* in the booted iOS simulator, when there is one.
+
+    The Ruo Go iOS shell registers the ``ruo`` URL scheme; ``simctl openurl``
+    hands the address to it.
+    """
+    if sys.platform != "darwin":
+        return False
+    xcrun = shutil.which("xcrun")
+    if xcrun is None:
+        return False
+    return _runLauncher([xcrun, "simctl", "openurl", "booted", url])
+
+
+def launchAndroid(url: str) -> bool:
+    """Open *url* on a connected Android device or emulator, when there is one."""
+    adb = shutil.which("adb")
+    if adb is None:
+        return False
+    return _runLauncher(
+        [adb, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url]
+    )

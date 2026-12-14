@@ -36,7 +36,7 @@ from ruo.qr import terminalQr
 from ruo.runtime import Root
 from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
-from ruo_web.go import PairingStore
+from ruo_web.go import PairingStore, launchAndroid, launchIos
 
 __all__ = ["WebApp", "serve"]
 
@@ -1106,8 +1106,8 @@ def _installCommands(
         rows = []
         if pairing is not None:
             rows += [
-                ("i", "show the Ruo Go QR code for iOS"),
-                ("a", "show the Ruo Go QR code for Android"),
+                ("i", "open Ruo Go on iOS"),
+                ("a", "open Ruo Go on Android"),
             ]
         rows += [
             ("w", "show the web URL"),
@@ -1144,7 +1144,14 @@ def _installCommands(
             else:
                 print("[ruo] reload failed - showing the error", file=sys.stderr, flush=True)
         elif key in ("i", "a"):
-            banner()
+            target = "android" if key == "a" else "ios"
+            launch = launchAndroid if target == "android" else launchIos
+            url = pairing.address(goBase() + "/go") if pairing is not None else ""
+            if not url or not launch(url):
+                # No native client reachable: show the QR code to scan.
+                banner()
+            else:
+                print(f"  opened Ruo Go on {target}", file=sys.stderr, flush=True)
         elif key == "w":
             print(f"  web      {webUrl()}", file=sys.stderr, flush=True)
         elif key in ("h", "?"):

@@ -584,3 +584,79 @@ def test_go_endpoint_redeems_a_pairing_token_once() -> None:
     with pytest.raises(urllib.error.HTTPError) as reused:
         urllib.request.urlopen(url + f"go?token={token}", timeout=2)
     assert reused.value.code == 401
+
+
+def test_native_launchers_need_their_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo_web.go import launchAndroid, launchIos
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: None)
+    assert not launchIos("ruo://machine:8000/go")
+    assert not launchAndroid("ruo://machine:8000/go")
+
+
+def test_ios_launcher_opens_the_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ruo_web.go import launchIos
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("ruo_web.go.sys.platform", "darwin")
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("ruo_web.go.subprocess.run", run)
+
+    assert launchIos("ruo://machine:8000/go?token=abc")
+    assert calls == [
+        ["/usr/bin/xcrun", "simctl", "openurl", "booted", "ruo://machine:8000/go?token=abc"]
+    ]
+
+
+def test_android_launcher_opens_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ruo_web.go import launchAndroid
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("ruo_web.go.subprocess.run", run)
+
+    assert launchAndroid("ruo://machine:8000/go?token=abc")
+    assert calls == [
+        [
+            "/usr/bin/adb",
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            "ruo://machine:8000/go?token=abc",
+        ]
+    ]
+
+
+def test_native_launcher_reports_a_failed_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ruo_web.go import launchAndroid
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        "ruo_web.go.subprocess.run", lambda command, **kwargs: SimpleNamespace(returncode=1)
+    )
+    assert not launchAndroid("ruo://machine:8000/go")
+
+    def broken(command: list[str], **kwargs: object) -> SimpleNamespace:
+        raise OSError("no adb server")
+
+    monkeypatch.setattr("ruo_web.go.subprocess.run", broken)
+    assert not launchAndroid("ruo://machine:8000/go")
