@@ -124,7 +124,7 @@ struct RuoWebView: UIViewRepresentable {
             return code == NSURLErrorCannotConnectToHost
                 || code == NSURLErrorTimedOut
                 || code == NSURLErrorCannotFindHost
-                ? "Cannot reach the Ruo server. Same Wi-Fi? Is ruo start running, and the port right? Local network permission allowed for Ruo Go?"
+                ? "Same Wi-Fi? Is ruo start running, and the port right? Local network permission allowed for Ruo Go?"
                 : failure.localizedDescription
         }
     }
@@ -140,8 +140,6 @@ struct DestinationView: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RuoTheme.background.ignoresSafeArea()
-
             RuoWebView(url: url, reloadToken: reloadToken, loading: $loading, error: $error)
                 .ignoresSafeArea()
 
@@ -151,8 +149,8 @@ struct DestinationView: View {
             }
 
             if let error {
-                errorCard(error)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                errorState(error)
+                    .transition(.opacity)
             }
         }
         .overlay(alignment: .top) {
@@ -172,7 +170,7 @@ struct DestinationView: View {
         HStack(spacing: 0) {
             Button(action: close) {
                 Image(systemName: "house.fill")
-                    .frame(width: 36, height: 30)
+                    .frame(width: 44, height: 34)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Home")
@@ -185,7 +183,7 @@ struct DestinationView: View {
                 Haptics.tap()
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .frame(width: 36, height: 30)
+                    .frame(width: 44, height: 34)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Reload")
@@ -193,56 +191,31 @@ struct DestinationView: View {
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.primary)
         .padding(5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(.thinMaterial, in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(.white.opacity(0.12), lineWidth: 1)
+                .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         .padding(10)
     }
 
-    private func errorCard(_ message: String) -> some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(RuoTheme.brand.opacity(0.12))
-                    .frame(width: 64, height: 64)
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(RuoTheme.brand)
+    private func errorState(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Can't reach the server", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") {
+                reloadToken += 1
+                Haptics.tap()
             }
-            VStack(spacing: 6) {
-                Text("Can't reach the server")
-                    .font(.headline)
-                    .foregroundStyle(RuoTheme.textPrimary)
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(RuoTheme.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            HStack(spacing: 10) {
-                Button("Try again") {
-                    reloadToken += 1
-                    Haptics.tap()
-                }
-                .buttonStyle(BrandButtonStyle())
-                Button("Home", action: close)
-                    .buttonStyle(QuietButtonStyle())
-            }
+            .buttonStyle(.borderedProminent)
+            .tint(RuoTheme.brand)
+            Button("Home", action: close)
+                .buttonStyle(.bordered)
         }
-        .padding(22)
-        .frame(maxWidth: 340)
-        .background(
-            RuoTheme.surface,
-            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(RuoTheme.stroke, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.15), radius: 30, y: 12)
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
     }
 }

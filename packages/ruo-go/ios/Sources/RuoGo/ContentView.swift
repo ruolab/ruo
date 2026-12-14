@@ -21,21 +21,17 @@ struct ContentView: View {
     }
 
     var body: some View {
-        Group {
+        HomeView(
+            address: $address,
+            recent: recent,
+            open: open,
+            remove: remove
+        )
+        .fullScreenCover(isPresented: presented) {
             if let target {
                 DestinationView(url: target) { self.target = nil }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                HomeView(
-                    address: $address,
-                    recent: recent,
-                    open: open,
-                    remove: remove
-                )
-                .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.3), value: target)
         .onAppear {
             if let launchAddress {
                 open(launchAddress)
@@ -45,9 +41,20 @@ struct ContentView: View {
         .onOpenURL { url in open(url.absoluteString) }
     }
 
+    private var presented: Binding<Bool> {
+        Binding(
+            get: { target != nil },
+            set: { shown in
+                if !shown { target = nil }
+            }
+        )
+    }
+
     private var recent: [RecentProject] {
         guard let data = recentData.data(using: .utf8) else { return [] }
-        return (try? JSONDecoder().decode([RecentProject].self, from: data)) ?? []
+        let projects = (try? JSONDecoder().decode([RecentProject].self, from: data)) ?? []
+        // Stale entries from an older build would be dead rows.
+        return projects.filter { ruoWebURL(from: $0.address) != nil }
     }
 
     private func open(_ address: String) {

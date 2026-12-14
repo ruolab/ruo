@@ -1,42 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// Ruo Go design tokens: brand color, adaptive surfaces and text colors.
+/// Ruo Go design tokens: the brand colors and the shared bits.
 enum RuoTheme {
-    /// The Ruo indigo, as in the logo mark (#4630EB).
-    static let brand = Color(red: 0.275, green: 0.188, blue: 0.922)
-    /// A lighter brand tone for gradients and glows (#7C5CFF).
-    static let brandBright = Color(red: 0.486, green: 0.361, blue: 1)
-
-    static let brandGradient = LinearGradient(
-        colors: [brandBright, brand],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    /// The gradient behind text-bearing controls: deep enough for white text.
-    static let actionGradient = LinearGradient(
-        colors: [Color(red: 0.357, green: 0.271, blue: 0.961), brand],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    static let background = adaptive(light: 0xF6F5FA, dark: 0x0A0911)
-    static let surface = adaptive(light: 0xFFFFFF, dark: 0x14121D)
-    static let field = adaptive(light: 0xF1F0F6, dark: 0x1C1928)
-    static let stroke = adaptive(light: 0xE5E2EE, dark: 0x2A2639)
-    static let textPrimary = adaptive(light: 0x161320, dark: 0xF5F3FA)
-    static let textSecondary = adaptive(light: 0x6E6880, dark: 0x9E97B5)
-    static let danger = adaptive(light: 0xD92B3B, dark: 0xFF6B76)
-
-    static let cardRadius: CGFloat = 24
-
-    /// A color that follows the system light/dark appearance.
-    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
-            UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light)
-        })
-    }
+    /// The Ruo indigo, as in the logo (#4630EB), brightened in dark mode
+    /// so tinted text keeps its contrast on dark surfaces.
+    static let brand = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(hex: 0xA594FF) : UIColor(hex: 0x4630EB)
+    })
+    /// The logo tile color, unchanged in both appearances.
+    static let mark = Color(hex: 0x4630EB)
+    static let danger = Color(uiColor: .systemRed)
 }
 
 extension UIColor {
@@ -48,5 +22,53 @@ extension UIColor {
             blue: CGFloat(hex & 0xFF) / 255,
             alpha: 1
         )
+    }
+}
+
+extension Color {
+    /// A color from a 0xRRGGBB value.
+    init(hex: UInt32) {
+        self.init(uiColor: UIColor(hex: hex))
+    }
+}
+
+/// The Ruo logo mark: three bars on a brand tile.
+struct RuoMark: View {
+    var size: CGFloat = 40
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                .fill(RuoTheme.mark)
+            VStack(alignment: .leading, spacing: size * 0.11) {
+                bar(width: 0.47, height: 0.125, opacity: 1)
+                bar(width: 0.31, height: 0.125, opacity: 0.72)
+                bar(width: 0.375, height: 0.095, opacity: 0.44)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func bar(width: CGFloat, height: CGFloat, opacity: Double) -> some View {
+        Capsule()
+            .fill(.white.opacity(opacity))
+            .frame(width: size * width, height: size * height)
+    }
+}
+
+/// Haptics for the moments that deserve one: connect, failure, menu.
+@MainActor
+enum Haptics {
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    static func error() {
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 }
