@@ -544,7 +544,20 @@ def test_native_core_exports_every_entry_point() -> None:
     native = pytest.importorskip("ruo_native")
     from ruo import layout as layoutModule
 
-    for name in ("layout", "layout_subtree", "layout_instances", "stats"):
+    for name in ("layout", "layout_subtree", "layout_instances", "stats", "fallback_reasons"):
         assert callable(getattr(native, name)), name
     if os.environ.get("RUO_LAYOUT", "").strip().lower() != "python":
         assert layoutModule.nativeInstanceLayout() is not None
+
+
+def test_native_fallback_is_counted_by_reason() -> None:
+    native = pytest.importorskip("ruo_native")
+    if os.environ.get("RUO_LAYOUT", "").strip().lower() == "python":
+        pytest.skip("native core disabled")
+    backend = HeadlessBackend()
+    before = native.fallback_reasons().get("flexWrap", 0)
+    page = Box(
+        style=Style(width=100, flexWrap="wrap"), children=[Box(style=Style(width=10, height=10))]
+    )
+    layout(page, Size(100, 100), backend.measureText)
+    assert native.fallback_reasons().get("flexWrap", 0) == before + 1

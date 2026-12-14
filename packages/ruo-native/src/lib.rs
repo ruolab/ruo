@@ -5,7 +5,7 @@
 //! Any style the port does not cover makes the call return `None`, and the
 //! caller runs the Python engine instead, so results never diverge silently.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,6 +59,28 @@ static FALLBACKS: AtomicU64 = AtomicU64::new(0);
 struct Unsupported;
 
 type Load<T> = Result<T, Unsupported>;
+
+thread_local! {
+    /// Why the current load failed, set by `miss` and read on fallback.
+    static MISS_REASON: Cell<&'static str> = const { Cell::new("") };
+    /// Fallbacks per reason since the module was loaded (bounded by the
+    /// fixed set of `&'static str` reasons).
+    static MISS_COUNTS: RefCell<HashMap<&'static str, u64>> = RefCell::new(HashMap::new());
+}
+
+/// An `Unsupported` that records *reason* for `fallback_reasons`.
+fn miss(reason: &'static str) -> Unsupported {
+    MISS_REASON.with(|r| r.set(reason));
+    Unsupported
+}
+
+/// Count one fallback under the last recorded reason ("other" if none).
+fn record_fallback() {
+    FALLBACKS.fetch_add(1, Ordering::Relaxed);
+    let reason = MISS_REASON.with(|r| r.replace(""));
+    let reason = if reason.is_empty() { "other" } else { reason };
+    MISS_COUNTS.with(|m| *m.borrow_mut().entry(reason).or_insert(0) += 1);
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Len {
@@ -262,8 +284,11 @@ fn length(ctx: &Context<'_>, value: &Bound<'_, PyAny>) -> Load<Len> {
             _ => {}
         }
         // CSS math and container units go through the Python parser.
-        if lower.contains('(') || lower.contains("cq") {
-            return Err(Unsupported);
+        if lower.contains('(') {
+            return Err(miss("length:css-math"));
+        }
+        if lower.contains("cq") {
+            return Err(miss("length:container-unit"));
         }
         let parse = |s: &str| -> Load<f64> {
             let s = s.trim();
@@ -293,7 +318,7 @@ fn length(ctx: &Context<'_>, value: &Bound<'_, PyAny>) -> Load<Len> {
             .iter()
             .any(|u| lower.contains(u))
         {
-            return Err(Unsupported);
+            return Err(miss("length:viewport-unit"));
         }
         if let Some(rest) = lower.strip_suffix("px") {
             return Ok(Len::Px(parse(rest)?));
@@ -304,9 +329,9 @@ fn length(ctx: &Context<'_>, value: &Bound<'_, PyAny>) -> Load<Len> {
         if let Some(rest) = lower.strip_suffix("em") {
             return Ok(Len::Px(parse(rest)? * 16.0));
         }
-        return Err(Unsupported);
+        return Err(miss("length:other-unit"));
     }
-    Err(Unsupported)
+    Err(miss("length:type"))
 }
 
 fn optional_string(value: &Bound<'_, PyAny>) -> Load<Option<String>> {
@@ -338,27 +363,33 @@ fn edge_spec(ctx: &Context<'_>, style: &Bound<'_, PyAny>, prefix: &str) -> Load<
 fn parse_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<St> {
     for name in UNSUPPORTED_FIELDS {
         if !field(style, name)?.is_none() {
-            return Err(Unsupported);
+            return Err(miss(name));
         }
     }
     let display = optional_string(&field(style, "display")?)?;
     let display_none = match display.as_deref() {
         None | Some("flex") => false,
         Some("none") => true,
-        _ => return Err(Unsupported),
+        Some("grid" | "inline-grid") => return Err(miss("display:grid")),
+        Some("block" | "inline-block" | "inline") => return Err(miss("display:block")),
+        Some("contents") => return Err(miss("display:contents")),
+        _ => return Err(miss("display:other")),
     };
     match optional_string(&field(style, "position")?)?.as_deref() {
         None | Some("static") | Some("relative") => {}
-        _ => return Err(Unsupported),
+        Some("absolute") => return Err(miss("position:absolute")),
+        Some("fixed") => return Err(miss("position:fixed")),
+        Some("sticky") => return Err(miss("position:sticky")),
+        _ => return Err(miss("position:other")),
     }
     match optional_string(&field(style, "flexWrap")?)?.as_deref() {
         None | Some("nowrap") => {}
-        _ => return Err(Unsupported),
+        _ => return Err(miss("flexWrap")),
     }
     match optional_string(&field(style, "writingMode")?)?.as_deref() {
         None => {}
         Some(mode) if mode.trim().eq_ignore_ascii_case("horizontal-tb") => {}
-        _ => return Err(Unsupported),
+        _ => return Err(miss("writingMode")),
     }
     let dir = match optional_string(&field(style, "flexDirection")?)?.as_deref() {
         None | Some("column") => Dir::Column,
@@ -431,7 +462,9 @@ fn parse_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<St> {
         ],
         width: length(ctx, &field(style, "width")?)?,
         height: match length(ctx, &field(style, "height")?)? {
-            Len::MinContent | Len::MaxContent | Len::FitContent => return Err(Unsupported),
+            Len::MinContent | Len::MaxContent | Len::FitContent => {
+                return Err(miss("height:intrinsic"));
+            }
             other => other,
         },
         min_width: length(ctx, &field(style, "minWidth")?)?,
@@ -1510,7 +1543,7 @@ fn engine<'py>(
     };
     let mut styles = HashMap::new();
     if engine.load(root, &mut styles).is_err() {
-        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        record_fallback();
         return Ok(None);
     }
     NATIVE_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -1786,7 +1819,7 @@ fn layout_instances<'py>(
         }
     })();
     let Ok(root) = loaded else {
-        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        record_fallback();
         return Ok(None);
     };
     NATIVE_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -1841,11 +1874,18 @@ fn stats() -> (u64, u64) {
     )
 }
 
+/// Fallbacks to Python per reason (style field or value) since load.
+#[pyfunction]
+fn fallback_reasons() -> HashMap<&'static str, u64> {
+    MISS_COUNTS.with(|m| m.borrow().clone())
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(layout, m)?)?;
     m.add_function(wrap_pyfunction!(layout_subtree, m)?)?;
     m.add_function(wrap_pyfunction!(layout_instances, m)?)?;
     m.add_function(wrap_pyfunction!(stats, m)?)?;
+    m.add_function(wrap_pyfunction!(fallback_reasons, m)?)?;
     Ok(())
 }
