@@ -25,15 +25,18 @@ from collections.abc import Callable, Iterator
 from http import server as httpServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from ruo.element import Element
 from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
 from ruo.gestures import GestureDetector
 from ruo.layout import Size
+from ruo.net import localAddress
+from ruo.qr import terminalQr
 from ruo.runtime import Root
 from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
+from ruo_web.go import PairingStore
 
 __all__ = ["WebApp", "serve"]
 
@@ -820,7 +823,9 @@ def _fontFaceCss() -> str:
     return "\n  ".join(rules)
 
 
-def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
+def _makeHandler(
+    webApp: WebApp, pairing: PairingStore | None
+) -> type[httpServer.BaseHTTPRequestHandler]:
     class Handler(httpServer.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             pass  # keep the dev output clean
@@ -835,6 +840,20 @@ def _makeHandler(webApp: WebApp) -> type[httpServer.BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             path = urlparse(self.path).path
+            if path == "/go":
+                # Pairing: the QR code carries a one-time token; the app itself
+                # stays reachable for the browser preview.
+                if pairing is None:
+                    self.send_error(404)
+                    return
+                token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
+                if not pairing.redeem(token):
+                    self.send_error(401)
+                    return
+                self.send_response(302)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
             if path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -937,19 +956,21 @@ def serve(
     watch: str | Path | None = None,
     commands: bool = True,
     public: str | Path | None = None,
+    pairing: PairingStore | None = None,
 ) -> None:
     """Render *app* and serve it over HTTP until interrupted.
 
     With *watch*, the sources under that directory are polled and the app is
-    rebuilt (atomically) after every change.
+    rebuilt (atomically) after every change. With *pairing*, the ``/go``
+    endpoint accepts the one-time token of a Ruo Go client.
     """
     webApp = WebApp(app, styles, size)
     webApp.public = Path(public) if public is not None else None
     webApp.render()
-    httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp))
+    httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp, pairing))
     url = f"http://{host}:{httpd.server_address[1]}/"
     stop = threading.Event()
-    restoreKeys = _installCommands(webApp, httpd) if commands else (lambda: None)
+    restoreKeys = _installCommands(webApp, httpd, pairing) if commands else (lambda: None)
     if watch is not None:
         watcher = threading.Thread(
             target=_watch, args=(webApp, Path(watch), stop), name="ruo-web-watch", daemon=True
@@ -1069,12 +1090,31 @@ def _publicFile(public: Path | None, urlPath: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> Callable[[], None]:
-    """Expo-style keys for the web dev server: reload, help, quit."""
+def _installCommands(
+    webApp: WebApp, httpd: httpServer.ThreadingHTTPServer, pairing: PairingStore | None = None
+) -> Callable[[], None]:
+    """Expo-style keys for the web dev server: Ruo Go, reload, help, quit."""
     from ruo.devkeys import installKeyCommands
 
+    def webUrl() -> str:
+        return f"http://{localAddress()}:{httpd.server_address[1]}/"
+
+    def goBase() -> str:
+        return f"ruo://{localAddress()}:{httpd.server_address[1]}"
+
     def menu() -> None:
-        rows = [("r", "reload"), ("h", "show all commands"), ("q", "quit")]
+        rows = []
+        if pairing is not None:
+            rows += [
+                ("i", "show the Ruo Go QR code for iOS"),
+                ("a", "show the Ruo Go QR code for Android"),
+            ]
+        rows += [
+            ("w", "show the web URL"),
+            ("r", "reload"),
+            ("h", "show all commands"),
+            ("q", "quit"),
+        ]
         colors = sys.stderr.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
         lines = [""]
         for key, label in rows:
@@ -1082,6 +1122,17 @@ def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> C
             lines.append(f"  \u203a Press {shown} \u2502 {label}")
         lines.append("")
         print("\n".join(lines), file=sys.stderr, flush=True)
+
+    def banner() -> None:
+        """The QR code of the pairing address, then the command menu."""
+        if pairing is not None:
+            # The token only travels inside the QR code, never in the text:
+            # scanning it opens /go, which redeems the token once and
+            # redirects to the app.
+            print("", file=sys.stderr)
+            print(terminalQr(pairing.address(goBase() + "/go")), file=sys.stderr)
+            print(f"  Ruo Go   {goBase()}", file=sys.stderr, flush=True)
+        menu()
 
     def command(key: str) -> None:
         key = key.lower()
@@ -1092,13 +1143,17 @@ def _installCommands(webApp: WebApp, httpd: httpServer.ThreadingHTTPServer) -> C
                 print(f"[ruo] reloaded in {elapsed:.0f} ms", file=sys.stderr, flush=True)
             else:
                 print("[ruo] reload failed - showing the error", file=sys.stderr, flush=True)
+        elif key in ("i", "a"):
+            banner()
+        elif key == "w":
+            print(f"  web      {webUrl()}", file=sys.stderr, flush=True)
         elif key in ("h", "?"):
             menu()
         elif key == "q":
             httpd.shutdown()
 
     restore = installKeyCommands(command)
-    menu()
+    banner()
     return restore
 
 

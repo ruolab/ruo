@@ -5,15 +5,27 @@ that into the web URL of the running app and show it; the rendering happens in
 the browser engine (see :mod:`ruo_web.server`).
 
 The native shell (Android/iOS host) is not implemented yet: this module is the
-shared, testable part - address parsing and the client session.
+shared, testable part - address parsing, pairing and the client session.
 """
 
 from __future__ import annotations
 
+import hmac
+import secrets
+import threading
+import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 
-__all__ = ["RuoGoSession", "parseRuoUrl"]
+__all__ = [
+    "PAIRING_TTL",
+    "PairingStore",
+    "PairingToken",
+    "RuoGoSession",
+    "parseRuoUrl",
+    "tokenFromUrl",
+]
 
 
 def parseRuoUrl(url: str) -> str:
@@ -57,3 +69,92 @@ class RuoGoSession:
     def eventsUrl(self) -> str:
         """The live-update stream of the app."""
         return urllib.parse.urljoin(self.webUrl, "events")
+
+
+def tokenFromUrl(url: str) -> str | None:
+    """The pairing token of *url*, if it carries one.
+
+    >>> tokenFromUrl("ruo://machine:8000?token=abc")
+    'abc'
+    """
+    values = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("token")
+    return values[0] if values else None
+
+
+# A pairing token is short-lived: the QR code on screen is the only delivery.
+PAIRING_TTL = 600.0
+
+
+@dataclass(frozen=True)
+class PairingToken:
+    """A one-time pairing secret and when it stops being accepted."""
+
+    value: str
+    issuedAt: float
+    expiresAt: float
+
+    def expired(self, now: float) -> bool:
+        return now >= self.expiresAt
+
+    def __repr__(self) -> str:
+        # Never show the secret: it only travels inside the QR code.
+        return f"PairingToken(expiresAt={self.expiresAt!r})"
+
+
+class PairingStore:
+    """One live pairing token: single use, expiring after *ttl* seconds.
+
+    Thread-safe: the dev server redeems tokens from HTTP handlers while the
+    terminal may print a fresh QR at any time.
+    """
+
+    def __init__(
+        self, ttl: float = PAIRING_TTL, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.ttl = ttl
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._token: PairingToken | None = None
+
+    def issue(self) -> PairingToken:
+        """Replace the live token with a fresh one."""
+        with self._lock:
+            return self._issue()
+
+    def current(self) -> PairingToken:
+        """The live token, issuing one when none is valid."""
+        with self._lock:
+            token = self._token
+            if token is None or token.expired(self.clock()):
+                token = self._issue()
+            return token
+
+    def redeem(self, value: str | None) -> bool:
+        """Accept *value* once: False when unknown, reused or expired."""
+        if not value:
+            return False
+        with self._lock:
+            token = self._token
+            if token is None or token.expired(self.clock()):
+                return False
+            if not hmac.compare_digest(token.value, value):
+                return False
+            self._token = None
+            return True
+
+    def address(self, base: str) -> str:
+        """*base* (``ruo://machine:port``) with the live pairing token."""
+        token = self.current()
+        parts = urllib.parse.urlsplit(base)
+        query = [
+            (name, item)
+            for name, item in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+            if name != "token"
+        ]
+        query.append(("token", token.value))
+        return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+    def _issue(self) -> PairingToken:
+        now = self.clock()
+        self._token = PairingToken(secrets.token_urlsafe(16), now, now + self.ttl)
+        return self._token

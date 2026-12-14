@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -497,3 +498,89 @@ def test_pointer_moves_fire_enter_and_leave() -> None:
     webApp.handleEvent({**move, "id": first["id"], "path": [first["id"]]})
     webApp.handleEvent({**move, "id": second["id"], "path": [second["id"]]})
     assert seen == ["enter a", "leave a", "enter b"]
+
+
+def test_pairing_address_carries_a_single_use_token() -> None:
+    from ruo_web.go import PairingStore, tokenFromUrl
+
+    now = [0.0]
+    store = PairingStore(clock=lambda: now[0])
+    url = store.address("ruo://192.168.1.72:8000")
+
+    assert url.startswith("ruo://192.168.1.72:8000?token=")
+    token = tokenFromUrl(url)
+    assert token
+    assert store.redeem(token)
+    assert not store.redeem(token)
+
+
+def test_pairing_token_expires_after_ten_minutes() -> None:
+    from ruo_web.go import PairingStore, tokenFromUrl
+
+    now = [0.0]
+    store = PairingStore(clock=lambda: now[0])
+    first = tokenFromUrl(store.address("ruo://192.168.1.72:8000"))
+    now[0] = 601.0
+
+    assert not store.redeem(first)
+    second = tokenFromUrl(store.address("ruo://192.168.1.72:8000"))
+    assert second != first
+    assert store.redeem(second)
+
+
+def test_pairing_token_is_never_displayed() -> None:
+    from ruo_web.go import PairingStore
+
+    token = PairingStore().current()
+    assert token.value not in repr(token)
+    assert token.value not in str(token)
+
+
+def test_pairing_address_keeps_the_existing_query() -> None:
+    from ruo_web.go import PairingStore, tokenFromUrl
+
+    store = PairingStore()
+    url = store.address("ruo://192.168.1.72:8000/app?theme=dark")
+    assert "theme=dark" in url
+    assert url.startswith("ruo://192.168.1.72:8000/app?")
+    assert tokenFromUrl(url)
+
+
+def test_go_endpoint_redeems_a_pairing_token_once() -> None:
+    from ruo_web.go import PairingStore, tokenFromUrl
+
+    store = PairingStore()
+    url_holder: list[str] = []
+    thread = threading.Thread(
+        target=serve,
+        kwargs={
+            "app": View(children=[Text(children=["paired"])]),
+            "port": 0,
+            "commands": False,
+            "pairing": store,
+            "onReady": url_holder.append,
+        },
+        daemon=True,
+    )
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not url_holder and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert url_holder, "the server did not start"
+    url = url_holder[0]
+    token = tokenFromUrl(store.address("ruo://machine:1"))
+
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        urllib.request.urlopen(url + "go", timeout=2)
+    assert missing.value.code == 401
+
+    with pytest.raises(urllib.error.HTTPError) as wrong:
+        urllib.request.urlopen(url + "go?token=nope", timeout=2)
+    assert wrong.value.code == 401
+
+    with urllib.request.urlopen(url + f"go?token={token}", timeout=2) as response:
+        assert "EventSource" in response.read().decode()
+
+    with pytest.raises(urllib.error.HTTPError) as reused:
+        urllib.request.urlopen(url + f"go?token={token}", timeout=2)
+    assert reused.value.code == 401
