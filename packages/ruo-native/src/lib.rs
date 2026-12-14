@@ -14,7 +14,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyFloat, PyInt, PyString, PyTuple, PyWeakrefMethods, PyWeakrefReference,
+    PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyWeakrefMethods, PyWeakrefReference,
 };
 
 /// Parsed styles kept across calls, keyed by the Style object's address and
@@ -1574,6 +1574,264 @@ fn layout_subtree(
     Ok(Some(size))
 }
 
+/// Python classes and helpers the instance walk needs, in this order:
+/// (ComponentInstance, TextInstance, HostInstance, Style, emptyStyle(),
+///  textStyle(parent), fitContentStyle(style)).
+struct Walk<'py> {
+    component: Bound<'py, PyAny>,
+    text: Bound<'py, PyAny>,
+    host: Bound<'py, PyAny>,
+    style_class: Bound<'py, PyAny>,
+    empty_style: Bound<'py, PyAny>,
+    text_style: Bound<'py, PyAny>,
+    fit_content: Bound<'py, PyAny>,
+}
+
+impl<'py> Engine<'py> {
+    fn push_node(
+        &mut self,
+        object: Bound<'py, PyAny>,
+        style_object: Bound<'py, PyAny>,
+        text: Option<Bound<'py, PyAny>>,
+        children: Vec<usize>,
+    ) -> Load<usize> {
+        let style = cached_style(&self.ctx, &style_object)?;
+        self.nodes.push(Node {
+            object,
+            style_object,
+            style,
+            text,
+            children,
+            fresh: true,
+            frame: None,
+            origin: (0.0, 0.0),
+            constraints: None,
+            last_size: None,
+            loaded_frame: None,
+            loaded_origin: (0.0, 0.0),
+            loaded_constraints: None,
+            loaded_size: None,
+        });
+        Ok(self.nodes.len() - 1)
+    }
+
+    /// ``runtime._collect`` without building ``Box`` objects.
+    fn walk(
+        &mut self,
+        walk: &Walk<'py>,
+        item: &Bound<'py, PyAny>,
+        parent_style: &Bound<'py, PyAny>,
+        out: &mut Vec<usize>,
+    ) -> Load<()> {
+        let py = self.py;
+        let get = |name: &Bound<'py, PyString>| item.getattr(name).map_err(|_| Unsupported);
+        let class = item.get_type();
+        if class.is(&walk.component) {
+            let mounted: Vec<Bound<'py, PyAny>> = get(intern!(py, "mounted"))?
+                .extract()
+                .map_err(|_| Unsupported)?;
+            for child in &mounted {
+                self.walk(walk, child, parent_style, out)?;
+            }
+            return Ok(());
+        }
+        if class.is(&walk.text) {
+            let style = walk
+                .text_style
+                .call1((parent_style,))
+                .map_err(|_| Unsupported)?;
+            let node = get(intern!(py, "node"))?;
+            let text = get(intern!(py, "text"))?;
+            out.push(self.push_node(node, style, Some(text), Vec::new())?);
+            return Ok(());
+        }
+        if !class.is(&walk.host) {
+            return Err(Unsupported);
+        }
+        let kind: String = get(intern!(py, "kind"))?
+            .extract()
+            .map_err(|_| Unsupported)?;
+        if kind == "Image" {
+            return Err(Unsupported);
+        }
+        let props = get(intern!(py, "props"))?;
+        let raw = props
+            .call_method1(intern!(py, "get"), (intern!(py, "style"),))
+            .map_err(|_| Unsupported)?;
+        let mut style = if raw
+            .is_instance(&walk.style_class)
+            .map_err(|_| Unsupported)?
+        {
+            raw
+        } else {
+            walk.empty_style.clone()
+        };
+        if matches!(kind.as_str(), "Text" | "Button" | "Link")
+            && style
+                .getattr(intern!(py, "width"))
+                .map_err(|_| Unsupported)?
+                .is_none()
+        {
+            style = walk.fit_content.call1((&style,)).map_err(|_| Unsupported)?;
+        }
+        let mounted: Vec<Bound<'py, PyAny>> = get(intern!(py, "mounted"))?
+            .extract()
+            .map_err(|_| Unsupported)?;
+        let mut text = None;
+        let mut children = Vec::new();
+        let all_text = mounted.iter().all(|child| child.get_type().is(&walk.text));
+        if kind == "Text" && all_text {
+            let mut joined = String::new();
+            for child in &mounted {
+                let part: String = child
+                    .getattr(intern!(py, "text"))
+                    .and_then(|t| t.extract())
+                    .map_err(|_| Unsupported)?;
+                joined.push_str(&part);
+            }
+            text = Some(PyString::new(py, &joined).into_any());
+        } else {
+            for child in &mounted {
+                self.walk(walk, child, &style, &mut children)?;
+            }
+            if kind == "Input" {
+                let pick = |name: &Bound<'py, PyString>| -> Load<Option<Bound<'py, PyAny>>> {
+                    let value = props
+                        .call_method1(intern!(py, "get"), (name,))
+                        .map_err(|_| Unsupported)?;
+                    Ok(value.is_truthy().map_err(|_| Unsupported)?.then_some(value))
+                };
+                let value = match pick(intern!(py, "value"))? {
+                    Some(v) => Some(v),
+                    None => pick(intern!(py, "placeholder"))?,
+                };
+                let shown = match value {
+                    Some(v) => v.str().map_err(|_| Unsupported)?.into_any(),
+                    None => PyString::new(py, "").into_any(),
+                };
+                text = Some(shown);
+            }
+        }
+        let node = get(intern!(py, "node"))?;
+        out.push(self.push_node(node, style, text, children)?);
+        Ok(())
+    }
+}
+
+/// Changed host frames, the new sent map and the content size.
+type LaidOut<'py> = (Bound<'py, PyList>, Bound<'py, PyDict>, f64, f64);
+
+/// Lay out a mounted instance tree in one call: walk the instances like
+/// ``runtime._collect``, lay out under a synthetic root, then report only the
+/// host frames that changed since *sent* (``{id(node): (node, frame)}``).
+/// Returns ``(changed [(node, frame)], new sent, content width, content
+/// height)``, or None when the tree needs the Python path.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn layout_instances<'py>(
+    py: Python<'py>,
+    instance: &Bound<'py, PyAny>,
+    root_style: &Bound<'py, PyAny>,
+    adjust_top: &Bound<'py, PyAny>,
+    width: f64,
+    height: f64,
+    measure: &Bound<'py, PyAny>,
+    ctx: &Bound<'py, PyTuple>,
+    helpers: &Bound<'py, PyTuple>,
+    sent: &Bound<'py, PyDict>,
+) -> PyResult<Option<LaidOut<'py>>> {
+    if helpers.len() != 7 {
+        return Err(PyValueError::new_err("helpers must have 7 items"));
+    }
+    let walk = Walk {
+        component: helpers.get_item(0)?,
+        text: helpers.get_item(1)?,
+        host: helpers.get_item(2)?,
+        style_class: helpers.get_item(3)?,
+        empty_style: helpers.get_item(4)?,
+        text_style: helpers.get_item(5)?,
+        fit_content: helpers.get_item(6)?,
+    };
+    let mut engine = Engine {
+        py,
+        ctx: context(ctx)?,
+        measure: measure.clone(),
+        nodes: Vec::new(),
+        reuse_clean: false,
+        viewport: (width, height),
+        intrinsic: HashMap::new(),
+        min_content: HashMap::new(),
+    };
+    let mut tops = Vec::new();
+    let none = py.None().into_bound(py);
+    let loaded = (|| -> Load<usize> {
+        engine.walk(&walk, instance, &none, &mut tops)?;
+        if tops.len() == 1 {
+            let top = tops[0];
+            let adjusted = adjust_top
+                .call1((&engine.nodes[top].style_object,))
+                .map_err(|_| Unsupported)?;
+            engine.nodes[top].style = cached_style(&engine.ctx, &adjusted)?;
+            engine.nodes[top].style_object = adjusted;
+        }
+        {
+            // The synthetic root's style depends on the adjusted top style.
+            let top_style = if tops.len() == 1 {
+                engine.nodes[tops[0]].style_object.clone()
+            } else {
+                none.clone()
+            };
+            let style = root_style.call1((top_style,)).map_err(|_| Unsupported)?;
+            engine.push_node(none.clone(), style, None, tops.clone())
+        }
+    })();
+    let Ok(root) = loaded else {
+        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        return Ok(None);
+    };
+    NATIVE_CALLS.fetch_add(1, Ordering::Relaxed);
+    engine.place(root, 0.0, 0.0, None, None, width, height, true)?;
+
+    let changed = PyList::empty(py);
+    let next = PyDict::new(py);
+    let (mut content_w, mut content_h) = (0.0f64, 0.0f64);
+    for node in &engine.nodes {
+        let Some([x, y, w, h]) = node.frame else {
+            continue;
+        };
+        content_w = content_w.max(x + w);
+        content_h = content_h.max(y + h);
+        if node.object.is_none() {
+            continue;
+        }
+        let key = node.object.as_ptr() as usize;
+        let previous = sent.get_item(key)?;
+        let unchanged = match &previous {
+            Some(entry) => {
+                let entry = entry.cast::<PyTuple>()?;
+                let same_node = entry.get_item(0)?.is(&node.object);
+                let frame = entry.get_item(1)?;
+                let values: (f64, f64, f64, f64) = (
+                    frame.getattr(intern!(py, "x"))?.extract()?,
+                    frame.getattr(intern!(py, "y"))?.extract()?,
+                    frame.getattr(intern!(py, "width"))?.extract()?,
+                    frame.getattr(intern!(py, "height"))?.extract()?,
+                );
+                same_node && values == (x, y, w, h)
+            }
+            None => false,
+        };
+        if unchanged {
+            next.set_item(key, previous)?;
+        } else {
+            let frame = engine.ctx.frame.call1((x, y, w, h))?;
+            changed.append((&node.object, &frame))?;
+            next.set_item(key, (&node.object, frame))?;
+        }
+    }
+    Ok(Some((changed, next, content_w, content_h)))
+}
+
 /// (native calls, fallbacks to Python) since the module was loaded.
 #[pyfunction]
 fn stats() -> (u64, u64) {
@@ -1587,6 +1845,7 @@ fn stats() -> (u64, u64) {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(layout, m)?)?;
     m.add_function(wrap_pyfunction!(layout_subtree, m)?)?;
+    m.add_function(wrap_pyfunction!(layout_instances, m)?)?;
     m.add_function(wrap_pyfunction!(stats, m)?)?;
     Ok(())
 }

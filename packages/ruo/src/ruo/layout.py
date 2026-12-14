@@ -201,16 +201,22 @@ def _placeGrid(items: list[Box], columns: int, rows: int) -> list[tuple[Box, int
     return placements
 
 
-def _loadNative() -> tuple[Any, Any] | None:
+def _loadNative() -> tuple[Any, Any, Any] | None:
     """The Rust layout core, unless missing or disabled by ``RUO_LAYOUT=python``."""
     if os.environ.get("RUO_LAYOUT", "").strip().lower() == "python":
         return None
     try:
         from ruo_native import layout as nativeLayout
+        from ruo_native import layout_instances as nativeInstances
         from ruo_native import layout_subtree as nativeSubtree
     except ImportError:
         return None
-    return nativeLayout, nativeSubtree
+    return nativeLayout, nativeSubtree, nativeInstances
+
+
+def nativeInstanceLayout() -> Any | None:
+    """``ruo_native.layout_instances``, or None without the native core."""
+    return _native[2] if _native is not None else None
 
 
 def _nativeContext() -> tuple[Any, ...]:

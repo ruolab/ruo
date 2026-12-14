@@ -13,3 +13,14 @@ def layout_subtree(
     viewport: tuple[float, float] | None = None,
 ) -> tuple[float, float] | None: ...
 def stats() -> tuple[int, int]: ...
+def layout_instances(
+    instance: Any,
+    root_style: Callable[..., Any],
+    adjust_top: Callable[..., Any],
+    width: float,
+    height: float,
+    measure: Callable[..., Any],
+    ctx: tuple[Any, ...],
+    helpers: tuple[Any, ...],
+    sent: dict[int, tuple[Any, Any]],
+) -> tuple[list[tuple[Any, Any]], dict[int, tuple[Any, Any]], float, float] | None: ...

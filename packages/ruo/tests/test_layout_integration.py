@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -237,6 +238,9 @@ def test_incremental_layout_matches_a_fresh_layout(
         return original(box, measure, theme, **kwargs)
 
     monkeypatch.setattr(runtimeModule, "layoutSubtree", counting)
+    # Incremental relayout belongs to the Python path; the native path lays
+    # the whole tree out in one call.
+    monkeypatch.setattr(runtimeModule, "nativeInstanceLayout", lambda: None)
 
     def Card(label: str) -> Element:
         return View(style=Style(width=100, height=40), children=[Text(children=[label])])
@@ -534,3 +538,13 @@ def test_native_style_cache_never_reuses_a_dead_style() -> None:
         del page
         gc.collect()
     assert widths == [float(width) for width in range(1, 40)]
+
+
+def test_native_core_exports_every_entry_point() -> None:
+    native = pytest.importorskip("ruo_native")
+    from ruo import layout as layoutModule
+
+    for name in ("layout", "layout_subtree", "layout_instances", "stats"):
+        assert callable(getattr(native, name)), name
+    if os.environ.get("RUO_LAYOUT", "").strip().lower() != "python":
+        assert layoutModule.nativeInstanceLayout() is not None

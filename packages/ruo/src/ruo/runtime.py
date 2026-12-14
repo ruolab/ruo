@@ -31,7 +31,16 @@ from ruo.css import (
 from ruo.element import Component, Element, normalizeChildren
 from ruo.events import DispatchResult, Event, Listeners, dispatch, listenersFromProps
 from ruo.host import HostConfig
-from ruo.layout import Box, Frame, MeasureText, Size, layout, layoutSubtree
+from ruo.layout import (
+    Box,
+    Frame,
+    MeasureText,
+    Size,
+    _nativeContext,
+    layout,
+    layoutSubtree,
+    nativeInstanceLayout,
+)
 from ruo.motion import (
     AnimationControls,
     MotionValue,
@@ -1577,6 +1586,8 @@ class Root:
     def _applyLayout(self) -> None:
         if self._instance is None:
             return
+        if self._applyNativeLayout():
+            return
         boxes, nodes, boxCache = _collect(self._instance, self._boxByInstance, self.host)
         self._boxByInstance = boxCache
         # Like an HTML body, the root element has at least viewport dimensions
@@ -1670,6 +1681,64 @@ class Root:
         self._sentFrames = sentFrames
         self.contentSize = Size(contentWidth, contentHeight)
         self._animateLayoutChanges()
+
+    def _applyNativeLayout(self) -> bool:
+        """Walk, lay out and diff frames in one native call.
+
+        Hosts that animate layout changes need the per-instance boxes of the
+        Python path, so they keep it; so does any tree the native core does
+        not cover (it reports a miss and nothing has been touched).
+        """
+        native = nativeInstanceLayout()
+        if native is None or callable(getattr(self.host, "animateLayout", None)):
+            return False
+        width, height = self.size.width, self.size.height
+        chosen: list[Style] = []
+        tops: list[Style] = []
+
+        def rootStyle(top: Style | None) -> Style:
+            if top is not None:
+                tops.append(top)
+            style = Style(
+                width=width,
+                minWidth="100dvw",
+                minHeight="100dvh",
+                overflowX=top.overflowX if top is not None else "auto",
+                overflowY=top.overflowY if top is not None else "auto",
+            )
+            chosen.append(style)
+            return style
+
+        result = native(
+            self._instance,
+            rootStyle,
+            _rootElementStyle,
+            width,
+            height,
+            self._memoizedMeasure(),
+            _nativeContext(),
+            _nativeHelpers(),
+            self._sentFrames,
+        )
+        if result is None:
+            return False
+        changed, sent, contentWidth, contentHeight = result
+        setFrame = self.host.setFrame
+        for node, frame in changed:
+            setFrame(node, frame)
+        self._sentFrames = sent
+        self.contentSize = Size(contentWidth, contentHeight)
+        # The Python path rebuilds its boxes from scratch after a native run.
+        self._boxByInstance = {}
+        self._layoutSignature = None
+        # Frames live on the host nodes; this box only records the root
+        # styles, which backends and tests read (overflow, viewport minimums).
+        self._rootBox = (
+            Box(style=chosen[-1], children=[Box(style=tops[-1])] if tops else [])
+            if chosen
+            else None
+        )
+        return True
 
     def _animateLayoutChanges(self) -> None:
         """FLIP-animate hosts whose frame changed with ``layout`` / ``layoutId``."""
@@ -2020,6 +2089,40 @@ def _textStyle(parent: Style | None) -> Style:
 
 
 _fitContentCache: dict[int, tuple[Style, Style]] = {}
+
+
+_rootElementCache: dict[int, tuple[weakref.ref[Style], Style]] = {}
+
+
+def _rootElementStyle(base: Style) -> Style:
+    """The app's root element style: like an HTML body, at least the viewport
+    and scrolling on either axis unless the element says otherwise."""
+    hit = _rootElementCache.get(id(base))
+    if hit is not None and hit[0]() is base:
+        return hit[1]
+    result = replaceStyle(
+        base,
+        minWidth=base.minWidth or (None if base.width is not None else "100dvw"),
+        minHeight=base.minHeight or (None if base.height is not None else "100dvh"),
+        overflowX=base.overflowX if base.overflowX is not None else (base.overflow or "auto"),
+        overflowY=base.overflowY if base.overflowY is not None else (base.overflow or "auto"),
+    )
+    if len(_rootElementCache) >= 64:
+        _rootElementCache.clear()
+    _rootElementCache[id(base)] = (weakref.ref(base), result)
+    return result
+
+
+def _nativeHelpers() -> tuple[Any, ...]:
+    return (
+        ComponentInstance,
+        TextInstance,
+        HostInstance,
+        Style,
+        emptyStyle(),
+        _textStyle,
+        _fitContentStyle,
+    )
 
 
 def _fitContentStyle(style: Style) -> Style:
