@@ -21,6 +21,7 @@ from toga.style import Pack
 
 from ruo import DEFAULT_THEME, Element, Root, Style, Theme
 from ruo.layout import Frame, Size
+from ruo_toga.sync import mainThreadPost
 
 __all__ = ["TogaBackend", "run"]
 
@@ -633,6 +634,8 @@ def run(
             raise RuntimeError("the main window is not available")
         container = toga.Box(style=Pack(direction="column", flex=1))
         root = Root(backend, container, size=Size(*size))
+        # Timers, async components and springs come back on the UI thread.
+        root.post = mainThreadPost(app.loop)
 
         def current() -> Element:
             if isinstance(element, Element):
