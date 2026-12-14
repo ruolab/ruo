@@ -33,10 +33,9 @@ from ruo.gestures import GestureDetector
 from ruo.go import (
     PairingStore,
     androidDevices,
-    androidHint,
     iosDevices,
-    iosHint,
     launchAndroid,
+    launchHint,
     launchIos,
 )
 from ruo.layout import Size
@@ -1155,17 +1154,18 @@ def _installCommands(
             target = "android" if key == "a" else "ios"
             devices = androidDevices() if target == "android" else iosDevices()
             launch = launchAndroid if target == "android" else launchIos
-            hint = androidHint() if target == "android" else iosHint()
             names = ", ".join(device.name for device in devices) or "none found"
             print(f"  {target}: {names}", file=sys.stderr, flush=True)
             url = pairing.address(goBase() + "/go") if pairing is not None else ""
             first = next((device.target for device in devices if device.target), None)
-            if not url or not launch(url, first):
-                # No native client reachable: explain how to get one. The QR
-                # stays one key away (h) instead of flooding the terminal.
-                print(f"  {hint}", file=sys.stderr, flush=True)
-            else:
+            problem = launch(url, first) if url else "the dev server has no port"
+            if problem is None:
                 print(f"  opened Ruo Go on {target}", file=sys.stderr, flush=True)
+            else:
+                # The tool's own error, then the next step. The QR stays one
+                # key away (h) instead of flooding the terminal.
+                print(f"  {problem}", file=sys.stderr, flush=True)
+                print(f"  {launchHint(target, devices)}", file=sys.stderr, flush=True)
         elif key == "w":
             print(f"  web      {webUrl()}", file=sys.stderr, flush=True)
         elif key in ("h", "?"):

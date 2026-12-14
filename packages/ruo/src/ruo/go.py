@@ -30,6 +30,7 @@ __all__ = [
     "iosDevices",
     "iosHint",
     "launchAndroid",
+    "launchHint",
     "launchIos",
     "tokenFromUrl",
 ]
@@ -124,48 +125,58 @@ class PairingStore:
         return self._token
 
 
-def _runLauncher(command: list[str]) -> bool:
-    """Run a native launcher command, bounded: False when it cannot open."""
+def _runLauncher(command: list[str]) -> str | None:
+    """Run a native launcher command, bounded.
+
+    Returns ``None`` when it worked, else the tool's own error text (last
+    line of its output), so the menu can show why nothing opened.
+    """
     try:
-        result = subprocess.run(command, capture_output=True, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    if result.returncode == 0:
+        return None
+    details = (result.stderr or result.stdout or "").strip().splitlines()
+    return details[-1] if details else f"exit code {result.returncode}"
 
 
 # The bundle id of the iOS shell (packages/ruo-go/ios/xtool.yml).
 _IOS_BUNDLE_ID = "dev.ruo.go"
 
 
-def launchIos(url: str, device: str | None = None) -> bool:
+def launchIos(url: str, device: str | None = None) -> str | None:
     """Open *url* in the iOS client, when its tooling is available.
 
     On macOS, the Ruo Go shell registers the ``ruo`` URL scheme and
     ``simctl openurl`` hands the address to the simulator (*device*, default
     the booted one). On Linux, ``xtool launch`` starts the installed app on
     the connected iPhone with the address as a launch argument; building and
-    installing it is ``xtool dev``.
+    installing it is ``xtool dev``. Returns ``None`` on success, else why.
     """
     if sys.platform == "darwin":
         xcrun = shutil.which("xcrun")
         if xcrun is None:
-            return False
+            return "xcrun not found: install Xcode"
         return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
     xtool = shutil.which("xtool")
     if xtool is None:
-        return False
+        return "xtool not found"
     selected = ["--udid", device] if device else []
     return _runLauncher([xtool, "launch", *selected, _IOS_BUNDLE_ID, f"ruo-url={url}"])
 
 
-def launchAndroid(url: str, device: str | None = None) -> bool:
+def launchAndroid(url: str, device: str | None = None) -> str | None:
     """Open *url* on a connected Android device or emulator, when there is one.
 
-    *device* picks an adb serial, default the only connected one.
+    *device* picks an adb serial, default the only connected one. Returns
+    ``None`` on success, else why.
     """
     adb = shutil.which("adb")
     if adb is None:
-        return False
+        return "adb not found"
     selected = ["-s", device] if device else []
     return _runLauncher(
         [
@@ -180,6 +191,22 @@ def launchAndroid(url: str, device: str | None = None) -> bool:
             url,
         ]
     )
+
+
+def launchHint(target: str, devices: list[Device]) -> str:
+    """Why pressing i/a did not open the native client, and the next step."""
+    if target == "ios":
+        if devices and sys.platform == "darwin":
+            return "boot an iOS simulator (or open Simulator), then press i again"
+        if devices:
+            return (
+                "Ruo Go is not running on the iPhone: install it once with "
+                "`xtool dev` in packages/ruo-go/ios (`xtool auth login` for signing)"
+            )
+        return iosHint()
+    if devices:
+        return "Ruo Go Android is not installed on the device: install the APK, then press a again"
+    return androidHint()
 
 
 _XTOOL_URL = "https://github.com/xtool-org/xtool"

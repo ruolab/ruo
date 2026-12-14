@@ -55,8 +55,8 @@ def test_native_launchers_need_their_tools(monkeypatch: pytest.MonkeyPatch) -> N
     from ruo.go import launchAndroid, launchIos
 
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: None)
-    assert not launchIos("ruo://machine:8000/go")
-    assert not launchAndroid("ruo://machine:8000/go")
+    assert launchIos("ruo://machine:8000/go") is not None
+    assert launchAndroid("ruo://machine:8000/go") is not None
 
 
 def test_ios_launcher_opens_the_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,7 +74,7 @@ def test_ios_launcher_opens_the_simulator(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
-    assert launchIos("ruo://machine:8000/go?token=abc")
+    assert launchIos("ruo://machine:8000/go?token=abc") is None
     assert calls == [
         ["/usr/bin/xcrun", "simctl", "openurl", "booted", "ruo://machine:8000/go?token=abc"]
     ]
@@ -94,7 +94,7 @@ def test_android_launcher_opens_the_device(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
-    assert launchAndroid("ruo://machine:8000/go?token=abc")
+    assert launchAndroid("ruo://machine:8000/go?token=abc") is None
     assert calls == [
         [
             "/usr/bin/adb",
@@ -116,15 +116,16 @@ def test_native_launcher_reports_a_failed_command(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ruo.go.subprocess.run", lambda command, **kwargs: SimpleNamespace(returncode=1)
+        "ruo.go.subprocess.run",
+        lambda command, **kwargs: SimpleNamespace(returncode=1, stderr="", stdout=""),
     )
-    assert not launchAndroid("ruo://machine:8000/go")
+    assert launchAndroid("ruo://machine:8000/go") is not None
 
     def broken(command: list[str], **kwargs: object) -> SimpleNamespace:
         raise OSError("no adb server")
 
     monkeypatch.setattr("ruo.go.subprocess.run", broken)
-    assert not launchAndroid("ruo://machine:8000/go")
+    assert launchAndroid("ruo://machine:8000/go") is not None
 
 
 def test_ios_hint_points_to_xtool_installation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -250,7 +251,7 @@ def test_android_launcher_targets_the_chosen_device(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
-    assert launchAndroid("ruo://machine:8000/go", "emulator-5554")
+    assert launchAndroid("ruo://machine:8000/go", "emulator-5554") is None
     assert calls[0][:3] == ["/usr/bin/adb", "-s", "emulator-5554"]
 
 
@@ -270,7 +271,7 @@ def test_ios_launcher_uses_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
     url = "ruo://machine:8000/go?token=abc"
-    assert launchIos(url, "00008110-000944C11A62401E")
+    assert launchIos(url, "00008110-000944C11A62401E") is None
     assert calls == [
         [
             "/usr/local/bin/xtool",
@@ -281,3 +282,23 @@ def test_ios_launcher_uses_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> No
             f"ruo-url={url}",
         ]
     ]
+
+
+def test_launch_hint_names_the_next_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo.go import Device, launchHint
+
+    monkeypatch.setattr("ruo.go.sys.platform", "linux")
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: None)
+    assert "xtool" in launchHint("ios", [])
+    assert "platform-tools" in launchHint("android", [])
+
+    phone = [Device("Espoir LOEMBA [usb]: 00008110-000944C11A62401E", "00008110-000944C11A62401E")]
+    assert "xtool dev" in launchHint("ios", phone)
+    assert "APK" in launchHint("android", phone)
+
+
+def test_launch_hint_boots_a_simulator_on_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo.go import Device, launchHint
+
+    monkeypatch.setattr("ruo.go.sys.platform", "darwin")
+    assert "simulator" in launchHint("ios", [Device("iPhone 15 (Shutdown)", "AAAA-BBBB")])

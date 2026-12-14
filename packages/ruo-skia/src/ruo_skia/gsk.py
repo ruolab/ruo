@@ -41,10 +41,9 @@ from ruo.gestures import GestureDetector
 from ruo.go import (
     PairingStore,
     androidDevices,
-    androidHint,
     iosDevices,
-    iosHint,
     launchAndroid,
+    launchHint,
     launchIos,
 )
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
@@ -2755,18 +2754,19 @@ def run(
             target = "android" if key == "a" else "ios"
             state["target"] = target
             devices = androidDevices() if target == "android" else iosDevices()
-            hint = androidHint() if target == "android" else iosHint()
             launch = launchAndroid if target == "android" else launchIos
             names = ", ".join(device.name for device in devices) or "none found"
             log(f"{target}: {names}")
             first = next((device.target for device in devices if device.target), None)
             url = pairingUrl()
-            if url and launch(url, first):
+            problem = launch(url, first) if url else "the dev server has no port"
+            if problem is None:
                 log(f"opened Ruo Go on {target}")
             else:
-                # No native client reachable: explain how to get one. The QR
-                # stays one key away (h) instead of flooding the terminal.
-                log(hint)
+                # The tool's own error, then the next step. The QR stays one
+                # key away (h) instead of flooding the terminal.
+                log(f"{target}: {problem}")
+                log(launchHint(target, devices))
             return
         elif key == "q":
             state["quit"] = True
