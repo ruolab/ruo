@@ -62,6 +62,9 @@ def buildParser() -> argparse.ArgumentParser:
         default=None,
         help="rendering backend (default: ruoconfig.py, else headless)",
     )
+    startCommand.add_argument(
+        "--no-go", action="store_true", help="do not start the Ruo Go pairing endpoint"
+    )
 
     buildCommand = subcommands.add_parser("build", help="bundle the app for the desktop")
     buildCommand.add_argument("--out", default=None, help="output directory (default: dist/)")
@@ -165,5 +168,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             reload=not bool(args.no_reload),
             interval=args.interval,
             backend=args.backend,
+            go=not bool(args.no_go),
         )
     return 1

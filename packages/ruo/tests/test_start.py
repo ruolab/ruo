@@ -205,3 +205,68 @@ def test_stop_previous_instance_terminates_the_recorded_process(tmp_path: Path) 
     finally:
         if process.poll() is None:
             process.kill()
+
+
+def test_cli_start_parses_go_and_backend() -> None:
+    from ruo.cli import buildParser
+
+    args = buildParser().parse_args(["start", "--no-go", "--backend", "web"])
+    assert args.no_go is True
+    assert args.backend == "web"
+    assert buildParser().parse_args(["start"]).backend is None
+
+
+def test_cli_start_passes_the_go_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ruo.cli
+
+    calls: dict[str, Any] = {}
+
+    def fakeStart(root: Path, **kwargs: Any) -> int:
+        calls.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(ruo.cli, "start", fakeStart)
+    assert ruo.cli.main(["start", "--no-go"]) == 0
+    assert calls["go"] is False
+    assert calls["backend"] is None
+
+
+def test_web_without_go_stays_on_loopback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ruo_web.server
+
+    from ruo import View
+    from ruo.start import _runWeb
+
+    captured: dict[str, Any] = {}
+
+    def fakeServe(app: Any, **kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(ruo_web.server, "serve", fakeServe)
+    config = types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    assert _runWeb(tmp_path, config, go=False) == 0
+    assert captured["host"] == "127.0.0.1"
+    assert captured["pairing"] is None
+
+
+def test_web_with_go_serves_the_pairing_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ruo_web.server
+    from ruo_web.go import PairingStore
+
+    from ruo import View
+    from ruo.start import _runWeb
+
+    captured: dict[str, Any] = {}
+
+    def fakeServe(app: Any, **kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(ruo_web.server, "serve", fakeServe)
+    config = types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    assert _runWeb(tmp_path, config, go=True) == 0
+    assert captured["host"] == "0.0.0.0"
+    assert isinstance(captured["pairing"], PairingStore)

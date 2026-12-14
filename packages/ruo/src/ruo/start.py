@@ -16,6 +16,7 @@ from typing import Any
 
 from ruo import element
 from ruo.config import AppConfig, loadConfig
+from ruo.net import localAddress
 
 __all__ = [
     "changedFiles",
@@ -98,7 +99,7 @@ def _appElement(root: Path, config: AppConfig) -> Any:
     return el(RouterView, router=router)
 
 
-def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
+def _runGsk(root: Path, config: AppConfig, *, reload: bool = True, go: bool = True) -> int:
     try:
         from ruo_skia.gsk import run
     except ImportError:
@@ -129,6 +130,7 @@ def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
             else config.icon,
             # r / d re-read ruoconfig.py, so styles and title follow the file.
             reloadConfig=lambda: loadConfig(root),
+            go=go,
         )
     finally:
         _releaseInstanceFile(root)
@@ -172,8 +174,9 @@ def _releaseInstanceFile(root: Path) -> None:
         pass
 
 
-def _runWeb(root: Path, config: AppConfig) -> int:
+def _runWeb(root: Path, config: AppConfig, *, go: bool = True) -> int:
     try:
+        from ruo_web.go import PairingStore
         from ruo_web.server import serve
     except ImportError:
         print("ruo start: the web backend needs ruo-web", file=sys.stderr)
@@ -183,15 +186,24 @@ def _runWeb(root: Path, config: AppConfig) -> int:
         return 1
     _installHook(root)
     port = int(os.environ.get("PORT", "8000"))
+
+    def announce(url: str) -> None:
+        # The pairing QR code and its menu are printed by the server itself.
+        print(f"[ruo] web: {url.replace('0.0.0.0', localAddress())}", file=sys.stderr, flush=True)
+
     serve(
         # A callable so a reload re-scans and re-imports the routes.
         lambda: _appElement(root, config),
         styles=config.styles,
+        # Ruo Go needs the LAN address of this machine; without it the web
+        # preview stays on the loopback interface.
+        host="0.0.0.0" if go else "127.0.0.1",
         port=port,
         size=config.size,
         watch=root,
         public=root / "public",
-        onReady=lambda url: print(f"[ruo] web: {url}", file=sys.stderr, flush=True),
+        pairing=PairingStore() if go else None,
+        onReady=announce,
     )
     return 0
 
@@ -287,6 +299,7 @@ def start(
     reload: bool = True,
     interval: float | None = None,
     backend: str | None = None,
+    go: bool = True,
     out: Callable[[str], None] = print,
 ) -> int:
     """Run the app from ``ruoconfig.py``, reloading after every file change."""
@@ -304,9 +317,9 @@ def start(
     if interval is None:
         interval = config.interval
     if backend in {"gsk", "gtk", "window"}:
-        return _runGsk(root, config, reload=reload)
+        return _runGsk(root, config, reload=reload, go=go)
     if backend == "web":
-        return _runWeb(root, config)
+        return _runWeb(root, config, go=go)
     if backend == "toga":
         return _runToga(root)
     if not _appDirectory(root).is_dir():
