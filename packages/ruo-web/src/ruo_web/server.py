@@ -99,6 +99,8 @@ class WebApp:
         )
         # Static files served as-is ("public/" in a project), like Vite.
         self.public: Path | None = None
+        # The project tree Ruo Go's native runtime syncs (/source.zip).
+        self.sourceRoot: Path | None = None
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
         self.lock = threading.Lock()
         # Renders happen from HTTP handlers and the reload thread: serialize
@@ -899,9 +901,9 @@ def _makeHandler(
             if path == "/source.zip":
                 # Ruo Go's native runtime runs the project on the phone: it
                 # needs the sources, not the rendered DOM.
-                root = getattr(webApp, "sourceRoot", None)
+                root = webApp.sourceRoot
                 tag = _sourceTag(root) if root is not None else None
-                if tag is None:
+                if root is None or tag is None:
                     self.send_error(404)
                     return
                 # Ruo Go polls with If-None-Match to hot-reload on change.
@@ -1163,9 +1165,7 @@ def _sourceFiles(root: Path) -> Iterator[Path]:
     """The files Ruo Go syncs from *root*: no caches, environments or VCS."""
     for directory, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(
-            name
-            for name in dirnames
-            if name not in _SOURCE_SKIP and not name.endswith(".egg-info")
+            name for name in dirnames if name not in _SOURCE_SKIP and not name.endswith(".egg-info")
         )
         for name in sorted(filenames):
             if name.endswith((".pyc", ".pyo")):

@@ -488,7 +488,7 @@ def test_pointer_moves_fire_enter_and_leave() -> None:
     assert seen == ["enter a", "leave a", "enter b"]
 
 
-def test_go_endpoint_redeems_a_pairing_token_once() -> None:
+def test_go_endpoint_accepts_the_live_pairing_token() -> None:
     from ruo.pairing import PairingStore, tokenFromUrl
 
     store = PairingStore()
@@ -523,6 +523,6 @@ def test_go_endpoint_redeems_a_pairing_token_once() -> None:
     with urllib.request.urlopen(url + f"go?token={token}", timeout=2) as response:
         assert "EventSource" in response.read().decode()
 
-    with pytest.raises(urllib.error.HTTPError) as reused:
-        urllib.request.urlopen(url + f"go?token={token}", timeout=2)
-    assert reused.value.code == 401
+    # The live token stays reusable: scanning the same QR again works.
+    with urllib.request.urlopen(url + f"go?token={token}", timeout=2) as response:
+        assert response.status == 200
