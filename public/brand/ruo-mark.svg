@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <!-- The mark: a lowercase geometric "r"; its stem and shoulder enclose a
+       rounded square counter, a nod to a view frame. 24x24 grid. -->
+  <path d="M7.5 21V9.5A2.5 2.5 0 0 1 10 7h3a5.5 5.5 0 0 1 5.5 5.5V13" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
