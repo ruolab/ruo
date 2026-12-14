@@ -36,4 +36,5 @@ def _raw_button_png(label: str) -> bytes:
 
 
 def test_render_png_paints_raw_text_inside_button() -> None:
+    pytest.importorskip("cairo")
     assert _raw_button_png("Hi") != _raw_button_png("Hx")

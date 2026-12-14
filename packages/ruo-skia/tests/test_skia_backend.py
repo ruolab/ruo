@@ -529,6 +529,7 @@ def test_transform_matrix_round_trip() -> None:
 
 
 def test_hit_testing_follows_transforms() -> None:
+    pytest.importorskip("cairo")
     backend = SkiaBackend()
     root = backend.createInstance("View", {"style": Style(width=200, height=100)})
     child = backend.createInstance(
@@ -1187,6 +1188,7 @@ def test_render_svg_keeps_inline_svg_icons_vector() -> None:
 
 
 def test_mix_blend_mode_mapping() -> None:
+    pytest.importorskip("skia")
     import skia
 
     assert _skiaBlendMode("multiply") == skia.BlendMode.kMultiply
@@ -1328,6 +1330,8 @@ def _cornerShapeRender(shape: str) -> tuple[Any, Any, int, int]:
 
 
 def test_corner_shape_keywords_fill_distinct_areas() -> None:
+    pytest.importorskip("cairo")
+
     def cornerArea(shape: str) -> int:
         backend, rootNode, width, height = _cornerShapeRender(shape)
         pixels, pixelWidth, _pixelHeight = backend.renderPixels(rootNode, width, height)
@@ -1353,6 +1357,8 @@ def test_corner_shape_keywords_fill_distinct_areas() -> None:
 
 
 def test_corner_shape_changes_skia_png_output() -> None:
+    pytest.importorskip("skia")
+
     def png(shape: str) -> bytes:
         backend, rootNode, width, height = _cornerShapeRender(shape)
         return bytes(backend.renderPng(rootNode, width, height))
@@ -1399,15 +1405,18 @@ def _renderInput(
 
 
 def test_text_input_selection_changes_pixels() -> None:
+    pytest.importorskip("cairo")
     assert _renderInput(3, 3) != _renderInput(0, 3)
 
 
 def test_text_input_scrolls_to_keep_caret_visible() -> None:
+    pytest.importorskip("cairo")
     value = "a very long value that does not fit in the input"
     assert _renderInput(0, 0, value, width=80) != _renderInput(0, len(value), value, width=80)
 
 
 def test_text_input_index_at_cairo_coordinates() -> None:
+    pytest.importorskip("cairo")
     import cairo
 
     backend = SkiaBackend()
