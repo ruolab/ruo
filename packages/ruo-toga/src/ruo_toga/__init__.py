@@ -50,6 +50,8 @@ _TEXT_ALIGN = {
     "justify": "justify",
 }
 _EDGES = ("Top", "Right", "Bottom", "Left")
+_Edges = tuple[int, int, int, int]
+_NO_EDGES: _Edges = (0, 0, 0, 0)
 
 
 @dataclass
@@ -80,6 +82,11 @@ class TogaBackend:
         self._press: dict[int, Callable[[], None]] = {}
         self._gestures: dict[int, Any] = {}
         self._css: dict[int, tuple[str, Any]] = {}
+        # Pack has margins but no padding: a box's padding is added to its
+        # children's margins (see _placeChild). Edges are (top, right,
+        # bottom, left).
+        self._margins: dict[int, _Edges] = {}
+        self._paddings: dict[int, tuple[_Edges, bool]] = {}
 
     # -- tree ---------------------------------------------------------------
 
@@ -158,20 +165,36 @@ class TogaBackend:
             self._syncText(textBox)
             return
         if child in parent.children:
-            parent.remove(child)
+            self.removeChild(parent, child, forget=False)
+        siblings = parent.children
+        previous = siblings[-1] if siblings else None
         parent.add(child)
+        # Only the new last child and the former one change edges: O(1).
+        if previous is not None:
+            self._placeChild(parent, previous)
+        self._placeChild(parent, child)
 
-    def removeChild(self, parent: Any, child: Any) -> None:
+    def removeChild(self, parent: Any, child: Any, *, forget: bool = True) -> None:
         textBox = self._textBoxes.get(id(parent))
         if textBox is not None and isinstance(child, _TextNode):
             textBox.children.remove(child)
             self._syncText(textBox)
             return
-        self._textBoxes.pop(id(child), None)
-        self._press.pop(id(child), None)
-        self._gestures.pop(id(child), None)
-        self._css.pop(id(child), None)
+        if forget:
+            self._textBoxes.pop(id(child), None)
+            self._press.pop(id(child), None)
+            self._gestures.pop(id(child), None)
+            self._css.pop(id(child), None)
+            self._margins.pop(id(child), None)
+            self._paddings.pop(id(child), None)
+        siblings = parent.children
+        edge = bool(siblings) and (siblings[0] is child or siblings[-1] is child)
         parent.remove(child)
+        siblings = parent.children
+        if edge and siblings:
+            # The new first or last child takes the padding of that end.
+            self._placeChild(parent, siblings[0])
+            self._placeChild(parent, siblings[-1])
 
     def createText(self, text: str) -> _TextNode:
         return _TextNode(text, None)
@@ -239,18 +262,60 @@ class TogaBackend:
             elif isinstance(style.flex, str) and style.flex.strip().lower() == "auto":
                 flex = 1.0
         _setPack(pack, "flex", float(flex) if flex is not None else None)
-        for edge in _EDGES:
-            axis = "Horizontal" if edge in ("Left", "Right") else "Vertical"
-            for prop in ("margin", "padding"):
-                value = self._px(getattr(style, f"{prop}{edge}"))
-                if value is None:
-                    value = self._px(getattr(style, f"{prop}{axis}"))
-                if value is None:
-                    value = self._px(getattr(style, prop))
-                _setPack(pack, f"{prop}_{edge.lower()}", int(value) if value is not None else None)
+        margins = self._edges(style, "margin")
+        if self._margins.get(id(widget), _NO_EDGES) != margins:
+            self._margins[id(widget)] = margins
+            parent = getattr(widget, "parent", None)
+            if parent is not None:
+                self._placeChild(parent, widget)
+            else:
+                _setMargins(pack, margins)
+        padding = (self._edges(style, "padding"), pack.direction == "row")
+        if self._paddings.get(id(widget), (_NO_EDGES, False)) != padding:
+            self._paddings[id(widget)] = padding
+            for child in getattr(widget, "children", None) or ():
+                self._placeChild(widget, child)
         _setPack(pack, "display", "none" if style.display == "none" else "pack")
         self._applyNativeLayer(widget, style)
         self._applyCss(widget, style)
+
+    def _edges(self, style: Style, prop: str) -> _Edges:
+        values = []
+        for edge in _EDGES:
+            axis = "Horizontal" if edge in ("Left", "Right") else "Vertical"
+            value = self._px(getattr(style, f"{prop}{edge}"))
+            if value is None:
+                value = self._px(getattr(style, f"{prop}{axis}"))
+            if value is None:
+                value = self._px(getattr(style, prop))
+            values.append(max(int(value), 0) if value is not None else 0)
+        return (values[0], values[1], values[2], values[3])
+
+    def _placeChild(self, parent: Any, child: Any) -> None:
+        """Set *child*'s margins: its own plus *parent*'s padding.
+
+        Every child gets the cross-axis padding; the first and the last get
+        the main-axis start and end padding, so the box keeps its inset.
+        """
+        pack = getattr(child, "style", None)
+        if not isinstance(pack, Pack):
+            return
+        top, right, bottom, left = self._margins.get(id(child), _NO_EDGES)
+        padding, row = self._paddings.get(id(parent), (_NO_EDGES, False))
+        if padding != _NO_EDGES:
+            siblings = parent.children
+            first = bool(siblings) and siblings[0] is child
+            last = bool(siblings) and siblings[-1] is child
+            padTop, padRight, padBottom, padLeft = padding
+            if row:
+                top, bottom = top + padTop, bottom + padBottom
+                left += padLeft if first else 0
+                right += padRight if last else 0
+            else:
+                left, right = left + padLeft, right + padRight
+                top += padTop if first else 0
+                bottom += padBottom if last else 0
+        _setMargins(pack, (top, right, bottom, left))
 
     def _applyNativeLayer(self, widget: Any, style: Style) -> None:
         """What Toga's Pack cannot express, set on the UIKit view itself.
@@ -330,17 +395,7 @@ class TogaBackend:
             edgeColor = self._cssColor(edgeColorValue) or borderColor
             edgeStyle = edgeStyleValue or baseStyle
             rules.append(f"border-{edge.lower()}: {int(effectiveWidth)}px {edgeStyle} {edgeColor};")
-        for edge in _EDGES:
-            padding = self._px(getattr(style, f"padding{edge}"))
-            if padding is None:
-                if edge in ("Left", "Right"):
-                    padding = self._px(style.paddingHorizontal)
-                else:
-                    padding = self._px(style.paddingVertical)
-            if padding is None:
-                padding = self._px(style.padding)
-            if padding is not None:
-                rules.append(f"padding-{edge.lower()}: {int(padding)}px;")
+        # Padding is emulated with the children's margins (_placeChild).
         if style.opacity is not None:
             rules.append(f"opacity: {style.opacity};")
         bg = self._cssColor(style.backgroundColor)
@@ -468,6 +523,11 @@ class TogaBackend:
                 return True
 
             self._gestures[key] = native.connect("button-press-event", _gtk3_press)
+
+
+def _setMargins(pack: Pack, margins: _Edges) -> None:
+    for edge, value in zip(_EDGES, margins, strict=True):
+        _setPack(pack, f"margin_{edge.lower()}", value or None)
 
 
 def _setPack(pack: Pack, name: str, value: Any) -> None:

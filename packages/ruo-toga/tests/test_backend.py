@@ -207,3 +207,43 @@ def test_invalid_values_reset_instead_of_crashing() -> None:
     backend = TogaBackend()
     node = backend.createInstance("Text", {"style": Style(fontFamily="")})
     assert node.children[0].style.font_family == ["system"]
+
+
+def _margins(widget: object) -> tuple[int, int, int, int]:
+    pack = widget.style  # type: ignore[attr-defined]
+    return (pack.margin_top, pack.margin_right, pack.margin_bottom, pack.margin_left)
+
+
+def test_padding_becomes_the_children_margins() -> None:
+    backend = TogaBackend()
+    column = backend.createInstance("View", {"style": Style(padding=8, paddingTop=4)})
+    first = backend.createInstance("View", {"style": Style(margin=1)})
+    second = backend.createInstance("View", {"style": Style()})
+    backend.appendChild(column, first)
+    assert _margins(first) == (5, 9, 9, 9)  # alone: first and last
+    backend.appendChild(column, second)
+    assert _margins(first) == (5, 9, 1, 9)
+    assert _margins(second) == (0, 8, 8, 8)
+
+    backend.removeChild(column, second)
+    assert _margins(first) == (5, 9, 9, 9)
+
+    # A row puts the main-axis padding left and right.
+    backend.updateInstance(
+        column, {"style": Style(padding=8, paddingTop=4, flexDirection="row")}, {}
+    )
+    assert _margins(first) == (5, 9, 9, 9)
+    backend.appendChild(column, second)
+    assert _margins(first) == (5, 1, 9, 9)
+    assert _margins(second) == (4, 8, 8, 0)
+
+    # Padding removed: only the children's own margins are left.
+    backend.updateInstance(column, {"style": Style()}, {})
+    assert _margins(first) == (1, 1, 1, 1)
+    assert _margins(second) == (0, 0, 0, 0)
+
+
+def test_text_padding_insets_its_label() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("Text", {"style": Style(paddingHorizontal=6)})
+    assert _margins(node.children[0]) == (0, 6, 0, 6)
