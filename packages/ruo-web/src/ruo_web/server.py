@@ -1161,16 +1161,15 @@ def _installCommands(
             url = pairing.address(goBase() + "/go") if pairing is not None else ""
             first = next((device.target for device in devices if device.target), None)
             if not url or not launch(url, first):
-                # No native client reachable: explain how to get one, then
-                # show the QR code to scan.
+                # No native client reachable: explain how to get one. The QR
+                # stays one key away (h) instead of flooding the terminal.
                 print(f"  {hint}", file=sys.stderr, flush=True)
-                banner()
             else:
                 print(f"  opened Ruo Go on {target}", file=sys.stderr, flush=True)
         elif key == "w":
             print(f"  web      {webUrl()}", file=sys.stderr, flush=True)
         elif key in ("h", "?"):
-            menu()
+            banner()
         elif key == "q":
             httpd.shutdown()
 

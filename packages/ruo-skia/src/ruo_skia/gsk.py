@@ -2747,7 +2747,9 @@ def run(
         elif key == "w":
             openWeb()
             state["target"] = "web"
-            banner()
+            url = str(state.get("webUrl") or "")
+            if url:
+                urlLine("web", url)
             return
         elif key in ("a", "i"):
             target = "android" if key == "a" else "ios"
@@ -2762,10 +2764,9 @@ def run(
             if url and launch(url, first):
                 log(f"opened Ruo Go on {target}")
             else:
-                # No native client reachable: explain how to get one, then
-                # show the QR code to scan.
+                # No native client reachable: explain how to get one. The QR
+                # stays one key away (h) instead of flooding the terminal.
                 log(hint)
-                banner()
             return
         elif key == "q":
             state["quit"] = True
@@ -2776,7 +2777,6 @@ def run(
         elif key in ("h", "?"):
             banner()
             return
-        banner()
 
     def openWeb(host: str = "0.0.0.0", stateKey: str = "webUrl") -> None:
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
