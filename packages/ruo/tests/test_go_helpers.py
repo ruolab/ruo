@@ -278,9 +278,41 @@ def test_ios_launcher_explains_it_needs_macos(monkeypatch: pytest.MonkeyPatch) -
     from ruo.go import launchIos
 
     monkeypatch.setattr("ruo.go.sys.platform", "linux")
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: None)
     problem = launchIos("http://machine:8000/", "00008110-000944C11A62401E")
     assert problem is not None
     assert "macOS" in problem
+
+
+def test_ios_launcher_uses_xtool_without_a_simulator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from ruo.go import launchIos
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("ruo.go.sys.platform", "linux")
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: "/usr/local/bin/xtool")
+    monkeypatch.setattr("ruo.go.subprocess.run", run)
+
+    url = "http://192.168.1.72:8000/"
+    assert launchIos(url, "00008110-000944C11A62401E") is None
+    assert calls == [
+        [
+            "/usr/local/bin/xtool",
+            "launch",
+            "--udid",
+            "00008110-000944C11A62401E",
+            "dev.ruo.go",
+            f"ruo-url={url}",
+        ]
+    ]
 
 
 def test_launch_hint_names_the_next_step(monkeypatch: pytest.MonkeyPatch) -> None:

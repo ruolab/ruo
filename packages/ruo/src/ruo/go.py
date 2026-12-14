@@ -143,18 +143,27 @@ def _runLauncher(command: list[str]) -> str | None:
     return details[-1] if details else f"exit code {result.returncode}"
 
 
-def launchIos(url: str, device: str | None = None) -> str | None:
-    """Open *url* in the iOS Simulator, which only macOS provides.
+# The bundle id of the iOS shell (packages/ruo-go/ios/xtool.yml).
+_IOS_BUNDLE_ID = "dev.ruo.go"
 
-    *device* picks a simulator (udid), default the booted one. Returns
+
+def launchIos(url: str, device: str | None = None) -> str | None:
+    """Open *url* on the iOS target, when one is reachable.
+
+    With a macOS simulator, the project URL opens in its browser (*device*
+    picks one, default the booted). Otherwise the connected iPhone runs Ruo
+    Go: ``xtool launch`` starts it with *url* as its launch address. Returns
     ``None`` on success, else why.
     """
-    if sys.platform != "darwin":
-        return "the iOS Simulator needs macOS and Xcode"
-    xcrun = shutil.which("xcrun")
-    if xcrun is None:
-        return "xcrun not found: install Xcode"
-    return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
+    if sys.platform == "darwin":
+        xcrun = shutil.which("xcrun")
+        if xcrun is not None:
+            return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
+    xtool = shutil.which("xtool")
+    if xtool is None:
+        return "the iOS Simulator needs macOS and Xcode, and xtool is not installed"
+    selected = ["--udid", device] if device else []
+    return _runLauncher([xtool, "launch", *selected, _IOS_BUNDLE_ID, f"ruo-url={url}"])
 
 
 def launchAndroid(url: str, device: str | None = None) -> str | None:
@@ -185,9 +194,11 @@ def launchAndroid(url: str, device: str | None = None) -> str | None:
 def launchHint(target: str, devices: list[Device]) -> str:
     """Why pressing i/a did not open the target, and the next step."""
     if target == "ios":
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" and devices:
             return "boot an iOS simulator (or open Simulator), then press i again"
-        return "no iOS Simulator here: " + iosHint()
+        if devices:
+            return f"the app is not installed on the iPhone: {xtoolSetup()}"
+        return iosHint()
     if devices:
         return "the Android target did not answer: check `adb devices`"
     return androidHint()
