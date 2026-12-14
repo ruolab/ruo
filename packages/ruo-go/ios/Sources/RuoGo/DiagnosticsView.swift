@@ -38,8 +38,6 @@ struct DiagnosticsView: View {
                     DiagnosticCard(title: "Runtime") {
                         InfoRow(label: "Embedded Python", value: PythonRuntime.version)
                         Divider()
-                        InfoRow(label: "Renderer", value: "Toga, WebView fallback")
-                        Divider()
                         InfoRow(label: "Device", value: UIDevice.current.model)
                         Divider()
                         InfoRow(

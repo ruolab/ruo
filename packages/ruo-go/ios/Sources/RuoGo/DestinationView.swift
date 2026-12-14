@@ -173,22 +173,28 @@ struct DestinationView: View {
     @State private var reloadToken = 0
     @State private var showMenu = false
     @State private var nativeMessage: String?
+    @State private var nativeDone = false
     @AppStorage("ruo.shake") private var shakeMenu = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RuoWebView(
-                url: url,
-                reloadToken: reloadToken,
-                onShake: {
-                    if shakeMenu { showMenu = true }
-                },
-                loading: $loading,
-                error: $error
-            )
-            .ignoresSafeArea()
+            if nativeDone {
+                RuoWebView(
+                    url: url,
+                    reloadToken: reloadToken,
+                    onShake: {
+                        if shakeMenu { showMenu = true }
+                    },
+                    loading: $loading,
+                    error: $error
+                )
+                .ignoresSafeArea()
+                .transition(.opacity)
+            } else {
+                startingView
+            }
 
             if voiceOver || switchControl {
                 menuButton
@@ -205,7 +211,7 @@ struct DestinationView: View {
             }
         }
         .overlay(alignment: .top) {
-            if loading, error == nil {
+            if nativeDone, loading, error == nil {
                 ProgressView()
                     .progressViewStyle(.linear)
                     .tint(Design.blue)
@@ -221,36 +227,57 @@ struct DestinationView: View {
     }
 
     /// Syncs the project sources and runs them with the embedded Python.
-    /// On success the sheet closes and the Toga app takes over; on failure
-    /// the web view stays and the reason is shown.
+    /// The web view only appears when the native runtime cannot start; the
+    /// reason is then shown and sent to the dev server's log.
     private func startNativeRuntime() async {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let flag = documents.appendingPathComponent("ruo-native.running")
+        var failure: String?
         if FileManager.default.fileExists(atPath: flag.path) {
             try? FileManager.default.removeItem(at: flag)
-            nativeMessage = "Native runtime skipped after a crash."
-            return
-        }
-        guard let source = URL(string: "/source.zip", relativeTo: url),
+            failure = "The native runtime crashed last time: showing the web view."
+        } else if let source = URL(string: "/source.zip", relativeTo: url),
             let (data, response) = try? await URLSession.shared.data(from: source),
-            (response as? HTTPURLResponse)?.statusCode == 200
-        else {
-            nativeMessage = "Source sync unavailable: showing the web view."
-            return
-        }
-        let zip = documents.appendingPathComponent("ruo-source.zip")
-        guard (try? data.write(to: zip)) != nil else { return }
-        FileManager.default.createFile(atPath: flag.path, contents: nil)
-        let message = PythonRuntime.runProject(
-            zip: zip,
-            into: documents.appendingPathComponent("ruo-project")
-        )
-        try? FileManager.default.removeItem(at: flag)
-        if let message {
-            nativeMessage = message
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            (try? data.write(to: documents.appendingPathComponent("ruo-source.zip"))) != nil
+        {
+            FileManager.default.createFile(atPath: flag.path, contents: nil)
+            failure = PythonRuntime.runProject(
+                zip: documents.appendingPathComponent("ruo-source.zip"),
+                into: documents.appendingPathComponent("ruo-project")
+            )
+            try? FileManager.default.removeItem(at: flag)
         } else {
+            failure = "Source sync unavailable: is ruo start running?"
+        }
+        if let failure {
+            nativeMessage = failure
+            report("Native runtime failed for \(url.absoluteString):\n\(failure)")
+            withAnimation(.snappy) { nativeDone = true }
+        } else {
+            report("Native runtime started for \(url.absoluteString)")
             close()
         }
+    }
+
+    /// Sends a line to the dev server, which logs it in the project.
+    private func report(_ text: String) {
+        guard let endpoint = URL(string: "/native-log", relativeTo: url) else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = Data(text.utf8)
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    private var startingView: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Starting the native runtime…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.systemBackground.ignoresSafeArea())
     }
 
     private func nativeBanner(_ message: String) -> some View {
