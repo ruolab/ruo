@@ -90,11 +90,10 @@ enum PythonRuntime {
                 windows["previous"].makeKeyAndVisible()
 
             def startup(app, **kwargs):
-                window = app.main_window
                 container = toga.Box(style=Pack(direction="column", flex=1))
                 root = Root(backend, container, size=Size(390, 844))
                 root.render(element if isinstance(element, Element) else element())
-                window.content = container
+                return container
 
             app = toga.App(formal_name="Ruo", app_id="org.ruolab.ruo", startup=startup)
             app._impl.create()
