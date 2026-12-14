@@ -18,6 +18,7 @@ members = [
     "ruo",
     "ruo-go",
     "ruo-lang",
+    "ruo-native",
     "ruo-router",
     "ruo-skia",
     "ruo-tailwindcss",
@@ -1013,6 +1014,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "ruo", editable = "packages/ruo" }]
+
+[[package]]
+name = "ruo-native"
+version = "0.1.0"
+source = { editable = "packages/ruo-native" }
 
 [[package]]
 name = "ruo-router"
