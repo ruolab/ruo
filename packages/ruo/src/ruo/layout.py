@@ -7,6 +7,7 @@ platforms. Text is measured through a callback provided by the host.
 from __future__ import annotations
 
 import math
+import os
 import re
 import weakref
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ruo.style import (
+    AUTO,
     DEFAULT_THEME,
     FIT_CONTENT,
     MAX_CONTENT,
@@ -199,6 +201,28 @@ def _placeGrid(items: list[Box], columns: int, rows: int) -> list[tuple[Box, int
     return placements
 
 
+def _loadNative() -> tuple[Any, Any] | None:
+    """The Rust layout core, unless missing or disabled by ``RUO_LAYOUT=python``."""
+    if os.environ.get("RUO_LAYOUT", "").strip().lower() == "python":
+        return None
+    try:
+        from ruo_native import layout as nativeLayout
+        from ruo_native import layout_subtree as nativeSubtree
+    except ImportError:
+        return None
+    return nativeLayout, nativeSubtree
+
+
+def _nativeContext() -> tuple[Any, ...]:
+    return (Frame, Size, Constraints, Percent, AUTO, MIN_CONTENT, MAX_CONTENT, FIT_CONTENT)
+
+
+#: ``(layout, layout_subtree)`` of ``ruo_native``, or None. The native core
+#: covers the common flex subset and returns a miss for anything else, so the
+#: Python engine below stays the reference and the fallback.
+_native = _loadNative()
+
+
 def layout(
     root: Box,
     available: Size,
@@ -207,6 +231,10 @@ def layout(
     baseline: MeasureBaseline | None = None,
 ) -> None:
     """Lay out *root* and fill every ``frame``."""
+    if _native is not None and _native[0](
+        root, available.width, available.height, measure, _nativeContext()
+    ):
+        return
     engine = _Engine(measure, theme)
     engine.baseline = baseline
     engine.run(root, available)
@@ -233,6 +261,17 @@ def layoutSubtree(
     constraints = box.constraints
     if constraints is None:
         raise ValueError("box has never been laid out")
+    if _native is not None:
+        size = _native[1](
+            box,
+            measure,
+            _nativeContext(),
+            natural,
+            reuseClean,
+            (viewport.width, viewport.height) if viewport is not None else None,
+        )
+        if size is not None:
+            return Size(size[0], size[1])
     engine = _Engine(measure, theme)
     engine.reuseClean = reuseClean
     if viewport is not None:
