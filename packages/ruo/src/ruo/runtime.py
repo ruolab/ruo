@@ -212,6 +212,8 @@ class ComponentInstance:
     boundaryResetKeys: tuple[Any, ...] = ()
     alive: bool = True
     generation: int = 0
+    # True while rendering edited code after a hot reload: effects re-run.
+    refreshing: bool = False
 
     @property
     def parent(self) -> ComponentInstance | None:
@@ -509,7 +511,8 @@ def useEffect(
     if not isinstance(hook, _EffectHook):
         raise RuntimeError("hook order changed between renders")
     hook.effect = effect
-    changed = newDeps is None or hook.deps != newDeps
+    # Like Fast Refresh, an edited component re-runs its effects.
+    changed = newDeps is None or hook.deps != newDeps or instance.refreshing
     hook.deps = newDeps
     if changed:
         instance.root.pendingEffects.append((instance, hook))
@@ -3034,6 +3037,17 @@ def _componentId(componentType: Any) -> str:
     return f"{module}.{name}"
 
 
+def _codeChanged(old: Any, new: Any) -> bool:
+    """Whether a reloaded component's code differs from the mounted one.
+
+    Inline closures re-created on each render share their code object, so
+    only an edit (a hot reload) counts as a change.
+    """
+    oldCode = getattr(getattr(old, "fn", old), "__code__", None)
+    newCode = getattr(getattr(new, "fn", new), "__code__", None)
+    return oldCode is not None and newCode is not None and oldCode != newCode
+
+
 def _sameComponent(old: Any, new: Any) -> bool:
     """Match components across module reloads by their stable identity."""
     return old is new or _componentId(old) == _componentId(new)
@@ -3164,12 +3178,19 @@ def _reconcile(
             and instance.key == key
             and _sameComponent(instance.component, element.type)
         ):
+            refreshing = instance.component is not element.type and _codeChanged(
+                instance.component, element.type
+            )
             instance.component = element.type
             instance.props = element.props
             instance.children = element.children
             instance.parent = _currentOwner
             instance.matchNode = matchNode
-            _renderComponent(instance, _contextStack)
+            instance.refreshing = refreshing
+            try:
+                _renderComponent(instance, _contextStack)
+            finally:
+                instance.refreshing = False
             return instance
         if instance is not None:
             _unmount(instance, root)
