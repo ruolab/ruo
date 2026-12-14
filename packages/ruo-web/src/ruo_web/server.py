@@ -23,8 +23,10 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from collections.abc import Callable, Iterator
 from http import server as httpServer
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -887,6 +889,20 @@ def _makeHandler(
             if path == "/manifest.webmanifest":
                 self._json(_manifest(webApp.public))
                 return
+            if path == "/source.zip":
+                # Ruo Go's native runtime runs the project on the phone: it
+                # needs the sources, not the rendered DOM.
+                root = getattr(webApp, "sourceRoot", None)
+                source = _sourceZip(root) if root is not None else None
+                if source is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(source)))
+                self.end_headers()
+                self.wfile.write(source)
+                return
             if path == "/sw.js":
                 data = _SERVICE_WORKER.encode("utf-8")
                 self.send_response(200)
@@ -970,6 +986,8 @@ def serve(
     """
     webApp = WebApp(app, styles, size)
     webApp.public = Path(public) if public is not None else None
+    # Ruo Go's native runtime syncs the project from here (/source.zip).
+    webApp.sourceRoot = Path(watch) if watch is not None else None
     webApp.render()
     httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp, pairing))
     url = f"http://{host}:{httpd.server_address[1]}/"
@@ -1079,6 +1097,57 @@ self.addEventListener("fetch", (event) => {
   );
 });
 """
+
+
+#: What Ruo Go never needs from a project: caches, environments, VCS data.
+_SOURCE_SKIP = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+    "tmp",
+    ".ruo",
+    "dist",
+    "build",
+    ".build",
+}
+#: A dev project's sources are small; anything bigger is not a source tree.
+_SOURCE_LIMIT = 64 * 1024 * 1024
+
+
+def _sourceZip(root: Path) -> bytes | None:
+    """The project sources as a zip, for Ruo Go's native runtime.
+
+    Skips caches, virtualenvs and VCS metadata; None when the tree is too big.
+    """
+    if not root.is_dir():
+        return None
+    buffer = BytesIO()
+    total = 0
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for directory, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if name not in _SOURCE_SKIP and not name.endswith(".egg-info")
+            )
+            for name in sorted(filenames):
+                if name.endswith((".pyc", ".pyo")):
+                    continue
+                path = Path(directory) / name
+                if not path.is_file():
+                    continue
+                total += path.stat().st_size
+                if total > _SOURCE_LIMIT:
+                    return None
+                archive.write(path, path.relative_to(root))
+    return buffer.getvalue()
 
 
 def _mimeType(path: Path) -> str:
