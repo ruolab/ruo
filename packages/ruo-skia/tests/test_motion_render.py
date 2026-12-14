@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-import skia
 
 from ruo import Style
 from ruo.css import Keyframe, Keyframes
@@ -18,6 +17,8 @@ from ruo_skia import (
     _rrectFor,
     _transformMatrix,
 )
+
+skia = pytest.importorskip("skia")
 
 
 def fadeKeyframes(name: str = "fade") -> Keyframes:
