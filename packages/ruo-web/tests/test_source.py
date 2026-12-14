@@ -34,3 +34,11 @@ def test_source_zip_refuses_a_huge_tree(tmp_path: Path, monkeypatch: object) -> 
 
 def test_source_zip_missing_root(tmp_path: Path) -> None:
     assert server._sourceZip(tmp_path / "missing") is None
+
+
+def test_native_log_appends_to_the_project(tmp_path: Path) -> None:
+    log = server._appendNativeLog(tmp_path, b"first")
+    server._appendNativeLog(tmp_path, b"second")
+
+    assert log == tmp_path / ".ruo" / "native.log"
+    assert log.read_text() == "first\nsecond\n"

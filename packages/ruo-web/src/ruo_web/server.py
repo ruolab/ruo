@@ -948,6 +948,16 @@ def _makeHandler(
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) or b"{}"
+            if path == "/native-log":
+                # Ruo Go posts its native runtime errors here: the phone has
+                # no console, the dev machine has a file.
+                root = getattr(webApp, "sourceRoot", None)
+                if root is None:
+                    self._json({"error": "not found"}, 404)
+                    return
+                _appendNativeLog(root, raw)
+                self._json({"ok": True})
+                return
             if path != "/event":
                 self._json({"error": "not found"}, 404)
                 return
@@ -1148,6 +1158,15 @@ def _sourceZip(root: Path) -> bytes | None:
                     return None
                 archive.write(path, path.relative_to(root))
     return buffer.getvalue()
+
+
+def _appendNativeLog(root: Path, raw: bytes) -> Path:
+    """Append Ruo Go's native runtime report to the project's log."""
+    log = root / ".ruo" / "native.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("ab") as file:
+        file.write(raw[:1_000_000] + b"\n")
+    return log
 
 
 def _mimeType(path: Path) -> str:
