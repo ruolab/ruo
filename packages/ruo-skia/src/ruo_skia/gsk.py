@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ruo import Element, Root, Style, StyleSheet, View, mergeStyles
+from ruo.devices import Device, androidDevices, iosDevices, launchHint, launchTarget
 from ruo.devkeys import installKeyCommands as _installKeyCommands
 from ruo.events import (
     ClipboardEvent,
@@ -38,17 +39,10 @@ from ruo.events import (
     hoverEvents,
 )
 from ruo.gestures import GestureDetector
-from ruo.go import (
-    Device,
-    PairingStore,
-    androidDevices,
-    iosDevices,
-    launchHint,
-    launchTarget,
-)
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.net import localAddress as _lanAddress
+from ruo.pairing import PairingStore
 from ruo.qr import terminalQr
 from ruo.source import readSourceBytes
 from ruo.term import printError

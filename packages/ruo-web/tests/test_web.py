@@ -489,7 +489,7 @@ def test_pointer_moves_fire_enter_and_leave() -> None:
 
 
 def test_go_endpoint_redeems_a_pairing_token_once() -> None:
-    from ruo.go import PairingStore, tokenFromUrl
+    from ruo.pairing import PairingStore, tokenFromUrl
 
     store = PairingStore()
     url_holder: list[str] = []

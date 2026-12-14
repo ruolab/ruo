@@ -28,19 +28,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from ruo.devices import Device, androidDevices, iosDevices, launchHint, launchTarget
 from ruo.element import Element
 from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
 from ruo.gestures import GestureDetector
-from ruo.go import (
-    Device,
-    PairingStore,
-    androidDevices,
-    iosDevices,
-    launchHint,
-    launchTarget,
-)
 from ruo.layout import Size
 from ruo.net import localAddress
+from ruo.pairing import PairingStore
 from ruo.qr import terminalQr
 from ruo.runtime import Root
 from ruo.style import StyleSheet

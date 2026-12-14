@@ -17,8 +17,8 @@ from typing import Any
 
 from ruo import element
 from ruo.config import AppConfig, loadConfig
-from ruo.go import PairingStore
 from ruo.net import localAddress
+from ruo.pairing import PairingStore
 
 __all__ = [
     "changedFiles",

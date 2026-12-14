@@ -257,7 +257,7 @@ def test_web_with_go_serves_the_pairing_endpoint(
     import ruo_web.server
 
     from ruo import View
-    from ruo.go import PairingStore
+    from ruo.pairing import PairingStore
     from ruo.start import _runWeb
 
     captured: dict[str, Any] = {}

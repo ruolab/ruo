@@ -4,7 +4,7 @@ The tool-independent part of the client: address parsing, the session and the
 contract a native shell (Android/iOS) implements. The PWA served by
 ``ruo-web`` is the shell that runs today; the native host embeds Python and a
 web view (see README). The dev-server side (pairing, launchers, devices) is
-``ruo.go``.
+``ruo.pairing``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ruo.go import tokenFromUrl
+from ruo.pairing import tokenFromUrl
 
 __all__ = [
     "MobileHost",
