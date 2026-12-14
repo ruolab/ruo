@@ -5,6 +5,7 @@
 //! Any style the port does not cover makes the call return `None`, and the
 //! caller runs the Python engine instead, so results never diverge silently.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,44 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyTuple};
+use pyo3::types::{
+    PyBool, PyFloat, PyInt, PyString, PyTuple, PyWeakrefMethods, PyWeakrefReference,
+};
+
+/// Parsed styles kept across calls, keyed by the Style object's address and
+/// validated by a weak reference: styles are immutable, so a live object
+/// never needs parsing twice, and the cache never keeps one alive.
+type StyleCache = HashMap<usize, (Py<PyWeakrefReference>, Rc<St>)>;
+const STYLE_CACHE_LIMIT: usize = 1 << 15;
+
+thread_local! {
+    static STYLE_CACHE: RefCell<StyleCache> = RefCell::new(HashMap::new());
+}
+
+fn cached_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<Rc<St>> {
+    let key = style.as_ptr() as usize;
+    let py = style.py();
+    let hit = STYLE_CACHE.with(|cache| {
+        cache.borrow().get(&key).and_then(|(weak, parsed)| {
+            let alive = weak.bind(py).upgrade()?;
+            alive.is(style).then(|| parsed.clone())
+        })
+    });
+    if let Some(parsed) = hit {
+        return Ok(parsed);
+    }
+    let parsed = Rc::new(parse_style(ctx, style)?);
+    if let Ok(weak) = PyWeakrefReference::new(style) {
+        STYLE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= STYLE_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(key, (weak.unbind(), parsed.clone()));
+        });
+    }
+    Ok(parsed)
+}
 
 static NATIVE_CALLS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: AtomicU64 = AtomicU64::new(0);
@@ -495,7 +533,7 @@ impl<'py> Engine<'py> {
         let style = match styles.get(&key) {
             Some(found) => found.clone(),
             None => {
-                let parsed = Rc::new(parse_style(&self.ctx, &style_object)?);
+                let parsed = cached_style(&self.ctx, &style_object)?;
                 styles.insert(key, parsed.clone());
                 parsed
             }

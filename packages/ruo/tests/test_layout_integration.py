@@ -516,3 +516,21 @@ def test_incremental_layout_moves_unchanged_siblings() -> None:
     assert square.frame is not None and square.frame.y == 20
     root.render(tree(50))
     assert square.frame is not None and (square.frame.y, square.frame.height) == (50, 10)
+
+
+def test_native_style_cache_never_reuses_a_dead_style() -> None:
+    import gc
+
+    backend = HeadlessBackend()
+    widths = []
+    for width in range(1, 40):
+        # Each style dies before the next one is built, so CPython often hands
+        # the next Style the same address: the cache must notice.
+        page = Box(style=Style(width=200), children=[Box(style=Style(width=width, height=5))])
+        layout(page, Size(200, 100), backend.measureText)
+        frame = page.children[0].frame
+        assert frame is not None
+        widths.append(frame.width)
+        del page
+        gc.collect()
+    assert widths == [float(width) for width in range(1, 40)]
