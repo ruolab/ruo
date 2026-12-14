@@ -19,8 +19,11 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import Any
 
-__all__ = ["SourceSync", "mainThreadPost"]
+from ruo import Element
+
+__all__ = ["SourceSync", "mainThreadPost", "projectApp"]
 
 # Same cap as the server's export: a bigger answer is not a project.
 _ARCHIVE_LIMIT = 64 * 1024 * 1024
@@ -38,11 +41,76 @@ def mainThreadPost(loop: object) -> Post:
     """
     callSoon = getattr(loop, "call_soon_threadsafe")  # noqa: B009
     callLater = getattr(loop, "call_later")  # noqa: B009
+    wake = _runLoopWake(loop)
 
     def post(callback: Callable[[], None]) -> None:
         callSoon(callLater, _FRAME, callback)
+        if wake is not None:
+            wake()
 
     return post
+
+
+def _runLoopWake(loop: object) -> Callable[[], None] | None:
+    """Wake rubicon's CFRunLoop (iOS, macOS) after a cross-thread post.
+
+    Its call_soon_threadsafe adds a CF timer from the calling thread; the
+    explicit wake-up makes the sleeping main run loop see it right away.
+    """
+    cfloop = getattr(loop, "_cfrunloop", None)
+    if cfloop is None:
+        return None
+    try:
+        from ctypes import c_void_p
+
+        from rubicon.objc import eventloop  # type: ignore[import-not-found]
+
+        libcf = eventloop.libcf
+        libcf.CFRunLoopWakeUp.argtypes = [c_void_p]
+        libcf.CFRunLoopWakeUp.restype = None
+    except Exception:
+        return None
+    return lambda: libcf.CFRunLoopWakeUp(cfloop)
+
+
+def projectApp(project: Path) -> Callable[[], Element]:
+    """The project's root element, rebuilt on each call (after a reload).
+
+    ``main.py`` or ``app.py`` exporting ``app`` (an element or a function
+    returning one), else file routes under ``src/app`` or ``app``. The
+    router is created once: the current route survives a hot reload.
+    """
+    for name in ("main", "app"):
+        if (project / f"{name}.py").is_file():
+            return functools.partial(_entryApp, name)
+
+    from ruo.element import el
+    from ruo_router import Router, RouterView, scanApp
+
+    appdir = project / "src" / "app"
+    if not appdir.is_dir():
+        appdir = project / "app"
+    if not appdir.is_dir():
+        raise RuntimeError("no entry: main.py/app.py with app, or app/ routes")
+    scanned = scanApp(appdir)
+    router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
+
+    def routes() -> Element:
+        scanned = scanApp(appdir)
+        router.routes = scanned.routes
+        router.notFound = scanned.notfound
+        router.errors = scanned.errors
+        return el(RouterView, router=router)
+
+    return routes
+
+
+def _entryApp(entry: str) -> Element:
+    module = importlib.import_module(entry)
+    value: Any = getattr(module, "app", None)
+    if value is None:
+        raise RuntimeError(f"{entry}.py has no app")
+    return value if isinstance(value, Element) else value()
 
 
 class SourceSync:
@@ -149,11 +217,15 @@ class SourceSync:
         self._thread = threading.Thread(target=loop, name="ruo-go-sync", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Stop polling (idempotent); a pending reload is dropped."""
+    def stop(self, *, wait: bool = False) -> None:
+        """Stop polling (idempotent); a pending reload is dropped.
+
+        Does not block by default: the UI thread calls it, and the poller
+        notices within one request timeout.
+        """
         self._stop.set()
         thread, self._thread = self._thread, None
-        if thread is not None and thread is not threading.current_thread():
+        if wait and thread is not None and thread is not threading.current_thread():
             thread.join(timeout=self.timeout + 1)
 
     def _report(self, report: Callable[[str], None], message: str) -> None:

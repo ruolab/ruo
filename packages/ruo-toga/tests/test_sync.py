@@ -110,7 +110,7 @@ def test_start_reloads_on_the_ui_thread_and_reports_once(
             time.sleep(0.01)
         posted.pop()()
     finally:
-        sync.stop()
+        sync.stop(wait=True)
     assert reloads == ["MainThread", "MainThread"]
     # The same failing edit is reported once, not every poll.
     assert len(reports) == 1 and "bad edit" in reports[0]
@@ -158,3 +158,64 @@ def test_large_archive_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     )
     with pytest.raises(ValueError):
         SourceSync("http://x/source.zip", tmp_path).fetch()
+
+
+def test_hot_reload_updates_the_screen_and_keeps_state(
+    served: tuple[str, Path], tmp_path: Path
+) -> None:
+    from ruo import Root
+    from ruo.layout import Size
+    from ruo_test import HeadlessBackend
+    from ruo_toga.sync import projectApp
+
+    url, source = served
+    (source / "screen.py").unlink()
+    (source / "app").mkdir()
+    screen = """
+from ruo import Text, View, useEffect, useState
+import probe
+
+def Home(params):
+    count, setCount = useState(0)
+    probe.setCount = setCount
+    useEffect(lambda: probe.runs.append("{label}"), [])
+    return View(children=[Text(children=["{label} " + str(count)])])
+"""
+    (source / "app" / "index.py").write_text(screen.replace("{label}", "before"))
+    probe = type(sys)("probe")
+    probe.runs = []  # type: ignore[attr-defined]
+    sys.modules["probe"] = probe
+    phone = tmp_path / "phone"
+    sync = SourceSync(url, phone)
+    sync.apply(sync.fetch() or b"")
+    sys.path.insert(0, str(phone))
+    try:
+        build = projectApp(phone)
+        backend = HeadlessBackend()
+        container = backend.createRoot()
+        root = Root(backend, container, size=Size(390, 844))
+        root.render(build())
+        probe.setCount(5)  # type: ignore[attr-defined]
+        assert "before 5" in _texts(container)
+
+        (source / "app" / "index.py").write_text(screen.replace("{label}", "after"))
+        sync.apply(sync.fetch() or b"")
+        root.render(build())
+
+        assert "after 5" in _texts(container)  # new code, same state
+        # Like Fast Refresh: the edited component re-runs its effects.
+        assert probe.runs == ["before", "after"]  # type: ignore[attr-defined]
+    finally:
+        sys.path.remove(str(phone))
+        sys.modules.pop("probe", None)
+        for name in [name for name in sys.modules if name.startswith("app")]:
+            module = sys.modules[name]
+            if str(phone) in str(getattr(module, "__file__", "")):
+                del sys.modules[name]
+
+
+def _texts(node: object) -> str:
+    text = getattr(node, "text", None)
+    if isinstance(text, str):
+        return text
+    return " ".join(_texts(child) for child in getattr(node, "children", []))
