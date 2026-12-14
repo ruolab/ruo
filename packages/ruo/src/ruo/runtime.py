@@ -2207,6 +2207,48 @@ def _cssSeconds(value: Any) -> float | None:
     return max(seconds / 1000 if match.group(2) == "ms" else seconds, 0.01)
 
 
+_PSEUDO_PROPS = frozenset(
+    (
+        "hover",
+        "active",
+        "focus",
+        "focus-visible",
+        "focus-within",
+        "checked",
+        "disabled",
+        "required",
+        "read-only",
+        "valid",
+        "invalid",
+        "placeholder-shown",
+    )
+)
+_MATCH_NODE_DEFAULTS = {
+    item.name: item.default
+    for item in dataclasses.fields(MatchNode)
+    if item.default is not dataclasses.MISSING
+}
+_MATCH_NODE_FACTORIES = {
+    item.name: item.default_factory
+    for item in dataclasses.fields(MatchNode)
+    if item.default_factory is not dataclasses.MISSING
+}
+
+
+def _newMatchNode(**values: Any) -> MatchNode:
+    """``MatchNode(**values)`` without the frozen dataclass's per-field
+    ``object.__setattr__``: match nodes are built for every host on every
+    render."""
+    node = object.__new__(MatchNode)
+    state = node.__dict__
+    state.update(_MATCH_NODE_DEFAULTS)
+    for name, factory in _MATCH_NODE_FACTORIES.items():
+        if name not in values:
+            state[name] = factory()
+    state.update(values)
+    return node
+
+
 def _matchNodeForElement(
     element: Element,
     parent: MatchNode | None = None,
@@ -2245,30 +2287,11 @@ def _matchNodeForElement(
     pseudo = set(rawPseudo) if isinstance(rawPseudo, (list, tuple, set, frozenset)) else set()
     if isinstance(rawPseudo, str):
         pseudo = set(rawPseudo.split())
-    for name in (
-        "hover",
-        "active",
-        "focus",
-        "focus-visible",
-        "focus-within",
-        "checked",
-        "disabled",
-        "required",
-        "read-only",
-        "valid",
-        "invalid",
-        "placeholder-shown",
-    ):
-        if props.get(name):
+    for name in _PSEUDO_PROPS.intersection(props):
+        if props[name]:
             pseudo.add(name)
-    if props.get("checked"):
-        pseudo.add("checked")
-    if props.get("disabled"):
-        pseudo.add("disabled")
-    if props.get("required"):
-        pseudo.add("required")
     empty = not any(isinstance(child, (Element, str)) and child != "" for child in element.children)
-    return MatchNode(
+    return _newMatchNode(
         kind=kind,
         elementId=elementId,
         classes=classes,
@@ -2704,6 +2727,15 @@ def _resolveFontFeatureValues(style: Style, values: Mapping[str, Any]) -> str | 
 _containerUnitStyles: dict[int, tuple[weakref.ref[Style], bool]] = {}
 
 
+def _propsUseContainerUnits(props: Mapping[str, Any]) -> bool:
+    """Whether host props use container units; child elements are skipped,
+    since each child is checked with its own props."""
+    for name, value in props.items():
+        if name != "children" and value is not None and _containsContainerUnits(value):
+            return True
+    return False
+
+
 def _containsContainerUnits(value: Any) -> bool:
     """Whether a prop value uses CSS container query units."""
     kind = type(value)
@@ -2782,7 +2814,7 @@ def _hostInputs(
     if styles is not None and hasContainerQueries(styles):
         return None
     props = element.props
-    if _containsContainerUnits(props):
+    if _propsUseContainerUnits(props):
         return None
     parentProps = getattr(parentNode, "props", None)
     parentStyle = parentVariables = None
@@ -2828,7 +2860,7 @@ def _hostProps(
     elementId = rawId if isinstance(rawId, str) else None
     container = None
     containerNames: set[str] = set()
-    usesContainerUnits = _containsContainerUnits(props)
+    usesContainerUnits = _propsUseContainerUnits(props)
     if styles is not None and (hasContainerQueries(styles) or usesContainerUnits):
         ancestor = parentNode
         while ancestor is not None:

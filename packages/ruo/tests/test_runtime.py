@@ -609,3 +609,20 @@ def test_unchanged_frames_are_not_sent_again() -> None:
     assert sent == []
     root.render(tree(30))
     assert "top" in sent and "fixed" in sent
+
+
+def test_fast_match_node_equals_the_dataclass_init() -> None:
+    from ruo.css import MatchNode
+    from ruo.runtime import _newMatchNode
+
+    values: dict[str, Any] = {
+        "kind": "View",
+        "classes": frozenset({"a"}),
+        "pseudo": frozenset({"hover"}),
+        "siblingCount": 3,
+        "empty": False,
+    }
+    fast = _newMatchNode(**values)
+    slow = MatchNode(**values)
+    assert fast == slow
+    assert fast.attributes == {} and fast.attributes is not _newMatchNode().attributes
