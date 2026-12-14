@@ -34,7 +34,7 @@ Les gestes (`Tap`, `DoubleTap`, `LongPress`, `Pan`, `Pinch`, `Rotate`, `Swipe`) 
 ## Conclusions
 
 1. Le web sert de référence : chaque backend doit produire le même rendu pixel et la même séquence d'événements que le navigateur, vérifiés par des tests de parité (captures comparées, traces d'événements).
-2. Toga ne peut pas assurer la parité : la gestion des fenêtres et des événements doit venir d'une couche Ruo dédiée (`vitre`), et le rendu d'un moteur Ruo (`lumex`) commun au desktop et au mobile.
+2. Toga ne peut pas assurer la parité : la gestion des fenêtres et des événements doit venir d'une couche Ruo dédiée (`ewis`), et le rendu d'un moteur Ruo (`egra`) commun au desktop et au mobile.
 3. Le mobile passe aujourd'hui par une web view : la parité y est celle du web, mais sans rendu natif.
 
 Suivi : voir les issues liées dans le dépôt `ruolab/ruo`.
