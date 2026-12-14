@@ -102,6 +102,7 @@ struct HomeView: View {
                 .padding(.vertical, 4)
 
             scanCard
+            nativeCard
         }
     }
 
@@ -173,8 +174,41 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    private var recentlyOpenedSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private var nativeCard: some View {
+        Button {
+            PythonRuntime.showNativeApp()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        Color(uiColor: .darkGray),
+                        in: RoundedRectangle(cornerRadius: Design.Radius.medium)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Native Python Demo")
+                        .font(.body)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
+                    Text("Ruo rendered by Toga on the phone")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+            .background(Color.secondarySystemBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var recentlyOpenedSection: some View {        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("recently opened")
                     .sectionHeaderStyle()

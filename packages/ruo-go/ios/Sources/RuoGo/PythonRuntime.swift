@@ -7,6 +7,93 @@ enum PythonRuntime {
     /// The interpreter's version, or why it did not start.
     static let version: String = start()
 
+    /// Runs *code* in the embedded interpreter; logs the Python error on
+    /// failure instead of bringing the app down.
+    @discardableResult
+    static func run(_ code: String) -> Bool {
+        _ = version
+        if PyRun_SimpleString(code) != 0 {
+            PyErr_Print()
+            return false
+        }
+        return true
+    }
+
+    /// Shows a small Ruo app rendered by Toga in its own window, over Ruo Go.
+    ///
+    /// Toga's iOS bootstrap normally owns `UIApplicationMain`; here the
+    /// SwiftUI app already runs it, so the window is created and shown
+    /// directly, and a Toga button hides it again.
+    static func showNativeApp() {
+        run(nativeApp)
+    }
+
+    private static let nativeApp = """
+        import toga
+        from rubicon.objc import ObjCClass
+        from toga.style import Pack
+
+        from ruo import Button, Root, Text, View
+        from ruo.layout import Size
+        from ruo_toga import TogaBackend
+
+        backend = TogaBackend()
+        windows = {}
+
+        def close():
+            windows["toga"].hidden = True
+            windows["previous"].makeKeyAndVisible()
+
+        def startup(app, **kwargs):
+            window = app.main_window
+            container = toga.Box(style=Pack(direction="column", flex=1))
+            root = Root(backend, container, size=Size(390, 844))
+            root.render(
+                View(
+                    style={
+                        "flex": 1,
+                        "padding": 24,
+                        "gap": 16,
+                        "backgroundColor": "#F6F5FA",
+                    },
+                    children=[
+                        Text(
+                            "Ruo Go",
+                            style={"fontSize": 32, "fontWeight": "bold", "color": "#161320"},
+                        ),
+                        Text(
+                            "This screen is drawn by CPython and native Toga widgets on your iPhone.",
+                            style={"fontSize": 15, "color": "#6E6880"},
+                        ),
+                        Button(
+                            "Close",
+                            onPress=close,
+                            style={
+                                "padding": 12,
+                                "backgroundColor": "#0075FF",
+                                "borderRadius": 8,
+                                "color": "#FFFFFF",
+                            },
+                        ),
+                    ],
+                )
+            )
+            window.content = container
+
+        app = toga.App(formal_name="Ruo", app_id="org.ruolab.ruo", startup=startup)
+        app._impl.create()
+
+        UIApplication = ObjCClass("UIApplication")
+        previous = UIApplication.sharedApplication.keyWindow
+        if previous is None:
+            previous = UIApplication.sharedApplication.windows.firstObject
+        toga_window = app.current_window._impl.native
+        windows["previous"] = previous
+        windows["toga"] = toga_window
+        toga_window.windowScene = previous.windowScene
+        toga_window.makeKeyAndVisible()
+        """
+
     private static func start() -> String {
         var pre = PyPreConfig()
         PyPreConfig_InitPythonConfig(&pre)
