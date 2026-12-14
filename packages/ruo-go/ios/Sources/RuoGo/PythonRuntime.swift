@@ -80,53 +80,18 @@ enum PythonRuntime {
 
             install([PROJECT])
 
-            import importlib
-            import io
             import toga
             from rubicon.objc import ObjCClass
             from rubicon.objc.eventloop import iOSLifecycle
             from toga.style import Pack
 
-            from ruo import Element, Root
+            from ruo import Root
             from ruo.layout import Size
             from ruo_toga import TogaBackend
-            from ruo_toga.sync import mainThreadPost
+            from ruo_toga.sync import mainThreadPost, projectApp
 
-            def resolve(value):
-                return value if isinstance(value, Element) else value()
-
-            entry = None
-            for name in ("main.py", "app.py"):
-                if os.path.isfile(os.path.join(PROJECT, name)):
-                    entry = name[:-3]
-                    break
-
-            if entry is not None:
-
-                def build():
-                    module = importlib.import_module(entry)
-                    value = getattr(module, "app", None)
-                    if value is None:
-                        raise RuntimeError(entry + ".py has no app")
-                    return value
-            else:
-                from ruo.element import el
-                from ruo_router import Router, RouterView, scanApp
-
-                appdir = os.path.join(PROJECT, "src", "app")
-                if not os.path.isdir(appdir):
-                    appdir = os.path.join(PROJECT, "app")
-                if not os.path.isdir(appdir):
-                    raise RuntimeError("no entry: main.py/app.py with app, or app/ routes")
-                scanned = scanApp(appdir)
-                router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
-
-                def build():
-                    scanned = scanApp(appdir)
-                    router.routes = scanned.routes
-                    router.notFound = scanned.notfound
-                    router.errors = scanned.errors
-                    return el(RouterView, router=router)
+            # main.py/app.py exporting app, else the src/app file routes.
+            build = projectApp(Path(PROJECT))
 
             backend = TogaBackend()
             windows = {}
@@ -138,7 +103,7 @@ enum PythonRuntime {
             def startup(app, **kwargs):
                 container = toga.Box(style=Pack(direction="column", flex=1))
                 root = Root(backend, container, size=Size(390, 844))
-                root.render(resolve(build()))
+                root.render(build())
                 state["root"] = root
                 return container
 
@@ -188,7 +153,7 @@ enum PythonRuntime {
             state["sync"] = sync
             sync.start(
                 state["root"].post,
-                lambda: state["root"].render(resolve(build())),
+                lambda: state["root"].render(build()),
                 report,
             )
         except BaseException:
