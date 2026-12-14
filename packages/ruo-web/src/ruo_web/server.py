@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -39,6 +40,7 @@ from ruo.qr import terminalQr
 from ruo.runtime import Root
 from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
+from ruo_web.discovery import DiscoveryResponder
 
 __all__ = ["WebApp", "serve"]
 
@@ -973,6 +975,15 @@ def serve(
     url = f"http://{host}:{httpd.server_address[1]}/"
     stop = threading.Event()
     restoreKeys = _installCommands(webApp, httpd, pairing) if commands else (lambda: None)
+    # Ruo Go finds the server on the LAN; a loopback-only preview has
+    # nothing to announce.
+    discovery = (
+        DiscoveryResponder(httpd.server_address[1], socket.gethostname())
+        if host not in ("127.0.0.1", "localhost", "::1")
+        else None
+    )
+    if discovery is not None:
+        discovery.start()
     if watch is not None:
         watcher = threading.Thread(
             target=_watch, args=(webApp, Path(watch), stop), name="ruo-web-watch", daemon=True
@@ -986,6 +997,8 @@ def serve(
         pass
     finally:
         stop.set()
+        if discovery is not None:
+            discovery.stop()
         restoreKeys()
         httpd.server_close()
 
