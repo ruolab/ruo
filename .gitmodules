@@ -1,6 +1,6 @@
-[submodule "packages/vitre"]
-	path = packages/vitre
-	url = https://github.com/ruolab/vitre.git
-[submodule "packages/lumex"]
-	path = packages/lumex
-	url = https://github.com/ruolab/lumex.git
+[submodule "packages/ewis"]
+	path = packages/ewis
+	url = https://github.com/ruolab/ewis.git
+[submodule "packages/egra"]
+	path = packages/egra
+	url = https://github.com/ruolab/egra.git
