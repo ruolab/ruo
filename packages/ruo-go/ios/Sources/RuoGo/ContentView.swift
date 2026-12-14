@@ -10,6 +10,7 @@ struct RecentProject: Codable, Identifiable {
 struct ContentView: View {
     @AppStorage("ruo.address") private var address = "ruo://127.0.0.1:8000"
     @AppStorage("ruo.recent") private var recentData = "[]"
+    @AppStorage("ruo.appearance") private var appearance = Appearance.system.rawValue
     @State private var target: URL?
 
     /// The address passed by `xtool launch dev.ruo.go ruo-url=<address>`.
@@ -21,12 +22,18 @@ struct ContentView: View {
     }
 
     var body: some View {
-        HomeView(
-            address: $address,
-            recent: recent,
-            open: open,
-            remove: remove
-        )
+        TabView {
+            HomeView(recent: recent, open: open, remove: remove, clearRecent: clearRecent)
+                .tabItem { Label("Home", systemImage: "house.fill") }
+            LearnView()
+                .tabItem { Label("Learn", systemImage: "book.fill") }
+            DiagnosticsView(address: address, recentCount: recent.count)
+                .tabItem { Label("Diagnostics", systemImage: "stethoscope") }
+            SettingsView(appearance: appearanceBinding, clearRecent: clearRecent)
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+        }
+        .tint(Design.blue)
+        .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
         .fullScreenCover(isPresented: presented) {
             if let target {
                 DestinationView(url: target) { self.target = nil }
@@ -40,6 +47,13 @@ struct ContentView: View {
         }
         // Scanning the terminal QR opens Ruo Go on the ruo:// address.
         .onOpenURL { url in open(url.absoluteString) }
+    }
+
+    private var appearanceBinding: Binding<Appearance> {
+        Binding(
+            get: { Appearance(rawValue: appearance) ?? .system },
+            set: { appearance = $0.rawValue }
+        )
     }
 
     private var presented: Binding<Bool> {
@@ -102,6 +116,10 @@ struct ContentView: View {
 
     private func remove(_ project: RecentProject) {
         save(recent.filter { $0.address != project.address })
+    }
+
+    private func clearRecent() {
+        recentData = "[]"
     }
 
     private func save(_ projects: [RecentProject]) {

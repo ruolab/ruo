@@ -199,7 +199,7 @@ struct DestinationView: View {
             if loading, error == nil {
                 ProgressView()
                     .progressViewStyle(.linear)
-                    .tint(RuoTheme.brand)
+                    .tint(Design.blue)
                     .ignoresSafeArea(edges: .top)
                     .transition(.opacity)
             }
@@ -276,7 +276,7 @@ struct DestinationView: View {
                 Haptics.tap()
             }
             .buttonStyle(.borderedProminent)
-            .tint(RuoTheme.brand)
+            .tint(Design.blue)
             Button("Home", action: close)
                 .buttonStyle(.bordered)
         }

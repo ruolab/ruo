@@ -104,7 +104,7 @@ struct ScannerSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(RuoTheme.brand)
+                .tint(Design.blue)
             }
         }
     }
