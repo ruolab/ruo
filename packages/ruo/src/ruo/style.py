@@ -390,6 +390,25 @@ def _styleHash(self: Style) -> int:
     return value
 
 
+_STYLE_DEFAULTS: dict[str, Any] = {item.name: item.default for item in fields(Style)}
+_STYLE_FIELD_NAMES = frozenset(_STYLE_DEFAULTS)
+_generatedStyleInit = Style.__init__
+
+
+def _styleInit(self: Style, *args: Any, **kwargs: Any) -> None:
+    """Fast ``Style(...)``: one C-level dict update instead of ~200 frozen
+    ``object.__setattr__`` calls (the generated init cost ~24 µs a style)."""
+    if args or not _STYLE_FIELD_NAMES.issuperset(kwargs):
+        # Positional or unknown arguments: keep the generated init's behaviour
+        # (and its TypeError messages).
+        _generatedStyleInit(self, *args, **kwargs)
+        return
+    values = self.__dict__
+    values.update(_STYLE_DEFAULTS)
+    values.update(kwargs)
+
+
+Style.__init__ = _styleInit  # type: ignore[method-assign]
 Style.__eq__ = _styleEq  # type: ignore[assignment,method-assign]
 Style.__hash__ = _styleHash  # type: ignore[assignment,method-assign]
 

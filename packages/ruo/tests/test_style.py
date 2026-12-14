@@ -59,3 +59,22 @@ def test_style_equality_follows_every_field() -> None:
         value: Any = "x" if getattr(base, item.name) != "x" else "y"
         changed = replace(base, **{item.name: value})
         assert changed != base, item.name
+
+
+def test_fast_style_init_matches_the_dataclass_init() -> None:
+    from dataclasses import fields
+    from typing import Any
+
+    import pytest
+
+    from ruo.style import Style, _generatedStyleInit
+
+    for item in fields(Style):
+        value: dict[str, Any] = {item.name: "x"}
+        fast = Style(**value)
+        slow = object.__new__(Style)
+        _generatedStyleInit(slow, **value)
+        assert vars(fast) == vars(slow), item.name
+        assert list(vars(fast)) == list(vars(slow))
+    with pytest.raises(TypeError):
+        Style(notAField=1)  # type: ignore[call-arg]
