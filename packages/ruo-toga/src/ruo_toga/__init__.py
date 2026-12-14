@@ -477,13 +477,17 @@ def _setPack(pack: Pack, name: str, value: Any) -> None:
     aborts the whole render.
     """
     if value is not None:
+        # Unchanged values are skipped: every write re-applies the style.
+        if name in pack and getattr(pack, name, None) == value:
+            return
         try:
             setattr(pack, name, value)
             return
         except (ValueError, TypeError, AttributeError):
             pass
-    with contextlib.suppress(AttributeError, KeyError, ValueError):
-        delattr(pack, name)
+    if name in pack:
+        with contextlib.suppress(AttributeError, KeyError, ValueError):
+            delattr(pack, name)
 
 
 def _fontWeight(value: int | str | None) -> str | None:
