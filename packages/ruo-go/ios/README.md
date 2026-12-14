@@ -42,3 +42,17 @@ small menu button when VoiceOver / Switch Control is on.
 
 Local http is allowed through `NSAllowsLocalNetworking`, and the scanner
 through `NSCameraUsageDescription` (see `Info.plist`).
+
+## Native Python
+
+The shell embeds CPython (`PythonRuntime.swift`), linked from the official
+iOS XCframework. The framework is not committed:
+
+```bash
+bash scripts/fetch-python.sh   # -> vendor/Python.xcframework (gitignored)
+```
+
+The script downloads the stable Python from python.org, adds the module map
+SwiftPM needs and bundles the stdlib inside the framework, so xtool embeds
+and signs it with the code. `Py_Initialize` runs at launch; the Diagnostics
+tab shows the embedded interpreter's version.

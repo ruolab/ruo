@@ -17,8 +17,14 @@ let package = Package(
         ),
     ],
     targets: [
+        // CPython for iOS, fetched by scripts/fetch-python.sh (not committed).
+        .binaryTarget(
+            name: "Python",
+            path: "vendor/Python.xcframework"
+        ),
         .target(
-            name: "RuoGo"
+            name: "RuoGo",
+            dependencies: ["Python"]
         ),
     ]
 )

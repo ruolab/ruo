@@ -17,6 +17,7 @@ struct DiagnosticsView: View {
         [
             ("App", "Ruo Go \(version)"),
             ("Renderer", "WebView"),
+            ("Python", PythonRuntime.version),
             ("Address", address),
             ("Recent projects", "\(recentCount)"),
             ("Device", UIDevice.current.model),
