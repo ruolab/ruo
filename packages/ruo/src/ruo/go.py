@@ -133,19 +133,29 @@ def _runLauncher(command: list[str]) -> bool:
     return result.returncode == 0
 
 
-def launchIos(url: str, device: str | None = None) -> bool:
-    """Open *url* in the booted iOS simulator, when there is one.
+# The bundle id of the iOS shell (packages/ruo-go/ios/xtool.yml).
+_IOS_BUNDLE_ID = "dev.ruo.go"
 
-    The Ruo Go iOS shell registers the ``ruo`` URL scheme; ``simctl openurl``
-    hands the address to it. *device* picks a simulator (udid), default the
-    booted one.
+
+def launchIos(url: str, device: str | None = None) -> bool:
+    """Open *url* in the iOS client, when its tooling is available.
+
+    On macOS, the Ruo Go shell registers the ``ruo`` URL scheme and
+    ``simctl openurl`` hands the address to the simulator (*device*, default
+    the booted one). On Linux, ``xtool launch`` starts the installed app on
+    the connected iPhone with the address as a launch argument; building and
+    installing it is ``xtool dev``.
     """
-    if sys.platform != "darwin":
+    if sys.platform == "darwin":
+        xcrun = shutil.which("xcrun")
+        if xcrun is None:
+            return False
+        return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
+    xtool = shutil.which("xtool")
+    if xtool is None:
         return False
-    xcrun = shutil.which("xcrun")
-    if xcrun is None:
-        return False
-    return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
+    selected = ["--udid", device] if device else []
+    return _runLauncher([xtool, "launch", *selected, _IOS_BUNDLE_ID, f"ruo-url={url}"])
 
 
 def launchAndroid(url: str, device: str | None = None) -> bool:
@@ -234,6 +244,8 @@ def _commandLines(command: list[str]) -> list[str]:
 
 
 _SIMULATOR = re.compile(r"^\s+(.+?) \(([0-9A-Fa-f-]{8,})\)(?: \((.+)\))?$")
+# xtool prints "Name [usb]: UDID" per connected iPhone.
+_XTOOL_DEVICE = re.compile(r"([0-9A-Fa-f-]{8,})\s*$")
 
 
 def iosDevices(platform: str | None = None) -> list[Device]:
@@ -263,7 +275,11 @@ def iosDevices(platform: str | None = None) -> list[Device]:
         xtool = shutil.which("xtool")
         if xtool is None:
             return []
-        return [Device(line) for line in _commandLines([xtool, "devices"])]
+        devices = []
+        for line in _commandLines([xtool, "devices"]):
+            found = _XTOOL_DEVICE.search(line)
+            devices.append(Device(line, found.group(1) if found else ""))
+        return devices
     return []
 
 

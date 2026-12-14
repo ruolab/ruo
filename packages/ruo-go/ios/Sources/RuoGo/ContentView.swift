@@ -76,6 +76,14 @@ struct ContentView: View {
     @State private var reloadToken = 0
     @State private var error: String?
 
+    /// The address passed by `xtool launch dev.ruo.go ruo-url=<address>`.
+    private var launchAddress: String? {
+        let prefix = "ruo-url="
+        guard let argument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) })
+        else { return nil }
+        return String(argument.dropFirst(prefix.count))
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -116,7 +124,10 @@ struct ContentView: View {
         }
         .padding(.top)
         .onAppear {
-            if target == nil {
+            if let launchAddress {
+                address = launchAddress
+                target = ruoWebURL(from: launchAddress)
+            } else if target == nil {
                 target = ruoWebURL(from: address)
             }
         }

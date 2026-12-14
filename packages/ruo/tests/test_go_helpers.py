@@ -225,13 +225,15 @@ def test_ios_devices_use_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         "ruo.go.subprocess.run",
         lambda command, **kwargs: SimpleNamespace(
-            returncode=0, stdout="iPhone 13 (00008110-001A2B3C)\n"
+            returncode=0, stdout="Espoir LOEMBA [usb]: 00008110-000944C11A62401E\n"
         ),
     )
 
     devices = iosDevices()
-    assert [device.name for device in devices] == ["iPhone 13 (00008110-001A2B3C)"]
-    assert devices[0].target == ""
+    assert [device.name for device in devices] == [
+        "Espoir LOEMBA [usb]: 00008110-000944C11A62401E"
+    ]
+    assert devices[0].target == "00008110-000944C11A62401E"
 
 
 def test_android_launcher_targets_the_chosen_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -250,3 +252,32 @@ def test_android_launcher_targets_the_chosen_device(monkeypatch: pytest.MonkeyPa
 
     assert launchAndroid("ruo://machine:8000/go", "emulator-5554")
     assert calls[0][:3] == ["/usr/bin/adb", "-s", "emulator-5554"]
+
+
+def test_ios_launcher_uses_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ruo.go import launchIos
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("ruo.go.sys.platform", "linux")
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: "/usr/local/bin/xtool")
+    monkeypatch.setattr("ruo.go.subprocess.run", run)
+
+    url = "ruo://machine:8000/go?token=abc"
+    assert launchIos(url, "00008110-000944C11A62401E")
+    assert calls == [
+        [
+            "/usr/local/bin/xtool",
+            "launch",
+            "--udid",
+            "00008110-000944C11A62401E",
+            "dev.ruo.go",
+            f"ruo-url={url}",
+        ]
+    ]
