@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 import signal
@@ -292,6 +293,14 @@ def _render(preview: _Preview, out: Callable[[str], None]) -> int:
     return 0
 
 
+def _hasGsk() -> bool:
+    """Whether the window backend can run here: GTK bindings and ruo-skia."""
+    return (
+        importlib.util.find_spec("gi") is not None
+        and importlib.util.find_spec("ruo_skia") is not None
+    )
+
+
 def start(
     root: Path,
     *,
@@ -311,8 +320,14 @@ def start(
     if backend in ("auto", "default", ""):
         # Like Expo: no backend to configure; use the platform at hand.
         # A one-shot render is never interactive, so it stays headless.
+        # Without the GTK bindings the browser is the only interactive option.
         hasDisplay = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-        backend = "headless" if once else ("gsk" if hasDisplay else "web")
+        if once:
+            backend = "headless"
+        elif hasDisplay and _hasGsk():
+            backend = "gsk"
+        else:
+            backend = "web"
     reload = reload and config.reload
     if interval is None:
         interval = config.interval

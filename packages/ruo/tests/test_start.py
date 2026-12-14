@@ -270,3 +270,64 @@ def test_web_with_go_serves_the_pairing_endpoint(
     assert _runWeb(tmp_path, config, go=True) == 0
     assert captured["host"] == "0.0.0.0"
     assert isinstance(captured["pairing"], PairingStore)
+
+
+def test_auto_uses_the_window_with_a_display(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ruo.start import start
+
+    writeApp(tmp_path)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr("ruo.start._hasGsk", lambda: True)
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0
+    )
+    monkeypatch.setattr(
+        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0
+    )
+
+    assert start(tmp_path) == 0
+    assert calls == [("gsk", {"reload": True, "go": True})]
+
+
+def test_auto_falls_back_to_web_without_gtk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ruo.start import start
+
+    writeApp(tmp_path)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr("ruo.start._hasGsk", lambda: False)
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0
+    )
+    monkeypatch.setattr(
+        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0
+    )
+
+    assert start(tmp_path) == 0
+    assert calls == [("web", {"go": True})]
+
+
+def test_auto_goes_web_without_a_display(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ruo.start import start
+
+    writeApp(tmp_path)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr("ruo.start._hasGsk", lambda: True)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append("gsk") or 0
+    )
+    monkeypatch.setattr(
+        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append("web") or 0
+    )
+
+    assert start(tmp_path) == 0
+    assert calls == ["web"]
