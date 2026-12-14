@@ -11,7 +11,12 @@ enum PythonRuntime {
     /// failure instead of bringing the app down.
     @discardableResult
     static func run(_ code: String) -> Bool {
-        _ = version
+        // Without an interpreter there is no GIL to take.
+        guard version != "unavailable" else { return false }
+        // The main thread only holds the GIL while it runs Python: the
+        // project's threads (timers, hot reload, async work) need it too.
+        let gil = PyGILState_Ensure()
+        defer { PyGILState_Release(gil) }
         if PyRun_SimpleString(code) != 0 {
             PyErr_Print()
             return false
@@ -23,14 +28,18 @@ enum PythonRuntime {
     /// with the dev server.
     ///
     /// Returns the error to show, or nil when the native app started.
-    static func runProject(zip: URL, into directory: URL, server: URL) -> String? {
+    static func runProject(
+        zip: URL, into directory: URL, server: URL, tag: String, logEndpoint: URL
+    ) -> String? {
         let log = directory.deletingLastPathComponent().appendingPathComponent("ruo-native.log")
         try? FileManager.default.removeItem(at: log)
         let started = run(project(
             zip: pythonLiteral(zip.path),
             directory: pythonLiteral(directory.path),
             log: pythonLiteral(log.path),
-            server: pythonLiteral(server.absoluteString)
+            server: pythonLiteral(server.absoluteString),
+            tag: pythonLiteral(tag),
+            logEndpoint: pythonLiteral(logEndpoint.absoluteString)
         ))
         guard !started else { return nil }
         return (try? String(contentsOf: log, encoding: .utf8)) ?? "The native runtime failed."
@@ -41,11 +50,23 @@ enum PythonRuntime {
         "'" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
     }
 
-    private static func project(zip: String, directory: String, log: String, server: String) -> String {
+    private static func project(
+        zip: String, directory: String, log: String, server: String, tag: String, logEndpoint: String
+    ) -> String {
         """
         import os, sys, shutil, zipfile
+        import urllib.request
+        from pathlib import Path
+
         PROJECT = \(directory)
         LOG = \(log)
+        SOURCE = \(server)
+        TAG = \(tag)
+        LOG_ENDPOINT = \(logEndpoint)
+        state = globals().setdefault("_ruo_go_state", {})
+        # Re-opening a project: the previous one stops syncing first.
+        if state.get("sync") is not None:
+            state.pop("sync").stop()
         try:
             shutil.rmtree(PROJECT, ignore_errors=True)
             zipfile.ZipFile(\(zip)).extractall(PROJECT)
@@ -62,12 +83,14 @@ enum PythonRuntime {
             import importlib
             import io
             import toga
-            from rubicon.objc import NSObject, ObjCClass, SEL, objc_method
+            from rubicon.objc import ObjCClass
+            from rubicon.objc.eventloop import iOSLifecycle
             from toga.style import Pack
 
             from ruo import Element, Root
             from ruo.layout import Size
-            from ruo_toga import TogaBackend, _purgeModules
+            from ruo_toga import TogaBackend
+            from ruo_toga.sync import mainThreadPost
 
             def resolve(value):
                 return value if isinstance(value, Element) else value()
@@ -107,7 +130,6 @@ enum PythonRuntime {
 
             backend = TogaBackend()
             windows = {}
-            state = {}
 
             def close():
                 windows["toga"].hidden = True
@@ -122,6 +144,15 @@ enum PythonRuntime {
 
             app = toga.App(formal_name="Ruo", app_id="org.ruolab.ruo", startup=startup)
             app._impl.create()
+            # UIKit already runs the main run loop: attach asyncio to it once,
+            # as toga's own main_loop does on iOS (iOSLifecycle starts nothing).
+            loop = state.get("loop")
+            if loop is None:
+                loop = app._impl.loop
+                loop.run_forever_cooperatively(lifecycle=iOSLifecycle())
+                state["loop"] = loop
+            # Timers, async components and springs run on the UI thread.
+            state["root"].post = mainThreadPost(loop)
 
             UIApplication = ObjCClass("UIApplication")
             previous = UIApplication.sharedApplication.keyWindow
@@ -132,47 +163,38 @@ enum PythonRuntime {
             windows["toga"] = toga_window
             toga_window.windowScene = previous.windowScene
             toga_window.makeKeyAndVisible()
-
-            # Hot reload: poll the dev server with If-None-Match, re-sync when
-            # the sources change, purge the project modules and reconcile in
-            # the same Root.
-            import urllib.request
-
-            SOURCE = \(server)
-            NSTimer = ObjCClass("NSTimer")
-
-            class Watcher(NSObject):
-                @objc_method
-                def check_(self, timer):
-                    try:
-                        request = urllib.request.Request(SOURCE, method="HEAD")
-                        with urllib.request.urlopen(request, timeout=2) as response:
-                            tag = response.headers.get("ETag")
-                        if "tag" not in state:
-                            state["tag"] = tag
-                            return
-                        if tag is None or tag == state["tag"]:
-                            return
-                        state["tag"] = tag
-                        with urllib.request.urlopen(SOURCE, timeout=5) as response:
-                            payload = response.read()
-                        zipfile.ZipFile(io.BytesIO(payload)).extractall(PROJECT)
-                        _purgeModules(PROJECT)
-                        importlib.invalidate_caches()
-                        state["root"].render(resolve(build()))
-                    except BaseException:
-                        import traceback
-
-                        open(LOG, "a").write(traceback.format_exc())
-
-            NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-                1.0, Watcher(), SEL("check:"), None, True
-            )
         except BaseException:
             import traceback
 
             open(LOG, "w").write(traceback.format_exc())
             raise
+
+        # Hot reload: a failure here must not hide the app that just started.
+        try:
+            from ruo_toga.sync import SourceSync
+
+            def report(text):
+                # The phone has no console: errors go to the ruo start terminal.
+                try:
+                    request = urllib.request.Request(
+                        LOG_ENDPOINT, data=text.encode("utf-8")[:100_000], method="POST"
+                    )
+                    urllib.request.urlopen(request, timeout=2).close()
+                except Exception:
+                    with open(LOG, "a") as file:
+                        file.write(text[:100_000] + "\\n")
+
+            sync = SourceSync(SOURCE, Path(PROJECT), tag=TAG)
+            state["sync"] = sync
+            sync.start(
+                state["root"].post,
+                lambda: state["root"].render(resolve(build())),
+                report,
+            )
+        except BaseException:
+            import traceback
+
+            open(LOG, "a").write(traceback.format_exc())
         """
     }
 
@@ -206,6 +228,8 @@ enum PythonRuntime {
             return "unavailable"
         }
         let banner = String(cString: Py_GetVersion())
+        // Release the GIL taken by the initialization: run() takes it back.
+        _ = PyEval_SaveThread()
         NSLog("[RuoGo] Python %@", banner)
         return banner.split(separator: " ").first.map(String.init) ?? banner
     }

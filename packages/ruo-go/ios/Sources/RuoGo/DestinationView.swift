@@ -276,7 +276,10 @@ struct DestinationView: View {    let url: URL
             failure = PythonRuntime.runProject(
                 zip: documents.appendingPathComponent("ruo-source.zip"),
                 into: documents.appendingPathComponent("ruo-project"),
-                server: URL(string: "/source.zip", relativeTo: url) ?? url
+                server: source,
+                // Hot reload starts from this version: no second download.
+                tag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag") ?? "",
+                logEndpoint: URL(string: "/native-log", relativeTo: url) ?? url
             )
             try? FileManager.default.removeItem(at: flag)
         } else {
