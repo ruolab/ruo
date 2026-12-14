@@ -9,14 +9,6 @@ enum Appearance: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .system: return "System"
-        case .light: return "Light"
-        case .dark: return "Dark"
-        }
-    }
-
     var colorScheme: ColorScheme? {
         switch self {
         case .system: return nil
@@ -26,10 +18,10 @@ enum Appearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Settings tab: appearance, history, permissions and the version.
+/// The Settings tab: theme, tool menu gestures and app info.
 struct SettingsView: View {
     @Binding var appearance: Appearance
-    let clearRecent: () -> Void
+    @AppStorage("ruo.shake") private var shakeMenu = true
 
     private var version: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -37,64 +29,150 @@ struct SettingsView: View {
         return build.map { "\(short) (\($0))" } ?? short
     }
 
+    private var buildInfo: String {
+        "Client Version: \(version)\nEmbedded Python: \(PythonRuntime.version)"
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section("Appearance") {
-                    ForEach(Appearance.allCases) { option in
-                        Button {
-                            appearance = option
-                            Haptics.tap()
-                        } label: {
-                            HStack {
-                                Text(option.title)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if appearance == option {
-                                    Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(Design.blue)
-                                }
-                            }
-                        }
-                    }
+            ScrollView {
+                VStack(spacing: 24) {
+                    themeBlock
+                    gesturesBlock
+                    appInfoBlock
                 }
-
-                Section("History") {
-                    Button("Clear Recently Opened", role: .destructive) {
-                        clearRecent()
-                    }
-                }
-
-                Section("Permissions") {
-                    settingsRow("Camera")
-                    settingsRow("Local Network")
-                }
-
-                Section("About") {
-                    LabeledContent("Version", value: version)
-                    Link("Ruo on GitHub", destination: URL(string: "https://github.com/ruolab/ruo")!)
-                }
+                .maxContentWidth()
+                .padding()
             }
+            .background(Color.systemBackground)
             .navigationTitle("Settings")
         }
     }
 
-    private func settingsRow(_ title: String) -> some View {
-        Button {
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                UIApplication.shared.open(url)
+    private var themeBlock: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Theme")
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            VStack(spacing: 0) {
+                ThemeOption(
+                    icon: "circle.lefthalf.filled.righthalf.striped.horizontal",
+                    title: "Automatic",
+                    isSelected: appearance == .system
+                ) { appearance = .system }
+                Divider()
+                ThemeOption(icon: "sun.max", title: "Light", isSelected: appearance == .light) {
+                    appearance = .light
+                }
+                Divider()
+                ThemeOption(icon: "moon", title: "Dark", isSelected: appearance == .dark) {
+                    appearance = .dark
+                }
             }
-        } label: {
-            HStack {
+            .background(Color.secondarySystemBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+
+            Text("Automatic follows your device's system appearance.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var gesturesBlock: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Tool Menu Gestures")
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            Toggle(isOn: $shakeMenu) {
+                Label("Shake device", systemImage: "iphone.radiowaves.left.and.right")
+                    .font(.body)
+                    .foregroundStyle(.primary)
+            }
+            .tint(Design.blue)
+            .padding()
+            .background(Color.secondarySystemBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+
+            Text("Selected gestures will open the tool menu.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var appInfoBlock: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("App Info")
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            VStack(spacing: 0) {
+                AppInfoRow(label: "Client Version", value: version)
+                Divider()
+                AppInfoRow(label: "Embedded Python", value: PythonRuntime.version)
+            }
+            .background(Color.secondarySystemBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+
+            Button {
+                UIPasteboard.general.string = buildInfo
+                Haptics.tap()
+            } label: {
+                Text("Copy Build Info")
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color.secondarySystemBackground)
+                    .foregroundStyle(.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct ThemeOption: View {
+    let icon: String
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .frame(width: 24)
                 Text(title)
                     .foregroundStyle(.primary)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Design.blue)
+                }
             }
+            .padding()
+            .contentShape(Rectangle())
         }
-        .accessibilityHint("Opens the system settings")
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct AppInfoRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(.body)
+                .foregroundStyle(.primary)
+            Spacer()
+            Text(value)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .padding()
     }
 }

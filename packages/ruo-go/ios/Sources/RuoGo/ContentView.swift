@@ -29,7 +29,7 @@ struct ContentView: View {
                 .tabItem { Label("Learn", systemImage: "book.fill") }
             DiagnosticsView(address: address, recentCount: recent.count)
                 .tabItem { Label("Diagnostics", systemImage: "stethoscope") }
-            SettingsView(appearance: appearanceBinding, clearRecent: clearRecent)
+            SettingsView(appearance: appearanceBinding)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(Design.blue)

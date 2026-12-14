@@ -173,6 +173,7 @@ struct DestinationView: View {
     @State private var reloadToken = 0
     @State private var showMenu = false
     @State private var nativeMessage: String?
+    @AppStorage("ruo.shake") private var shakeMenu = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
@@ -181,7 +182,9 @@ struct DestinationView: View {
             RuoWebView(
                 url: url,
                 reloadToken: reloadToken,
-                onShake: { showMenu = true },
+                onShake: {
+                    if shakeMenu { showMenu = true }
+                },
                 loading: $loading,
                 error: $error
             )

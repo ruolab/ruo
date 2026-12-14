@@ -5,44 +5,30 @@ struct LearnView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("getting started")
-                            .sectionHeaderStyle()
-                        Lesson(
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Learn the basics with bite-sized steps.")
+                        .foregroundStyle(.secondary)
+
+                    LazyVStack(spacing: 8) {
+                        LessonRow(
                             number: 1,
                             title: "Start your dev server",
                             detail: "In your project folder on the computer:",
                             command: "ruo start"
                         )
-                        Lesson(
+                        LessonRow(
                             number: 2,
                             title: "Open Ruo Go",
-                            detail: "Scan the terminal QR code, or add the URL with the + button on Home."
+                            detail: "Scan the terminal QR code, or add the URL from Home."
                         )
-                        Lesson(
+                        LessonRow(
                             number: 3,
-                            title: "Stay on the same Wi-Fi",
-                            detail: "The iPhone and the computer must share the network."
+                            title: "Share the Wi-Fi",
+                            detail: "The iPhone and the computer must be on the same network."
                         )
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("pairing")
-                            .sectionHeaderStyle()
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("One-time token")
-                                .font(.body)
-                                .fontWeight(.semibold)
-                            Text("The QR code carries a token Ruo Go redeems once. After that, the project stays in Recently Opened with its durable address.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.secondarySystemBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
-                    }
+                    Spacer(minLength: 0)
                 }
                 .maxContentWidth()
                 .padding()
@@ -53,7 +39,7 @@ struct LearnView: View {
     }
 }
 
-private struct Lesson: View {
+private struct LessonRow: View {
     let number: Int
     let title: String
     let detail: String
@@ -71,6 +57,7 @@ private struct Lesson: View {
                 Text(title)
                     .font(.body)
                     .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -84,6 +71,8 @@ private struct Lesson: View {
                         .clipShape(RoundedRectangle(cornerRadius: Design.Radius.medium))
                 }
             }
+
+            Spacer(minLength: 0)
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -13,67 +13,95 @@ struct DiagnosticsView: View {
         return build.map { "\(short) (\($0))" } ?? short
     }
 
-    private var rows: [(label: String, value: String)] {
-        [
-            ("App", "Ruo Go \(version)"),
-            ("Renderer", "WebView"),
-            ("Python", PythonRuntime.version),
-            ("Address", address),
-            ("Recent projects", "\(recentCount)"),
-            ("Device", UIDevice.current.model),
-            ("System", "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"),
-        ]
-    }
-
     private var report: String {
-        rows.map { "\($0.label): \($0.value)" }.joined(separator: "\n")
+        """
+        Client Version: \(version)
+        Embedded Python: \(PythonRuntime.version)
+        Address: \(address)
+        Recent projects: \(recentCount)
+        Device: \(UIDevice.current.model), \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)
+        """
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("environment")
-                            .sectionHeaderStyle()
-                        VStack(spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text(row.label)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Spacer(minLength: 8)
-                                    Text(row.value)
-                                        .font(.system(.footnote, design: .monospaced))
-                                        .multilineTextAlignment(.trailing)
-                                }
-                                .padding(.vertical, 10)
-                                if index < rows.count - 1 {
-                                    Divider()
-                                }
-                            }
-                        }
-                        .padding(.horizontal)
-                        .background(Color.secondarySystemBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
-
-                        Button {
-                            UIPasteboard.general.string = report
-                            Haptics.tap()
-                            copied = true
-                        } label: {
-                            Text(copied ? "Copied" : "Copy Diagnostics")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                                .foregroundStyle(Design.blue)
-                        }
+                VStack(spacing: 16) {
+                    DiagnosticCard(title: "Environment") {
+                        InfoRow(label: "Client Version", value: version)
+                        Divider()
+                        InfoRow(label: "Address", value: address)
+                        Divider()
+                        InfoRow(label: "Recent projects", value: "\(recentCount)")
                     }
+
+                    DiagnosticCard(title: "Runtime") {
+                        InfoRow(label: "Embedded Python", value: PythonRuntime.version)
+                        Divider()
+                        InfoRow(label: "Renderer", value: "Toga, WebView fallback")
+                        Divider()
+                        InfoRow(label: "Device", value: UIDevice.current.model)
+                        Divider()
+                        InfoRow(
+                            label: "System",
+                            value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+                        )
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = report
+                        Haptics.tap()
+                        copied = true
+                    } label: {
+                        Text(copied ? "Copied" : "Copy Build Info")
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color.secondarySystemBackground)
+                            .foregroundStyle(.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .maxContentWidth()
                 .padding()
             }
             .background(Color.systemBackground)
             .navigationTitle("Diagnostics")
+        }
+    }
+}
+
+private struct DiagnosticCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            content
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondarySystemBackground)
+        .clipShape(RoundedRectangle(cornerRadius: Design.Radius.large))
+    }
+}
+
+private struct InfoRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(.footnote, design: .monospaced))
+                .multilineTextAlignment(.trailing)
         }
     }
 }
