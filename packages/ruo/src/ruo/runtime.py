@@ -1685,12 +1685,11 @@ class Root:
     def _applyNativeLayout(self) -> bool:
         """Walk, lay out and diff frames in one native call.
 
-        Hosts that animate layout changes need the per-instance boxes of the
-        Python path, so they keep it; so does any tree the native core does
-        not cover (it reports a miss and nothing has been touched).
+        A tree the native core does not cover keeps the Python path: the core
+        reports a miss and nothing has been touched.
         """
         native = nativeInstanceLayout()
-        if native is None or callable(getattr(self.host, "animateLayout", None)):
+        if native is None:
             return False
         width, height = self.size.width, self.size.height
         chosen: list[Style] = []
@@ -1728,6 +1727,9 @@ class Root:
             setFrame(node, frame)
         self._sentFrames = sent
         self.contentSize = Size(contentWidth, contentHeight)
+        animate = getattr(self.host, "animateLayout", None)
+        if callable(animate):
+            self._animateFrames(animate, sent)
         # The Python path rebuilds its boxes from scratch after a native run.
         self._boxByInstance = {}
         self._layoutSignature = None
@@ -1739,6 +1741,23 @@ class Root:
             else None
         )
         return True
+
+    def _animateFrames(self, animate: Any, sent: dict[int, tuple[Any, Frame]]) -> None:
+        """``_animateLayoutChanges`` from the frames the native core sent."""
+        assert self._instance is not None
+        for instance in _iterInstances(self._instance):
+            if not isinstance(instance, HostInstance):
+                continue
+            entry = sent.get(id(instance.node))
+            if entry is None or entry[0] is not instance.node:
+                continue
+            frame = entry[1]
+            previous = instance.lastFrame
+            instance.lastFrame = frame
+            if previous is None or previous == frame:
+                continue
+            if instance.props.get("layout") or instance.props.get("layoutId"):
+                animate(instance.node, previous, frame)
 
     def _animateLayoutChanges(self) -> None:
         """FLIP-animate hosts whose frame changed with ``layout`` / ``layoutId``."""
