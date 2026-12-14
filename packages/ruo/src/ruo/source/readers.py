@@ -46,6 +46,9 @@ def readSourceBytes(source: str, *, maxBytes: int = MAX_SOURCE_BYTES) -> bytes |
             path = urllib.parse.unquote(parsed.path)
             if parsed.netloc and parsed.netloc.lower() != "localhost":
                 path = f"//{parsed.netloc}{path}"
+            elif len(path) > 2 and path[0] == "/" and path[2] == ":" and path[1].isalpha():
+                # file:///C:/x names the Windows drive path C:/x.
+                path = path[1:]
             return _readFile(Path(path), maxBytes=maxBytes)
         if scheme in {"http", "https", "ftp", "ftps", "ws", "wss"}:
             request = urllib.request.Request(source, headers={"User-Agent": "Ruo/0.1"})

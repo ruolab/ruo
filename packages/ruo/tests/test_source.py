@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ruo.source import createBlobUrl, readSourceBytes, releaseBlobUrl, sourceScheme
 
 
@@ -130,3 +132,19 @@ def test_windows_drive_paths_have_no_scheme() -> None:
     assert sourceScheme("C:/a/image.png") == ""
     assert sourceScheme("data:text/plain,hi") == "data"
     assert sourceScheme("https://x.test/a.png") == "https"
+
+
+def test_file_uri_with_a_drive_letter_reads_the_drive_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ruo.source.readers as readers
+
+    seen: list[Path] = []
+
+    def record(path: Path, maxBytes: int) -> bytes:
+        seen.append(path)
+        return b""
+
+    monkeypatch.setattr(readers, "_readFile", record)
+    readers.readSourceBytes("file:///D:/a/source.bin")
+    assert seen == [Path("D:/a/source.bin")]
