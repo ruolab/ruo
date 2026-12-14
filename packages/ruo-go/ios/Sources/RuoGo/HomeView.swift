@@ -11,6 +11,7 @@ struct HomeView: View {
     @StateObject private var discovery = ServerDiscovery()
     @State private var showingURLInput = false
     @State private var showingHelp = false
+    @State private var showingAccount = false
     @State private var urlText = ""
     @State private var scanning = false
     @State private var pendingScan: String?
@@ -40,6 +41,18 @@ struct HomeView: View {
                     }
                     .accessibilityLabel("Enter URL")
                 }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showingAccount = true
+                    } label: {
+                        Image(systemName: "person.crop.circle")
+                            .font(.title3)
+                    }
+                    .accessibilityLabel("Account")
+                }
+            }
+            .sheet(isPresented: $showingAccount) {
+                AccountSheet()
             }
             .alert("Add project by URL", isPresented: $showingURLInput) {
                 TextField("ruo://192.168.1.1:8000", text: $urlText)
