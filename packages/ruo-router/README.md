@@ -47,6 +47,7 @@ There is no naming convention:
 from ruo import Text
 from ruo_router import screen
 
+
 @screen
 def Whatever(params):
     return Text(children=["hello"])
