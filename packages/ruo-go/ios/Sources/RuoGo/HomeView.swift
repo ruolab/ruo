@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The Ruo Go home: scan a QR code, reopen a recent project, or type an
-/// address. The Expo Go model, with the Ruo dev server.
+/// The Ruo Go home: scan a QR code, reopen a recent project, connect to a
+/// server found on the network, or type an address.
 struct HomeView: View {
     @Binding var address: String
     let recent: [RecentProject]
@@ -10,6 +10,7 @@ struct HomeView: View {
     let remove: (RecentProject) -> Void
 
     @FocusState private var fieldFocused: Bool
+    @StateObject private var discovery = ServerDiscovery()
     @State private var invalid = false
     @State private var scanning = false
     @State private var pendingScan: String?
@@ -21,6 +22,28 @@ struct HomeView: View {
                     scanButton
                 } footer: {
                     Text("Point the camera at the QR code printed by ruo start.")
+                }
+
+                Section {
+                    if discovery.searching, discovery.servers.isEmpty {
+                        searchingRow
+                    } else if discovery.servers.isEmpty {
+                        Text("No Ruo server found.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(discovery.servers) { server in
+                            Button {
+                                open(server.address)
+                            } label: {
+                                ServerRow(server: server)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("On this network").textCase(nil)
+                } footer: {
+                    Text("Servers running ruo start on the same Wi-Fi appear here.")
                 }
 
                 Section {
@@ -55,6 +78,8 @@ struct HomeView: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
+            .refreshable { await discovery.search() }
+            .task { await discovery.search() }
             .navigationTitle("Ruo Go")
         }
         .fullScreenCover(isPresented: $scanning, onDismiss: openPendingScan) {
@@ -77,6 +102,15 @@ struct HomeView: View {
         .tint(RuoTheme.brand)
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         .listRowBackground(Color.clear)
+    }
+
+    private var searchingRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("Looking for Ruo servers…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
     }
 
     /// The address, read like a terminal prompt: the signature of a dev tool.
@@ -176,15 +210,7 @@ private struct RecentRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        Color(uiColor: .tertiarySystemFill),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                    .accessibilityHidden(true)
+                ProjectIcon(address: project.address)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host)
@@ -214,5 +240,35 @@ private struct RecentRow: View {
 
     private var host: String {
         URLComponents(string: project.address)?.host ?? project.address
+    }
+}
+
+/// A dev server found on the network: open it.
+private struct ServerRow: View {
+    let server: DiscoveredServer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProjectIcon(address: server.address)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(server.name)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(server.address)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
     }
 }

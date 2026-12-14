@@ -34,9 +34,11 @@ The app starts on the address stored in `ruo.address` (default
   opens Ruo Go on that address;
 - type the address printed by `ruo start` and press **Connect**.
 
-Opened projects are kept under **Recent**. In a project, the floating pill
-goes back **Home**, reloads, and holds **Copy Address** and **Open in
-Browser**.
+Opened projects are kept under **Recent**, with their web app icon when it
+has one. **On this network** lists the Ruo servers found by a UDP broadcast
+(pull to refresh). In a project, nothing but the app is shown: **shake** for
+the dev menu (Reload, Copy Address, Open in Browser, Go Home) - or use the
+small menu button when VoiceOver / Switch Control is on.
 
 Local http is allowed through `NSAllowsLocalNetworking`, and the scanner
 through `NSCameraUsageDescription` (see `Info.plist`).

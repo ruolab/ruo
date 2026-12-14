@@ -18,25 +18,56 @@ func ruoWebURL(from address: String) -> URL? {
     return components.url
 }
 
+/// The web view plus the shake that opens the dev menu.
+final class WebContainer: UIView {
+    let webView: WKWebView
+    var onShake: (() -> Void)?
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.frame = bounds
+        addSubview(webView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    // A shake travels up the responder chain from the web view to here.
+    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake {
+            onShake?()
+        }
+        super.motionEnded(motion, with: event)
+    }
+}
+
 /// The Ruo app running in the dev server, shown in a web view.
 struct RuoWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: Int
+    let onShake: () -> Void
     @Binding var loading: Bool
     @Binding var error: String?
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> WebContainer {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.allowsBackForwardNavigationGestures = true
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
         context.coordinator.loaded = url
-        view.load(URLRequest(url: url))
-        return view
+        webView.load(URLRequest(url: url))
+        let container = WebContainer(webView: webView)
+        container.onShake = onShake
+        return container
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ container: WebContainer, context: Context) {
+        container.onShake = onShake
+        let view = container.webView
         let coordinator = context.coordinator
         if coordinator.lastReload != reloadToken {
             coordinator.lastReload = reloadToken
@@ -130,22 +161,33 @@ struct RuoWebView: UIViewRepresentable {
     }
 }
 
-/// The opened project, full screen, with Go chrome kept out of the way.
+/// The opened project, full screen: the app alone, no browser chrome.
+///
+/// A shake opens the dev menu; with VoiceOver or Switch Control on, a small
+/// menu button does the same, since a shake is not reachable there.
 struct DestinationView: View {
     let url: URL
     let close: () -> Void
     @State private var error: String?
     @State private var loading = true
     @State private var reloadToken = 0
+    @State private var showMenu = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RuoWebView(url: url, reloadToken: reloadToken, loading: $loading, error: $error)
-                .ignoresSafeArea()
+            RuoWebView(
+                url: url,
+                reloadToken: reloadToken,
+                onShake: { showMenu = true },
+                loading: $loading,
+                error: $error
+            )
+            .ignoresSafeArea()
 
-            if error == nil {
-                controls
-                    .transition(.opacity)
+            if voiceOver || switchControl {
+                menuButton
             }
 
             if let error {
@@ -162,64 +204,65 @@ struct DestinationView: View {
                     .transition(.opacity)
             }
         }
+        .sheet(isPresented: $showMenu) { devMenu }
         .animation(.snappy, value: error)
         .animation(.snappy, value: loading)
     }
 
-    private var controls: some View {
-        HStack(spacing: 0) {
-            Button(action: close) {
-                Image(systemName: "house.fill")
-                    .frame(width: 44, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Home")
-
-            Divider()
-                .frame(height: 16)
-
-            Button {
-                reloadToken += 1
-                Haptics.tap()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .frame(width: 44, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Reload")
-
-            Divider()
-                .frame(height: 16)
-
-            Menu {
-                Button {
-                    UIPasteboard.general.string = url.absoluteString
-                    Haptics.tap()
-                } label: {
-                    Label("Copy Address", systemImage: "doc.on.doc")
-                }
-                Button {
-                    UIApplication.shared.open(url)
-                } label: {
-                    Label("Open in Browser", systemImage: "safari")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("More")
+    private var menuButton: some View {
+        Button {
+            showMenu = true
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 44, height: 34)
+                .background(.thinMaterial, in: Capsule())
         }
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(.primary)
-        .padding(5)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         .padding(10)
+        .accessibilityLabel("Dev Menu")
+    }
+
+    private var devMenu: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        showMenu = false
+                        reloadToken += 1
+                    } label: {
+                        Label("Reload", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        UIPasteboard.general.string = url.absoluteString
+                        Haptics.tap()
+                    } label: {
+                        Label("Copy Address", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        UIApplication.shared.open(url)
+                    } label: {
+                        Label("Open in Browser", systemImage: "safari")
+                    }
+                }
+                Section {
+                    Button {
+                        showMenu = false
+                        close()
+                    } label: {
+                        Label("Go Home", systemImage: "house")
+                    }
+                }
+            }
+            .navigationTitle("Dev Menu")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showMenu = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 
     private func errorState(_ message: String) -> some View {
