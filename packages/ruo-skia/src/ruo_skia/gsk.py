@@ -12,7 +12,6 @@ import math
 import os
 import queue
 import re
-import socket
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -41,6 +40,8 @@ from ruo.events import (
 from ruo.gestures import GestureDetector
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
+from ruo.net import localAddress as _lanAddress
+from ruo.qr import terminalQr
 from ruo.source import readSourceBytes
 from ruo.term import printError
 from ruo_skia import (
@@ -2186,45 +2187,9 @@ def _accessibleWidget(role: str, text: str) -> Any:
     return widget
 
 
-def _lanAddress() -> str:
-    """The local network address, for other devices on the same network."""
-    with contextlib.suppress(OSError):
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            probe.connect(("192.0.2.1", 9))  # no packet is sent
-            return str(probe.getsockname()[0])
-        finally:
-            probe.close()
-    return "127.0.0.1"
-
-
 def _printQr(url: str) -> None:
-    """Print a fixed-size QR code for *url* when segno is installed.
-
-    A fixed version keeps every QR the same size whatever the URL, and a
-    quiet zone of blank cells separates it from the surrounding text.
-    """
-    try:
-        import segno
-    except ImportError:
-        return
-    try:
-        code = segno.make(url, error="m", version=3)
-    except Exception:  # too long for the fixed version
-        code = segno.make(url, error="m")
-    matrix = [list(row) for row in code.matrix]
-    quiet = 2
-    width = len(matrix) + 2 * quiet
-    blank = [0] * width
-    matrix = [blank] * quiet + [[0] * quiet + row + [0] * quiet for row in matrix] + [blank] * quiet
-    if len(matrix) % 2:
-        matrix.append(blank)
-    blocks = {(0, 0): " ", (1, 0): "▄", (0, 1): "▀", (1, 1): "█"}
-    lines = []
-    for index in range(0, len(matrix), 2):
-        upper, lower = matrix[index], matrix[index + 1]
-        lines.append("".join(blocks[(lower[x], upper[x])] for x in range(len(upper))))
-    print("\n".join(lines), file=sys.stderr, flush=True)
+    """Print *url* as a QR code drawn with UTF-8 half blocks."""
+    print(terminalQr(url), file=sys.stderr, flush=True)
 
 
 def _streamChunks(element: Element, maxChunks: int = 8) -> Iterator[Element]:
@@ -2512,6 +2477,7 @@ def run(
     icon: str | Path | None = None,
     appId: str = "dev.ruo.gsk",
     reloadConfig: Callable[[], Any] | None = None,
+    go: bool = True,
 ) -> None:
     """Render a Ruo tree as GPU-composited Gsk render nodes in a GTK window.
 
@@ -2555,6 +2521,8 @@ def run(
         "overlay": None,
         "errorMode": False,
         "webUrl": None,
+        "go": go,
+        "pairing": None,
         "capture": PointerCapture(),
         "captureNode": None,
         "captureOrigin": (0.0, 0.0),
@@ -2715,6 +2683,9 @@ def run(
         """
         port = webPort()
         appUrl = f"ruo://{_lanAddress()}:{port}" if port else "ruo://app"
+        pairing = state.get("pairing")
+        if not state.get("go", True):
+            state["target"] = "web"
         target = state.get("target") or "go"
         if target == "web" and state.get("webUrl"):
             shown, url = "web", str(state["webUrl"])
@@ -2724,7 +2695,13 @@ def run(
             shown, url = "iOS", appUrl
         else:
             shown, url = "Ruo Go", appUrl
-        _printQr(url)
+        # The pairing QR opens /go: the token is redeemed once, then the app.
+        qrUrl = (
+            pairing.address(url + "/go")
+            if pairing is not None and port and target != "web"
+            else url
+        )
+        _printQr(qrUrl)
         urlLine(shown, url)
         menu()
 
@@ -2778,6 +2755,18 @@ def run(
         """Serve the same app over HTTP, in-process (press the key again for the URL)."""
         if state.get(stateKey):
             return
+        pairing = None
+        if state.get("go", True):
+            try:
+                from ruo_web.go import PairingStore
+
+                pairing = PairingStore()
+                state["pairing"] = pairing
+            except ImportError:
+                pass
+        if pairing is None and host == "0.0.0.0":
+            # No Ruo Go: the browser runs on this machine, keep it on loopback.
+            host = "127.0.0.1"
         try:
             from ruo_web.server import serve
         except ImportError:
@@ -2801,6 +2790,7 @@ def run(
                     watch=watch,
                     host=host,
                     commands=False,
+                    pairing=pairing,
                     onReady=announce,
                 )
             except Exception as error:  # a busy port or a broken app must not kill the window
