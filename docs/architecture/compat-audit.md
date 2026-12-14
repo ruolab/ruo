@@ -2,7 +2,7 @@
 
 Objectif : une application Ruo doit avoir **le même rendu et le même comportement** sur le web, le desktop et le mobile. Aujourd'hui le backend web délègue le CSS au navigateur, qui gère tout, alors que les backends natifs réimplémentent chaque propriété : c'est la source des écarts.
 
-Méthode : `tmp/audit/audit.py` (non versionné) cherche chaque champ de `Style` (214 champs) et chaque type d'événement (70 types de base, dérivés des 125 props `on*`) dans le code de chaque backend, du moteur de mise en page Python et du cœur natif. Un champ absent du code n'est **pas** pris en charge ; un champ présent n'est pas forcément complet. Les résultats marqués « à vérifier » peuvent être lus dynamiquement (par exemple `margin` + côté).
+Méthode : `scripts/audit_compat.py` cherche chaque champ de `Style` (214 champs) et chaque type d'événement (70 types de base, dérivés des 125 props `on*`) dans le code de chaque backend, du moteur de mise en page Python et du cœur natif. Un champ absent du code n'est **pas** pris en charge ; un champ présent n'est pas forcément complet. Les résultats marqués « à vérifier » peuvent être lus dynamiquement (par exemple `margin` + côté).
 
 ## Backends
 
@@ -10,7 +10,7 @@ Méthode : `tmp/audit/audit.py` (non versionné) cherche chaque champ de `Style`
 |---|---|---|---|
 | `ruo-web` | navigateur (CSS natif) | 0 (tout passe par `_styleToCss`) | 19 |
 | `ruo-skia` (desktop, GSK) | Skia, réimplémenté | 31 | 21 |
-| `ruo-toga` (natif via Toga) | widgets natifs | 125 | 67 |
+| `ruo-toga` (natif via Toga) | widgets natifs | 124 | 67 |
 | mobile (Ruo Go iOS) | web view de `ruo-web` | comme le web | comme le web |
 
 ## Styles absents de `ruo-skia`
@@ -21,7 +21,7 @@ Méthode : `tmp/audit/audit.py` (non versionné) cherche chaque champ de `Style`
 
 ## Styles absents de `ruo-toga`
 
-125 champs sur 214 : Toga n'expose qu'un sous-ensemble de mise en forme. Il ne peut pas atteindre la parité sans un moteur de rendu à soi (voir le moteur graphique Ruo).
+124 champs sur 214 : Toga n'expose qu'un sous-ensemble de mise en forme. Il ne peut pas atteindre la parité sans un moteur de rendu à soi (voir le moteur graphique Ruo).
 
 ## Événements non émis
 
