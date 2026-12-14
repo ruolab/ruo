@@ -48,6 +48,11 @@ Commencer par **A** sur un projet d'exemple : c'est le seul chemin où
 valide `ruo` + `ruo-toga` sur l'appareil. La coquille SwiftUI de Ruo Go peut
 rester l'entrée web pendant ce temps ; B n'a de sens qu'une fois A prouvé.
 
+Attention à l'environnement : A exige macOS/Xcode (Briefcase), alors que cette
+machine Linux ne dispose que de xtool. Si tu restes sur Linux, seul **B** est
+outillable ici - à condition de récupérer un CPython-iOS précompilé
+(Python-Apple-support) et de faire bootstrapper Toga à la main.
+
 ## Étapes
 
 1. `briefcase new` + `toga-ios` sur un exemple Ruo minimal ; le faire tourner
