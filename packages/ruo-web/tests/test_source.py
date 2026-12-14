@@ -36,6 +36,15 @@ def test_source_zip_missing_root(tmp_path: Path) -> None:
     assert server._sourceZip(tmp_path / "missing") is None
 
 
+def test_source_tag_follows_the_tree(tmp_path: Path) -> None:
+    (tmp_path / "main.py").write_text("x = 1")
+    first = server._sourceTag(tmp_path)
+    assert first is not None
+    assert server._sourceTag(tmp_path) == first
+    (tmp_path / "other.py").write_text("y = 2")
+    assert server._sourceTag(tmp_path) != first
+
+
 def test_native_log_appends_to_the_project(tmp_path: Path) -> None:
     log = server._appendNativeLog(tmp_path, b"first")
     server._appendNativeLog(tmp_path, b"second")

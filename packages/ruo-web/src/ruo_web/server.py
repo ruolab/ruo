@@ -13,6 +13,7 @@ re-renders, and the new tree is streamed to every connected browser.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -899,13 +900,24 @@ def _makeHandler(
                 # Ruo Go's native runtime runs the project on the phone: it
                 # needs the sources, not the rendered DOM.
                 root = getattr(webApp, "sourceRoot", None)
-                source = _sourceZip(root) if root is not None else None
+                tag = _sourceTag(root) if root is not None else None
+                if tag is None:
+                    self.send_error(404)
+                    return
+                # Ruo Go polls with If-None-Match to hot-reload on change.
+                if self.headers.get("If-None-Match") == tag:
+                    self.send_response(304)
+                    self.send_header("ETag", tag)
+                    self.end_headers()
+                    return
+                source = _sourceZip(root)
                 if source is None:
                     self.send_error(404)
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Length", str(len(source)))
+                self.send_header("ETag", tag)
                 self.end_headers()
                 self.wfile.write(source)
                 print(
@@ -1147,6 +1159,33 @@ _SOURCE_SKIP = {
 _SOURCE_LIMIT = 64 * 1024 * 1024
 
 
+def _sourceFiles(root: Path) -> Iterator[Path]:
+    """The files Ruo Go syncs from *root*: no caches, environments or VCS."""
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if name not in _SOURCE_SKIP and not name.endswith(".egg-info")
+        )
+        for name in sorted(filenames):
+            if name.endswith((".pyc", ".pyo")):
+                continue
+            path = Path(directory) / name
+            if path.is_file():
+                yield path
+
+
+def _sourceTag(root: Path) -> str | None:
+    """A stable tag of the source tree, for ``If-None-Match`` polling."""
+    if not root.is_dir():
+        return None
+    digest = hashlib.sha1()
+    for path in _sourceFiles(root):
+        stat = path.stat()
+        digest.update(f"{path.relative_to(root)}:{stat.st_mtime_ns}:{stat.st_size}".encode())
+    return digest.hexdigest()
+
+
 def _sourceZip(root: Path) -> bytes | None:
     """The project sources as a zip, for Ruo Go's native runtime.
 
@@ -1157,22 +1196,11 @@ def _sourceZip(root: Path) -> bytes | None:
     buffer = BytesIO()
     total = 0
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for directory, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(
-                name
-                for name in dirnames
-                if name not in _SOURCE_SKIP and not name.endswith(".egg-info")
-            )
-            for name in sorted(filenames):
-                if name.endswith((".pyc", ".pyo")):
-                    continue
-                path = Path(directory) / name
-                if not path.is_file():
-                    continue
-                total += path.stat().st_size
-                if total > _SOURCE_LIMIT:
-                    return None
-                archive.write(path, path.relative_to(root))
+        for path in _sourceFiles(root):
+            total += path.stat().st_size
+            if total > _SOURCE_LIMIT:
+                return None
+            archive.write(path, path.relative_to(root))
     return buffer.getvalue()
 
 
