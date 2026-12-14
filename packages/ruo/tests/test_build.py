@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import zipfile
 from pathlib import Path
 
@@ -24,7 +25,8 @@ def test_build_bundles_the_app_and_a_desktop_entry(tmp_path: Path) -> None:
 
     assert result.bundle == project / "dist" / "demo.pyz"
     assert result.bundle.is_file()
-    assert result.bundle.stat().st_mode & 0o111  # executable
+    if sys.platform != "win32":  # Windows has no executable bit
+        assert result.bundle.stat().st_mode & 0o111
     assert result.bundle.read_bytes().startswith(b"#!")
     with zipfile.ZipFile(result.bundle) as archive:
         names = set(archive.namelist())
