@@ -61,6 +61,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages"]
+# vendor: downloaded iOS frameworks (Python, packages), not project code.
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "vendor", "*.app"]
 addopts = "-ra --strict-markers --basetemp=tmp/pytest"
 markers = [
     "toga: requires the Toga backend and a display",
