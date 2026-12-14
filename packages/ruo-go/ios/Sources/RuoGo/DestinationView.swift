@@ -44,6 +44,14 @@ final class WebContainer: UIView {
     }
 }
 
+/// *address* without its one-time pairing token: the durable address.
+func ruoDurableAddress(_ address: String) -> String {
+    guard var components = URLComponents(string: address) else { return address }
+    let items = components.queryItems?.filter { $0.name != "token" }
+    components.queryItems = (items?.isEmpty ?? true) ? nil : items
+    return components.string ?? address
+}
+
 /// The Ruo app running in the dev server, shown in a web view.
 struct RuoWebView: UIViewRepresentable {
     let url: URL
@@ -150,6 +158,25 @@ struct RuoWebView: UIViewRepresentable {
             webView.reload()
         }
 
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationResponse: WKNavigationResponse
+        ) async -> WKNavigationResponsePolicy {
+            // The pairing token is one-time: scanning the same QR again gets a
+            // 401 from /go. The app itself is public, so open its address.
+            if let response = navigationResponse.response as? HTTPURLResponse,
+                response.statusCode == 401,
+                let address = response.url?.absoluteString
+            {
+                let durable = ruoDurableAddress(address)
+                if durable != address, let url = URL(string: durable) {
+                    webView.load(URLRequest(url: url))
+                    return .cancel
+                }
+            }
+            return .allow
+        }
+
         private func message(for failure: Error) -> String {
             let code = (failure as NSError).code
             return code == NSURLErrorCannotConnectToHost
@@ -165,14 +192,13 @@ struct RuoWebView: UIViewRepresentable {
 ///
 /// A shake opens the dev menu; with VoiceOver or Switch Control on, a small
 /// menu button does the same, since a shake is not reachable there.
-struct DestinationView: View {
-    let url: URL
+struct DestinationView: View {    let url: URL
     let close: () -> Void
     @State private var error: String?
     @State private var loading = true
     @State private var reloadToken = 0
     @State private var showMenu = false
-    @State private var nativeMessage: String?
+    @State private var nativeFailure: NativeFailure?
     @State private var nativeDone = false
     @AppStorage("ruo.shake") private var shakeMenu = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -204,11 +230,6 @@ struct DestinationView: View {
                 errorState(error)
                     .transition(.opacity)
             }
-
-            if let nativeMessage {
-                nativeBanner(nativeMessage)
-                    .transition(.opacity)
-            }
         }
         .overlay(alignment: .top) {
             if nativeDone, loading, error == nil {
@@ -221,9 +242,19 @@ struct DestinationView: View {
         }
         .task(id: url) { await startNativeRuntime() }
         .sheet(isPresented: $showMenu) { devMenu }
+        .sheet(item: $nativeFailure) { failure in
+            NativeErrorSheet(
+                message: failure.message,
+                retry: {
+                    nativeFailure = nil
+                    nativeDone = false
+                    Task { await startNativeRuntime() }
+                },
+                done: { nativeFailure = nil }
+            )
+        }
         .animation(.snappy, value: error)
         .animation(.snappy, value: loading)
-        .animation(.snappy, value: nativeMessage)
     }
 
     /// Syncs the project sources and runs them with the embedded Python.
@@ -251,9 +282,9 @@ struct DestinationView: View {
             failure = "Source sync unavailable: is ruo start running?"
         }
         if let failure {
-            nativeMessage = failure.split(separator: "\n").last.map(String.init) ?? failure
             report("Native runtime failed for \(url.absoluteString):\n\(failure)")
             withAnimation(.snappy) { nativeDone = true }
+            nativeFailure = NativeFailure(message: failure)
         } else {
             report("Native runtime started for \(url.absoluteString)")
             close()
@@ -278,30 +309,6 @@ struct DestinationView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.systemBackground.ignoresSafeArea())
-    }
-
-    private func nativeBanner(_ message: String) -> some View {
-        VStack {
-            Spacer()
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                Text(message)
-                    .font(.caption)
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button {
-                    nativeMessage = nil
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                }
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(12)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: Design.Radius.large))
-            .padding(12)
-        }
     }
 
     private var menuButton: some View {
@@ -377,5 +384,51 @@ struct DestinationView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground))
+    }
+}
+
+/// A failed native runtime start, with its full traceback.
+struct NativeFailure: Identifiable {
+    let id = UUID()
+    let message: String
+}
+
+/// The React Native-style error sheet: the traceback, retry or dismiss.
+struct NativeErrorSheet: View {
+    let message: String
+    let retry: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(message)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Native Runtime Error")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 10) {
+                    Button("Try Again", action: retry)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Design.blue)
+                    Button("Copy") {
+                        UIPasteboard.general.string = message
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding()
+                .background(.bar)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
