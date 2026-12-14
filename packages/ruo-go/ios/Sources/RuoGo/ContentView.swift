@@ -34,7 +34,7 @@ struct ContentView: View {
         }
         .tint(Design.blue)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
-        .fullScreenCover(isPresented: presented) {
+        .sheet(isPresented: presented) {
             if let target {
                 DestinationView(url: target) { self.target = nil }
             }

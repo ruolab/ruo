@@ -58,7 +58,7 @@ struct HomeView: View {
             } message: {
                 Text("Make sure Ruo Go and ruo start are on the same Wi-Fi, that the server is running, and that the address matches the one printed in the terminal. The QR code carries a one-time token: if it expired, restart ruo start to print a new one. Pull to refresh.")
             }
-            .fullScreenCover(isPresented: $scanning, onDismiss: openPendingScan) {
+            .sheet(isPresented: $scanning, onDismiss: openPendingScan) {
                 ScannerSheet { code in
                     pendingScan = code
                     scanning = false
