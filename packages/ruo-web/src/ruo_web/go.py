@@ -11,6 +11,7 @@ shared, testable part - address parsing, pairing and the client session.
 from __future__ import annotations
 
 import hmac
+import re
 import secrets
 import shutil
 import subprocess
@@ -23,10 +24,13 @@ from dataclasses import dataclass
 
 __all__ = [
     "PAIRING_TTL",
+    "Device",
     "PairingStore",
     "PairingToken",
     "RuoGoSession",
+    "androidDevices",
     "androidHint",
+    "iosDevices",
     "iosHint",
     "launchAndroid",
     "launchIos",
@@ -176,27 +180,42 @@ def _runLauncher(command: list[str]) -> bool:
     return result.returncode == 0
 
 
-def launchIos(url: str) -> bool:
+def launchIos(url: str, device: str | None = None) -> bool:
     """Open *url* in the booted iOS simulator, when there is one.
 
     The Ruo Go iOS shell registers the ``ruo`` URL scheme; ``simctl openurl``
-    hands the address to it.
+    hands the address to it. *device* picks a simulator (udid), default the
+    booted one.
     """
     if sys.platform != "darwin":
         return False
     xcrun = shutil.which("xcrun")
     if xcrun is None:
         return False
-    return _runLauncher([xcrun, "simctl", "openurl", "booted", url])
+    return _runLauncher([xcrun, "simctl", "openurl", device or "booted", url])
 
 
-def launchAndroid(url: str) -> bool:
-    """Open *url* on a connected Android device or emulator, when there is one."""
+def launchAndroid(url: str, device: str | None = None) -> bool:
+    """Open *url* on a connected Android device or emulator, when there is one.
+
+    *device* picks an adb serial, default the only connected one.
+    """
     adb = shutil.which("adb")
     if adb is None:
         return False
+    selected = ["-s", device] if device else []
     return _runLauncher(
-        [adb, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url]
+        [
+            adb,
+            *selected,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            url,
+        ]
     )
 
 
@@ -234,3 +253,77 @@ def androidHint(platform: str | None = None) -> str:
     if name.startswith(("win", "linux", "darwin")):
         return "install Android platform-tools for adb, or Android Studio"
     return "no Android client on this system: scan the QR code with Ruo Go"
+
+
+@dataclass(frozen=True)
+class Device:
+    """A native client target: simulator, emulator or phone.
+
+    *target* is the identifier the launcher takes (simulator udid, adb
+    serial); it is empty when the platform only lists the device.
+    """
+
+    name: str
+    target: str = ""
+
+
+def _commandLines(command: list[str]) -> list[str]:
+    """The non-empty output lines of *command*, bounded: [] when it fails."""
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    return [line for line in (raw.rstrip() for raw in result.stdout.splitlines()) if line]
+
+
+_SIMULATOR = re.compile(r"^\s+(.+?) \(([0-9A-Fa-f-]{8,})\)(?: \((.+)\))?$")
+
+
+def iosDevices(platform: str | None = None) -> list[Device]:
+    """Simulators or devices the iOS client can run on, per platform.
+
+    macOS lists the iOS simulators of Xcode; Linux lists what ``xtool`` sees
+    (a connected iPhone), without a launch target - ``xtool dev`` owns that.
+    """
+    name = sys.platform if platform is None else platform
+    if name == "darwin":
+        xcrun = shutil.which("xcrun")
+        if xcrun is None:
+            return []
+        devices = []
+        for line in _commandLines([xcrun, "simctl", "list", "devices", "available"]):
+            if "unavailable" in line:
+                continue
+            found = _SIMULATOR.match(line)
+            if found is None:
+                continue
+            label = found.group(1)
+            if found.group(3):
+                label += f" ({found.group(3)})"
+            devices.append(Device(label, found.group(2)))
+        return devices
+    if name.startswith("linux"):
+        xtool = shutil.which("xtool")
+        if xtool is None:
+            return []
+        return [Device(line) for line in _commandLines([xtool, "devices"])]
+    return []
+
+
+def androidDevices() -> list[Device]:
+    """Connected Android devices and emulators, as ``adb`` lists them."""
+    adb = shutil.which("adb")
+    if adb is None:
+        return []
+    devices = []
+    for line in _commandLines([adb, "devices", "-l"])[1:]:
+        parts = line.split()
+        if len(parts) < 2 or parts[1] != "device":
+            continue
+        fields = dict(part.split(":", 1) for part in parts[2:] if ":" in part)
+        devices.append(Device(fields.get("model", parts[0]), parts[0]))
+    return devices

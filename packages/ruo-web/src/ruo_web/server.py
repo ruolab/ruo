@@ -38,7 +38,9 @@ from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
 from ruo_web.go import (
     PairingStore,
+    androidDevices,
     androidHint,
+    iosDevices,
     iosHint,
     launchAndroid,
     launchIos,
@@ -1151,10 +1153,14 @@ def _installCommands(
                 print("[ruo] reload failed - showing the error", file=sys.stderr, flush=True)
         elif key in ("i", "a"):
             target = "android" if key == "a" else "ios"
+            devices = androidDevices() if target == "android" else iosDevices()
             launch = launchAndroid if target == "android" else launchIos
             hint = androidHint() if target == "android" else iosHint()
+            names = ", ".join(device.name for device in devices) or "none found"
+            print(f"  {target}: {names}", file=sys.stderr, flush=True)
             url = pairing.address(goBase() + "/go") if pairing is not None else ""
-            if not url or not launch(url):
+            first = next((device.target for device in devices if device.target), None)
+            if not url or not launch(url, first):
                 # No native client reachable: explain how to get one, then
                 # show the QR code to scan.
                 print(f"  {hint}", file=sys.stderr, flush=True)

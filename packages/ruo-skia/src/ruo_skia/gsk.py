@@ -2745,15 +2745,27 @@ def run(
             state["target"] = target
             url = pairingUrl()
             hint = ""
-            launch: Callable[[str], bool] | None = None
+            devices: list[Any] = []
+            launch: Callable[[str, str | None], bool] | None = None
             try:
-                from ruo_web.go import androidHint, iosHint, launchAndroid, launchIos
+                from ruo_web.go import (
+                    androidDevices,
+                    androidHint,
+                    iosDevices,
+                    iosHint,
+                    launchAndroid,
+                    launchIos,
+                )
             except ImportError:
                 pass
             else:
+                devices = androidDevices() if target == "android" else iosDevices()
                 hint = androidHint() if target == "android" else iosHint()
                 launch = launchAndroid if target == "android" else launchIos
-            if launch is not None and url and launch(url):
+                names = ", ".join(device.name for device in devices) or "none found"
+                log(f"{target}: {names}")
+            first = next((device.target for device in devices if device.target), None)
+            if launch is not None and url and launch(url, first):
                 log(f"opened Ruo Go on {target}")
             else:
                 # No native client reachable: explain how to get one, then
