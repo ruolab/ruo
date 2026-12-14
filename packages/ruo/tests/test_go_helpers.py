@@ -138,12 +138,31 @@ def test_ios_hint_points_to_xtool_installation(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_ios_hint_uses_an_installed_xtool(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
     from ruo.go import iosHint
 
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: "/usr/local/bin/xtool")
+    monkeypatch.setattr(
+        "ruo.go.subprocess.run",
+        lambda command, **kwargs: SimpleNamespace(returncode=0, stdout="Logged in.\n"),
+    )
     hint = iosHint("linux")
     assert "xtool dev" in hint
-    assert "xtool auth login" in hint
+    assert "xtool auth login" not in hint
+
+
+def test_ios_hint_asks_to_sign_in_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from ruo.go import iosHint
+
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: "/usr/local/bin/xtool")
+    monkeypatch.setattr(
+        "ruo.go.subprocess.run",
+        lambda command, **kwargs: SimpleNamespace(returncode=1, stdout="Not logged in.\n"),
+    )
+    assert "xtool auth login" in iosHint("linux")
 
 
 def test_ios_hint_on_macos_points_to_xcode() -> None:
@@ -293,8 +312,18 @@ def test_launch_hint_names_the_next_step(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "platform-tools" in launchHint("android", [])
 
     phone = [Device("Espoir LOEMBA [usb]: 00008110-000944C11A62401E", "00008110-000944C11A62401E")]
-    assert "xtool dev" in launchHint("ios", phone)
     assert "APK" in launchHint("android", phone)
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        "ruo.go.subprocess.run",
+        lambda command, **kwargs: SimpleNamespace(returncode=0, stdout="Logged in.\n"),
+    )
+    hint = launchHint("ios", phone)
+    assert "xtool dev" in hint
+    assert "xtool auth login" not in hint
 
 
 def test_launch_hint_boots_a_simulator_on_macos(monkeypatch: pytest.MonkeyPatch) -> None:

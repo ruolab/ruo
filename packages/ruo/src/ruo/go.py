@@ -199,10 +199,7 @@ def launchHint(target: str, devices: list[Device]) -> str:
         if devices and sys.platform == "darwin":
             return "boot an iOS simulator (or open Simulator), then press i again"
         if devices:
-            return (
-                "the app is not installed on the iPhone: run `xtool dev` once in "
-                "packages/ruo-go/ios (`xtool auth login` for signing)"
-            )
+            return f"the app is not installed on the iPhone: {xtoolSetup()}"
         return iosHint()
     if devices:
         return "the Android app is not installed on the device: install the APK, then press a again"
@@ -210,6 +207,31 @@ def launchHint(target: str, devices: list[Device]) -> str:
 
 
 _XTOOL_URL = "https://github.com/xtool-org/xtool"
+
+
+def _xtoolSignedIn(xtool: str) -> bool:
+    """Whether xtool already holds an Apple Developer Services session."""
+    try:
+        result = subprocess.run(
+            [xtool, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "logged in" in result.stdout.lower()
+
+
+def xtoolSetup() -> str:
+    """The xtool next step, asking to sign in only when no session exists."""
+    xtool = shutil.which("xtool")
+    if xtool is None:
+        return f"install xtool ({_XTOOL_URL}#installation)"
+    if _xtoolSignedIn(xtool):
+        return "run `xtool dev` in packages/ruo-go/ios"
+    return "run `xtool auth login` once, then `xtool dev` in packages/ruo-go/ios"
 
 
 def iosHint(platform: str | None = None) -> str:
@@ -220,8 +242,8 @@ def iosHint(platform: str | None = None) -> str:
     if name.startswith("linux"):
         if shutil.which("xtool"):
             return (
-                "xtool is installed: connect an iPhone (Developer Mode), run "
-                "`xtool auth login` once, then `xtool dev` in packages/ruo-go/ios"
+                "xtool is installed: connect an iPhone (Developer Mode), then "
+                + xtoolSetup()
             )
         return (
             "install xtool to build the iOS shell on Linux "
