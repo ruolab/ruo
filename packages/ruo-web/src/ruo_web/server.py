@@ -1113,8 +1113,8 @@ def _installCommands(
         rows = []
         if pairing is not None:
             rows += [
-                ("i", "open Ruo Go on iOS"),
-                ("a", "open Ruo Go on Android"),
+                ("i", "open iOS (simulator or iPhone)"),
+                ("a", "open Android (emulator or device)"),
             ]
         rows += [
             ("w", "show the web URL"),

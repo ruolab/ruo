@@ -200,12 +200,12 @@ def launchHint(target: str, devices: list[Device]) -> str:
             return "boot an iOS simulator (or open Simulator), then press i again"
         if devices:
             return (
-                "Ruo Go is not running on the iPhone: install it once with "
-                "`xtool dev` in packages/ruo-go/ios (`xtool auth login` for signing)"
+                "the app is not installed on the iPhone: run `xtool dev` once in "
+                "packages/ruo-go/ios (`xtool auth login` for signing)"
             )
         return iosHint()
     if devices:
-        return "Ruo Go Android is not installed on the device: install the APK, then press a again"
+        return "the Android app is not installed on the device: install the APK, then press a again"
     return androidHint()
 
 

@@ -2659,8 +2659,8 @@ def run(
         """Expo-style command menu: key hints, printed once and on demand."""
         rows = [
             ("w", "open web"),
-            ("a", "open Ruo Go on Android"),
-            ("i", "open Ruo Go on iOS"),
+            ("a", "open Android (emulator or device)"),
+            ("i", "open iOS (simulator or iPhone)"),
             ("d", "desktop window" + ("" if state.get("window") is None else " (focus)")),
             ("r", "reload"),
             ("s", "select element" + (" (on)" if state.get("selectMode") else "")),
