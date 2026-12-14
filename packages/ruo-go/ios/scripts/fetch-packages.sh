@@ -31,4 +31,5 @@ fi
 # Ruo itself, as the app code imports it (sources only, no metadata needed).
 cp -R ../../../packages/ruo/src/ruo "$SITE/"
 cp -R ../../../packages/ruo-toga/src/ruo_toga "$SITE/"
-find "$SITE/ruo" "$SITE/ruo_toga" -name __pycache__ -type d -exec rm -rf {} +
+cp -R ../../../packages/ruo-router/src/ruo_router "$SITE/"
+find "$SITE/ruo" "$SITE/ruo_toga" "$SITE/ruo_router" -name __pycache__ -type d -exec rm -rf {} +

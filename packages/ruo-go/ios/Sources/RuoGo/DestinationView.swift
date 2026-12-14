@@ -172,6 +172,7 @@ struct DestinationView: View {
     @State private var loading = true
     @State private var reloadToken = 0
     @State private var showMenu = false
+    @State private var nativeMessage: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
@@ -194,6 +195,11 @@ struct DestinationView: View {
                 errorState(error)
                     .transition(.opacity)
             }
+
+            if let nativeMessage {
+                nativeBanner(nativeMessage)
+                    .transition(.opacity)
+            }
         }
         .overlay(alignment: .top) {
             if loading, error == nil {
@@ -204,9 +210,68 @@ struct DestinationView: View {
                     .transition(.opacity)
             }
         }
+        .task(id: url) { await startNativeRuntime() }
         .sheet(isPresented: $showMenu) { devMenu }
         .animation(.snappy, value: error)
         .animation(.snappy, value: loading)
+        .animation(.snappy, value: nativeMessage)
+    }
+
+    /// Syncs the project sources and runs them with the embedded Python.
+    /// On success the sheet closes and the Toga app takes over; on failure
+    /// the web view stays and the reason is shown.
+    private func startNativeRuntime() async {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let flag = documents.appendingPathComponent("ruo-native.running")
+        if FileManager.default.fileExists(atPath: flag.path) {
+            try? FileManager.default.removeItem(at: flag)
+            nativeMessage = "Native runtime skipped after a crash."
+            return
+        }
+        guard let source = URL(string: "/source.zip", relativeTo: url),
+            let (data, response) = try? await URLSession.shared.data(from: source),
+            (response as? HTTPURLResponse)?.statusCode == 200
+        else {
+            nativeMessage = "Source sync unavailable: showing the web view."
+            return
+        }
+        let zip = documents.appendingPathComponent("ruo-source.zip")
+        guard (try? data.write(to: zip)) != nil else { return }
+        FileManager.default.createFile(atPath: flag.path, contents: nil)
+        let message = PythonRuntime.runProject(
+            zip: zip,
+            into: documents.appendingPathComponent("ruo-project")
+        )
+        try? FileManager.default.removeItem(at: flag)
+        if let message {
+            nativeMessage = message
+        } else {
+            close()
+        }
+    }
+
+    private func nativeBanner(_ message: String) -> some View {
+        VStack {
+            Spacer()
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                Text(message)
+                    .font(.caption)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button {
+                    nativeMessage = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                }
+                .accessibilityLabel("Dismiss")
+            }
+            .padding(12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: Design.Radius.large))
+            .padding(12)
+        }
     }
 
     private var menuButton: some View {
