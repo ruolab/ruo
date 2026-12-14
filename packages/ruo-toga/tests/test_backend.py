@@ -165,3 +165,10 @@ def test_css_rules_map_per_side_borders() -> None:
     joined = " ".join(rules)
     assert "border-top: 3px solid" in joined
     assert "border-right: 1px dashed" in joined
+
+
+def test_empty_colors_are_ignored() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(backgroundColor="", color="")})
+    # Toga's defaults, not the empty strings that used to crash the mount.
+    assert node.style.background_color is None

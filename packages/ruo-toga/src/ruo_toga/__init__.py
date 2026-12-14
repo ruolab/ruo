@@ -427,6 +427,8 @@ class TogaBackend:
         return None
 
     def _color(self, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
         resolved = self.theme.resolveColor(value)
         if resolved is None or "/" in resolved:
             return None

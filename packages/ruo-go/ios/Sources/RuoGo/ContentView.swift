@@ -78,8 +78,7 @@ struct ContentView: View {
     private func open(_ address: String) {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = ruoWebURL(from: text) else { return }
-        // The pairing token is one-time: this load redeems it, but keeping it
-        // would make the entry fail with a 401 on reopen.
+        // The pairing token expires: what we keep is the durable address.
         let durable = withoutToken(text)
         self.address = durable
         target = url

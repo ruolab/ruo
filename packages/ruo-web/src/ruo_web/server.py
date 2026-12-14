@@ -847,7 +847,7 @@ def _makeHandler(
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path == "/go":
-                # Pairing: the QR code carries a one-time token; the app itself
+                # Pairing: the QR code carries the pairing token; the app itself
                 # stays reachable for the browser preview.
                 if pairing is None:
                     self.send_error(404)

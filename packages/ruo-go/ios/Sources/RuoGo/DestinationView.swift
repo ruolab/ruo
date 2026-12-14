@@ -162,8 +162,8 @@ struct RuoWebView: UIViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor navigationResponse: WKNavigationResponse
         ) async -> WKNavigationResponsePolicy {
-            // The pairing token is one-time: scanning the same QR again gets a
-            // 401 from /go. The app itself is public, so open its address.
+            // An expired pairing token gets a 401 from /go. The app itself
+            // is public, so open its address.
             if let response = navigationResponse.response as? HTTPURLResponse,
                 response.statusCode == 401,
                 let address = response.url?.absoluteString

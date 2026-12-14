@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-def test_pairing_address_carries_a_single_use_token() -> None:
+def test_pairing_address_carries_a_reusable_token() -> None:
     from ruo.pairing import PairingStore, tokenFromUrl
 
     now = [0.0]
@@ -14,7 +14,11 @@ def test_pairing_address_carries_a_single_use_token() -> None:
     token = tokenFromUrl(url)
     assert token
     assert store.redeem(token)
-    assert not store.redeem(token)
+    # Rescanning the same QR works, and slides the expiry forward.
+    now[0] = 550.0
+    assert store.redeem(token)
+    now[0] = 1100.0
+    assert store.redeem(token)
 
 
 def test_pairing_token_expires_after_ten_minutes() -> None:

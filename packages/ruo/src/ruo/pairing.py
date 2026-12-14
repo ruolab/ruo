@@ -1,4 +1,4 @@
-"""Ruo Go pairing: one-time tokens and the address carried by the QR code.
+"""Ruo Go pairing: the token and the address carried by the QR code.
 
 The dev server side: the terminal QR code is the only delivery of the token,
 which the Ruo Go client redeems on ``/go``. The client itself lives in
@@ -54,8 +54,10 @@ class PairingToken:
 
 
 class PairingStore:
-    """One live pairing token: single use, expiring after *ttl* seconds.
+    """One live pairing token: reusable while used, expiring after *ttl*.
 
+    A rescan of the same QR works (the token is not consumed) and renews
+    its expiry, so the printed QR stays valid as long as it is used.
     Thread-safe: the dev server redeems tokens from HTTP handlers while the
     terminal may print a fresh QR at any time.
     """
@@ -82,7 +84,11 @@ class PairingStore:
             return token
 
     def redeem(self, value: str | None) -> bool:
-        """Accept *value* once: False when unknown, reused or expired."""
+        """Accept *value* while it is live: False when unknown or expired.
+
+        The token stays valid and its expiry slides forward: scanning the
+        same QR again never fails.
+        """
         if not value:
             return False
         with self._lock:
@@ -91,7 +97,7 @@ class PairingStore:
                 return False
             if not hmac.compare_digest(token.value, value):
                 return False
-            self._token = None
+            self._token = PairingToken(token.value, token.issuedAt, self.clock() + self.ttl)
             return True
 
     def address(self, base: str) -> str:
