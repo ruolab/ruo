@@ -275,7 +275,8 @@ struct DestinationView: View {    let url: URL
             FileManager.default.createFile(atPath: flag.path, contents: nil)
             failure = PythonRuntime.runProject(
                 zip: documents.appendingPathComponent("ruo-source.zip"),
-                into: documents.appendingPathComponent("ruo-project")
+                into: documents.appendingPathComponent("ruo-project"),
+                server: URL(string: "/source.zip", relativeTo: url) ?? url
             )
             try? FileManager.default.removeItem(at: flag)
         } else {

@@ -19,13 +19,19 @@ enum PythonRuntime {
         return true
     }
 
-    /// Extracts the synced project and runs it natively.
+    /// Extracts the synced project, runs it natively and keeps it in sync
+    /// with the dev server.
     ///
     /// Returns the error to show, or nil when the native app started.
-    static func runProject(zip: URL, into directory: URL) -> String? {
+    static func runProject(zip: URL, into directory: URL, server: URL) -> String? {
         let log = directory.deletingLastPathComponent().appendingPathComponent("ruo-native.log")
         try? FileManager.default.removeItem(at: log)
-        let started = run(project(zip: pythonLiteral(zip.path), directory: pythonLiteral(directory.path), log: pythonLiteral(log.path)))
+        let started = run(project(
+            zip: pythonLiteral(zip.path),
+            directory: pythonLiteral(directory.path),
+            log: pythonLiteral(log.path),
+            server: pythonLiteral(server.absoluteString)
+        ))
         guard !started else { return nil }
         return (try? String(contentsOf: log, encoding: .utf8)) ?? "The native runtime failed."
     }
@@ -35,7 +41,7 @@ enum PythonRuntime {
         "'" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
     }
 
-    private static func project(zip: String, directory: String, log: String) -> String {
+    private static func project(zip: String, directory: String, log: String, server: String) -> String {
         """
         import os, sys, shutil, zipfile
         PROJECT = \(directory)
@@ -54,22 +60,33 @@ enum PythonRuntime {
             install([PROJECT])
 
             import importlib
+            import io
             import toga
-            from rubicon.objc import ObjCClass
+            from rubicon.objc import NSObject, ObjCClass, SEL, objc_method
             from toga.style import Pack
 
             from ruo import Element, Root
             from ruo.layout import Size
-            from ruo_toga import TogaBackend
+            from ruo_toga import TogaBackend, _purgeModules
 
-            element = None
+            def resolve(value):
+                return value if isinstance(value, Element) else value()
+
+            entry = None
             for name in ("main.py", "app.py"):
                 if os.path.isfile(os.path.join(PROJECT, name)):
-                    module = importlib.import_module(name[:-3])
-                    element = getattr(module, "app", None)
-                    if element is not None:
-                        break
-            if element is None:
+                    entry = name[:-3]
+                    break
+
+            if entry is not None:
+
+                def build():
+                    module = importlib.import_module(entry)
+                    value = getattr(module, "app", None)
+                    if value is None:
+                        raise RuntimeError(entry + ".py has no app")
+                    return value
+            else:
                 from ruo.element import el
                 from ruo_router import Router, RouterView, scanApp
 
@@ -80,10 +97,17 @@ enum PythonRuntime {
                     raise RuntimeError("no entry: main.py/app.py with app, or app/ routes")
                 scanned = scanApp(appdir)
                 router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
-                element = el(RouterView, router=router)
+
+                def build():
+                    scanned = scanApp(appdir)
+                    router.routes = scanned.routes
+                    router.notFound = scanned.notfound
+                    router.errors = scanned.errors
+                    return el(RouterView, router=router)
 
             backend = TogaBackend()
             windows = {}
+            state = {}
 
             def close():
                 windows["toga"].hidden = True
@@ -92,7 +116,8 @@ enum PythonRuntime {
             def startup(app, **kwargs):
                 container = toga.Box(style=Pack(direction="column", flex=1))
                 root = Root(backend, container, size=Size(390, 844))
-                root.render(element if isinstance(element, Element) else element())
+                root.render(resolve(build()))
+                state["root"] = root
                 return container
 
             app = toga.App(formal_name="Ruo", app_id="org.ruolab.ruo", startup=startup)
@@ -107,6 +132,42 @@ enum PythonRuntime {
             windows["toga"] = toga_window
             toga_window.windowScene = previous.windowScene
             toga_window.makeKeyAndVisible()
+
+            # Hot reload: poll the dev server with If-None-Match, re-sync when
+            # the sources change, purge the project modules and reconcile in
+            # the same Root.
+            import urllib.request
+
+            SOURCE = \(server)
+            NSTimer = ObjCClass("NSTimer")
+
+            class Watcher(NSObject):
+                @objc_method
+                def check_(self, timer):
+                    try:
+                        request = urllib.request.Request(SOURCE, method="HEAD")
+                        with urllib.request.urlopen(request, timeout=2) as response:
+                            tag = response.headers.get("ETag")
+                        if "tag" not in state:
+                            state["tag"] = tag
+                            return
+                        if tag is None or tag == state["tag"]:
+                            return
+                        state["tag"] = tag
+                        with urllib.request.urlopen(SOURCE, timeout=5) as response:
+                            payload = response.read()
+                        zipfile.ZipFile(io.BytesIO(payload)).extractall(PROJECT)
+                        _purgeModules(PROJECT)
+                        importlib.invalidate_caches()
+                        state["root"].render(resolve(build()))
+                    except BaseException:
+                        import traceback
+
+                        open(LOG, "a").write(traceback.format_exc())
+
+            NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1.0, Watcher(), SEL("check:"), None, True
+            )
         except BaseException:
             import traceback
 
