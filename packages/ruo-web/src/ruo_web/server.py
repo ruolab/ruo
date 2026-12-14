@@ -854,8 +854,14 @@ def _makeHandler(
                     return
                 token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
                 if not pairing.redeem(token):
+                    print(
+                        "  Ruo Go   pairing token already used or expired: scan the new QR",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.send_error(401)
                     return
+                print("  Ruo Go   paired", file=sys.stderr, flush=True)
                 self.send_response(302)
                 self.send_header("Location", "/")
                 self.end_headers()
@@ -902,6 +908,11 @@ def _makeHandler(
                 self.send_header("Content-Length", str(len(source)))
                 self.end_headers()
                 self.wfile.write(source)
+                print(
+                    f"  Ruo Go   synced the sources ({len(source) // 1024} KiB)",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 return
             if path == "/sw.js":
                 data = _SERVICE_WORKER.encode("utf-8")
@@ -956,6 +967,11 @@ def _makeHandler(
                     self._json({"error": "not found"}, 404)
                     return
                 _appendNativeLog(root, raw)
+                print(
+                    "  Ruo Go   " + raw.decode("utf-8", "replace").strip(),
+                    file=sys.stderr,
+                    flush=True,
+                )
                 self._json({"ok": True})
                 return
             if path != "/event":
