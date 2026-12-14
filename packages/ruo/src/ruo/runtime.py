@@ -17,6 +17,7 @@ from typing import Any, cast
 from ruo.css import (
     Environment,
     MatchNode,
+    _matchNodeKey,
     combinedStylesheet,
     dynamicPseudoClasses,
     emptyStyle,
@@ -224,6 +225,8 @@ class HostInstance:
     mounted: list[Instance] = field(default_factory=list)
     exiting: bool = False
     lastFrame: Frame | None = None
+    #: What ``_hostProps`` read last time, to skip it when nothing changed.
+    hostInputs: tuple[Any, ...] | None = None
 
 
 @dataclass
@@ -2616,6 +2619,52 @@ def _resolveContainerUnits(value: Any, size: Size) -> Any:
     return value
 
 
+def _hostInputs(
+    motionElement: Element, element: Element, parentNode: Any, root: Root, nodeMatch: MatchNode
+) -> tuple[Any, ...] | None:
+    """Everything ``_hostProps`` depends on, or None when it reads more.
+
+    Container queries and container units read ancestor frames, and motion
+    props change over time, so those elements are always recomputed.
+    """
+    if motionElement is not element:
+        return None
+    styles = root.styles
+    if styles is not None and hasContainerQueries(styles):
+        return None
+    props = element.props
+    if _containsContainerUnits(props):
+        return None
+    parentProps = getattr(parentNode, "props", None)
+    parentStyle = parentVariables = None
+    if isinstance(parentProps, Mapping):
+        parentStyle = parentProps.get("style")
+        parentVariables = parentProps.get("_variables")
+    return (
+        props,
+        parentStyle,
+        parentVariables,
+        _matchNodeKey(nodeMatch) if styles is not None else None,
+        styles,
+        root.size,
+        root.environment,
+    )
+
+
+def _sameHostInputs(previous: tuple[Any, ...], current: tuple[Any, ...]) -> bool:
+    # Parent style, variables, the interned selector key and the sheet are
+    # compared by identity: an equal but rebuilt object is a (rare) miss.
+    return (
+        previous[1] is current[1]
+        and previous[2] is current[2]
+        and previous[3] is current[3]
+        and previous[4] is current[4]
+        and previous[5] == current[5]
+        and previous[6] == current[6]
+        and previous[0] == current[0]
+    )
+
+
 def _hostProps(
     element: Element,
     parentNode: Any = None,
@@ -2951,22 +3000,32 @@ def _reconcile(
             element, matchParent, instance.node, selectorTraits(root.styles).attributes
         )
         nodeMatch = _withBackendPseudo(nodeMatch, instance.node)
-        props = _hostProps(
-            motionElement,
-            parentNode,
-            root.styles,
-            root.size,
-            root.environment,
-            matchNode=nodeMatch,
-        )
-        props = _injectPseudoEvents(
-            dict(props), instance.node, root, dynamicPseudoClasses(root.styles)
-        )
-        root.syncListeners(instance.node, props)
-        # @starting-style only participates in the first style of a mounted node.
-        props.pop("_startingStyle", None)
-        root.host.updateInstance(instance.node, props, instance.props)
-        instance.props = props
+        inputs = _hostInputs(motionElement, element, parentNode, root, nodeMatch)
+        previous = instance.hostInputs
+        if inputs is not None and previous is not None and _sameHostInputs(previous, inputs):
+            # Same props, parent style, selector context and viewport: the
+            # resolved props are the ones already applied to the host node.
+            props = dict(instance.props)
+        else:
+            props = dict(
+                _hostProps(
+                    motionElement,
+                    parentNode,
+                    root.styles,
+                    root.size,
+                    root.environment,
+                    matchNode=nodeMatch,
+                )
+            )
+            props = _injectPseudoEvents(
+                props, instance.node, root, dynamicPseudoClasses(root.styles)
+            )
+            root.syncListeners(instance.node, props)
+            # @starting-style only participates in the first style of a mounted node.
+            props.pop("_startingStyle", None)
+            root.host.updateInstance(instance.node, props, instance.props)
+            instance.props = props
+        instance.hostInputs = inputs
         styleProp = props.get("style")
         renderedChildren = _childrenWithGeneratedPseudo(
             element.children,
@@ -3001,7 +3060,11 @@ def _mountHost(
         raise TypeError("expected a host component")
     kind = element.type
     motionElement = _applyAnimate(element, root, None, mounted=True)
-    nodeMatch = matchNode or _matchNodeForElement(element, matchParent)
+    nodeMatch = matchNode or _matchNodeForElement(
+        element,
+        matchParent,
+        withAttributes=root.styles is None or selectorTraits(root.styles).attributes,
+    )
     props = _hostProps(
         motionElement,
         parentNode,
@@ -3020,6 +3083,11 @@ def _mountHost(
     )
     root.host.updateInstance(node, interactive, previousProps)
     instance = HostInstance(kind, node, interactive, parentNode, element.key)
+    if "_startingStyle" not in interactive:
+        # A mounted @starting-style must be dropped by the next update.
+        instance.hostInputs = _hostInputs(
+            motionElement, element, parentNode, root, _withBackendPseudo(nodeMatch, node)
+        )
     styleProp = interactive.get("style")
     renderedChildren = _childrenWithGeneratedPseudo(
         element.children,

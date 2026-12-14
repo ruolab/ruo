@@ -538,3 +538,37 @@ def test_text_inherits_the_parent_cursor() -> None:
     text = view.children[0]
     assert isinstance(text, Node)
     assert text.props["style"].cursor == "pointer"
+
+
+def test_unchanged_host_props_skip_the_host_update() -> None:
+    from ruo.element import el
+    from ruo.layout import Size
+    from ruo.runtime import Root
+    from ruo.style import Style
+    from ruo_test import HeadlessBackend
+
+    backend = HeadlessBackend()
+    updates: list[str] = []
+    original = backend.updateInstance
+
+    def spy(node: Any, props: Any, previous: Any) -> None:
+        updates.append(str(props.get("id")))
+        original(node, props, previous)
+
+    backend.updateInstance = spy  # type: ignore[method-assign]
+    root = Root(backend, backend.createRoot(), size=Size(100, 100))
+
+    def tree(color: str) -> object:
+        return el(
+            "View",
+            id="outer",
+            style=Style(width=50),
+            children=[el("View", id="inner", style=Style(backgroundColor=color))],
+        )
+
+    root.render(tree("#000"))  # type: ignore[arg-type]
+    updates.clear()
+    root.render(tree("#000"))  # type: ignore[arg-type]
+    assert updates == []
+    root.render(tree("#fff"))  # type: ignore[arg-type]
+    assert updates == ["inner"]
