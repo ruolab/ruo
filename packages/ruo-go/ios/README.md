@@ -26,9 +26,17 @@ Signing uses the Apple ID configured with `xtool auth login`.
 ## Connect
 
 The app starts on the address stored in `ruo.address` (default
-`ruo://127.0.0.1:8000`). Enter the `ruo://` address printed by `ruo start`
-(Ruo Go / desktop terminal) and press **Connect**, or scan the terminal QR
-code: it encodes `ruo://machine:port`, and the `ruo` URL scheme opens Ruo Go
-on that address. The refresh button reloads the web view.
+`ruo://127.0.0.1:8000`). Three ways in:
 
-Local http is allowed through `NSAllowsLocalNetworking` (see `Info.plist`).
+- **Scan QR Code** in the app: the camera reads the terminal QR code printed
+  by `ruo start` (`ruo://machine:port` with its one-time token);
+- the terminal QR code scanned by the system Camera app: the `ruo` URL scheme
+  opens Ruo Go on that address;
+- type the address printed by `ruo start` and press **Connect**.
+
+Opened projects are kept under **Recent**. In a project, the floating pill
+goes back **Home**, reloads, and holds **Copy Address** and **Open in
+Browser**.
+
+Local http is allowed through `NSAllowsLocalNetworking`, and the scanner
+through `NSCameraUsageDescription` (see `Info.plist`).

@@ -1,10 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The Ruo Go home: open a dev server by address or from the recent list.
-///
-/// The QR code printed by `ruo start` opens the app through the `ruo` URL
-/// scheme, so scanning needs no screen here.
+/// The Ruo Go home: scan a QR code, reopen a recent project, or type an
+/// address. The Expo Go model, with the Ruo dev server.
 struct HomeView: View {
     @Binding var address: String
     let recent: [RecentProject]
@@ -13,22 +11,23 @@ struct HomeView: View {
 
     @FocusState private var fieldFocused: Bool
     @State private var invalid = false
+    @State private var scanning = false
+    @State private var pendingScan: String?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    addressRow
-                    connectButton
-                } header: {
-                    Text("Dev server").textCase(nil)
+                    scanButton
                 } footer: {
-                    footer
+                    Text("Point the camera at the QR code printed by ruo start.")
                 }
 
                 Section {
                     if recent.isEmpty {
-                        emptyState
+                        Text("Projects you open show up here.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     } else {
                         ForEach(recent) { project in
                             RecentRow(project: project, open: { open(project.address) })
@@ -43,14 +42,41 @@ struct HomeView: View {
                     }
                 } header: {
                     Text("Recent").textCase(nil)
+                }
+
+                Section {
+                    addressRow
+                    connectButton
+                } header: {
+                    Text("Dev server").textCase(nil)
                 } footer: {
-                    Text("Ruo Go and ruo start must be on the same Wi-Fi.")
+                    footer
                 }
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Ruo Go")
         }
+        .fullScreenCover(isPresented: $scanning, onDismiss: openPendingScan) {
+            ScannerSheet { code in
+                pendingScan = code
+                scanning = false
+            }
+        }
+    }
+
+    private var scanButton: some View {
+        Button {
+            scanning = true
+        } label: {
+            Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(RuoTheme.brand)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .listRowBackground(Color.clear)
     }
 
     /// The address, read like a terminal prompt: the signature of a dev tool.
@@ -118,21 +144,14 @@ struct HomeView: View {
             Label("That address is not a Ruo URL.", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(RuoTheme.danger)
         } else {
-            Text("Scan the QR code printed by ruo start, or enter its address.")
+            Text("Ruo Go and ruo start must be on the same Wi-Fi.")
         }
     }
 
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No projects yet")
-            } icon: {
-                RuoMark(size: 34)
-            }
-        } description: {
-            Text("Open a dev server and it shows up here.")
-        }
-        .listRowSeparator(.hidden)
+    private func openPendingScan() {
+        guard let code = pendingScan else { return }
+        pendingScan = nil
+        open(code)
     }
 
     private func connect() {

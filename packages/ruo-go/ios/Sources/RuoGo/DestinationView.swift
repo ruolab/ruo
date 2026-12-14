@@ -187,6 +187,28 @@ struct DestinationView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Reload")
+
+            Divider()
+                .frame(height: 16)
+
+            Menu {
+                Button {
+                    UIPasteboard.general.string = url.absoluteString
+                    Haptics.tap()
+                } label: {
+                    Label("Copy Address", systemImage: "doc.on.doc")
+                }
+                Button {
+                    UIApplication.shared.open(url)
+                } label: {
+                    Label("Open in Browser", systemImage: "safari")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
         }
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.primary)

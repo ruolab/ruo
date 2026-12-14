@@ -17,6 +17,8 @@
     </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Ruo Go connects to your Ruo dev server on the local network.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Ruo Go scans the QR code printed by ruo start to open your project.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
