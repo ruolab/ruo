@@ -1,86 +1,4 @@
 import SwiftUI
-import WebKit
-
-/// `ruo://machine:port` (or an http URL) as the address the web view loads.
-func ruoWebURL(from address: String) -> URL? {
-    let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, var components = URLComponents(string: text) else { return nil }
-    if components.scheme == "ruo" {
-        components.scheme = "http"
-    }
-    guard components.scheme == "http" || components.scheme == "https", components.host != nil else {
-        return nil
-    }
-    if components.path.isEmpty {
-        components.path = "/"
-    }
-    return components.url
-}
-
-/// The Ruo app running in the dev server, shown in a web view.
-struct RuoWebView: UIViewRepresentable {
-    let url: URL
-    let reloadToken: Int
-    @Binding var error: String?
-
-    func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
-        view.navigationDelegate = context.coordinator
-        context.coordinator.loaded = url
-        view.load(URLRequest(url: url))
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        let coordinator = context.coordinator
-        if coordinator.lastReload != reloadToken {
-            coordinator.lastReload = reloadToken
-            // After a pairing redirect the view is on "/": reload that page,
-            // not the one-time /go URL. A failed first load has no page yet.
-            if view.url == nil {
-                view.load(URLRequest(url: url))
-            } else {
-                view.reload()
-            }
-        } else if coordinator.loaded != url {
-            // Only a real address change loads again: a state update must not
-            // replay the one-time pairing URL.
-            coordinator.loaded = url
-            view.load(URLRequest(url: url))
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(error: $error)
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        var lastReload = 0
-        var loaded: URL?
-        @Binding var error: String?
-
-        init(error: Binding<String?>) {
-            _error = error
-        }
-
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-            error = nil
-        }
-
-        func webView(
-            _ view: WKWebView,
-            didFailProvisionalNavigation navigation: WKNavigation!,
-            withError failure: Error
-        ) {
-            let code = (failure as NSError).code
-            error = code == NSURLErrorCannotConnectToHost
-                || code == NSURLErrorTimedOut
-                || code == NSURLErrorCannotFindHost
-                ? "Cannot reach the Ruo server. Same Wi-Fi? Is ruo start running, and the port right? Local network permission allowed for Ruo Go?"
-                : failure.localizedDescription
-        }
-    }
-}
 
 /// A recently opened dev server, kept across launches.
 struct RecentProject: Codable, Identifiable {
@@ -106,6 +24,7 @@ struct ContentView: View {
         Group {
             if let target {
                 DestinationView(url: target) { self.target = nil }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 HomeView(
                     address: $address,
@@ -113,8 +32,10 @@ struct ContentView: View {
                     open: open,
                     remove: remove
                 )
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
+        .animation(.snappy(duration: 0.3), value: target)
         .onAppear {
             if let launchAddress {
                 open(launchAddress)
