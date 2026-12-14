@@ -32,12 +32,12 @@ from ruo.element import Element
 from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
 from ruo.gestures import GestureDetector
 from ruo.go import (
+    Device,
     PairingStore,
     androidDevices,
     iosDevices,
-    launchAndroid,
     launchHint,
-    launchIos,
+    launchTarget,
 )
 from ruo.layout import Size
 from ruo.net import localAddress
@@ -1142,8 +1142,30 @@ def _installCommands(
             print(f"  Ruo Go   {goBase()}", file=sys.stderr, flush=True)
         menu()
 
+    pending: list[tuple[str, list[Device]]] = []
+
+    def openTarget(target: str, devices: list[Device], index: int | None = None) -> None:
+        """Open the project URL on the chosen device, or the platform default."""
+        device = devices[index] if index is not None else (devices[0] if devices else None)
+        url = webUrl()
+        # The project URL, not the Ruo Go pairing one: i/a only drive the
+        # platform tooling, installed or not.
+        problem = launchTarget(target, url, device)
+        if problem is None:
+            print(f"  opened {target} at {url}", file=sys.stderr, flush=True)
+        else:
+            # The tool's own error, then the next step. The QR stays one key
+            # away (h) instead of flooding the terminal.
+            print(f"  {problem}", file=sys.stderr, flush=True)
+            print(f"  {launchHint(target, devices)}", file=sys.stderr, flush=True)
+
     def command(key: str) -> None:
         key = key.lower()
+        if pending:
+            target, devices = pending.pop()
+            if key.isdigit() and 1 <= int(key) <= len(devices):
+                openTarget(target, devices, int(key) - 1)
+                return
         if key == "r":
             started = time.perf_counter()
             if webApp.rebuild():
@@ -1154,21 +1176,15 @@ def _installCommands(
         elif key in ("i", "a"):
             target = "android" if key == "a" else "ios"
             devices = androidDevices() if target == "android" else iosDevices()
-            launch = launchAndroid if target == "android" else launchIos
             names = ", ".join(device.name for device in devices) or "none found"
             print(f"  {target}: {names}", file=sys.stderr, flush=True)
-            # The project URL, not the Ruo Go pairing one: i/a only drive the
-            # platform tooling, installed or not.
-            url = webUrl()
-            first = next((device.target for device in devices if device.target), None)
-            problem = launch(url, first)
-            if problem is None:
-                print(f"  opened {target} at {url}", file=sys.stderr, flush=True)
+            if len(devices) > 1:
+                for number, device in enumerate(devices, 1):
+                    print(f"  {number}) {device.name}", file=sys.stderr, flush=True)
+                print("  press a number to choose the device", file=sys.stderr, flush=True)
+                pending.append((target, devices))
             else:
-                # The tool's own error, then the next step. The QR stays one
-                # key away (h) instead of flooding the terminal.
-                print(f"  {problem}", file=sys.stderr, flush=True)
-                print(f"  {launchHint(target, devices)}", file=sys.stderr, flush=True)
+                openTarget(target, devices)
         elif key == "w":
             url = webUrl()
             if not webbrowser.open(url):

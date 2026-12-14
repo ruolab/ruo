@@ -39,12 +39,12 @@ from ruo.events import (
 )
 from ruo.gestures import GestureDetector
 from ruo.go import (
+    Device,
     PairingStore,
     androidDevices,
     iosDevices,
-    launchAndroid,
     launchHint,
-    launchIos,
+    launchTarget,
 )
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
@@ -2722,9 +2722,32 @@ def run(
         url = str(state.get("webUrl") or "")
         return url.rsplit(":", 1)[-1].rstrip("/") if url else ""
 
+    pendingDevices: list[tuple[str, list[Device]]] = []
+
+    def openTarget(target: str, devices: list[Device], index: int | None = None) -> None:
+        """Open the project URL on the chosen device, or the platform default."""
+        device = devices[index] if index is not None else (devices[0] if devices else None)
+        url = str(state.get("webUrl") or "")
+        if not url:
+            log("the web server is not running")
+            return
+        problem = launchTarget(target, url, device)
+        if problem is None:
+            log(f"opened {target} at {url}")
+        else:
+            # The tool's own error, then the next step. The QR stays one key
+            # away (h) instead of flooding the terminal.
+            log(f"{target}: {problem}")
+            log(launchHint(target, devices))
+
     def command(key: str) -> None:
         """Expo-style development command, from the terminal or the dev bar."""
         key = key.lower()
+        if pendingDevices:
+            target, devices = pendingDevices.pop()
+            if key.isdigit() and 1 <= int(key) <= len(devices):
+                openTarget(target, devices, int(key) - 1)
+                return
         if key == "r":
             reloadApp()
         elif key == "d":
@@ -2754,21 +2777,15 @@ def run(
             target = "android" if key == "a" else "ios"
             state["target"] = target
             devices = androidDevices() if target == "android" else iosDevices()
-            launch = launchAndroid if target == "android" else launchIos
             names = ", ".join(device.name for device in devices) or "none found"
             log(f"{target}: {names}")
-            first = next((device.target for device in devices if device.target), None)
-            # The project URL, not the Ruo Go pairing one: i/a only drive the
-            # platform tooling, installed or not.
-            url = str(state.get("webUrl") or "")
-            problem = launch(url, first) if url else "the web server is not running"
-            if problem is None:
-                log(f"opened {target} at {url}")
+            if len(devices) > 1:
+                for number, device in enumerate(devices, 1):
+                    log(f"{number}) {device.name}")
+                log("press a number to choose the device")
+                pendingDevices.append((target, devices))
             else:
-                # The tool's own error, then the next step. The QR stays one
-                # key away (h) instead of flooding the terminal.
-                log(f"{target}: {problem}")
-                log(launchHint(target, devices))
+                openTarget(target, devices)
             return
         elif key == "q":
             state["quit"] = True

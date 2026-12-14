@@ -52,17 +52,18 @@ def test_pairing_address_keeps_the_existing_query() -> None:
 
 
 def test_native_launchers_need_their_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ruo.go import launchAndroid, launchIos
+    from ruo.go import launchAndroid, launchIosSimulator
 
+    monkeypatch.setattr("ruo.go.sys.platform", "darwin")
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: None)
-    assert launchIos("ruo://machine:8000/go") is not None
-    assert launchAndroid("ruo://machine:8000/go") is not None
+    assert launchIosSimulator("http://machine:8000/") is not None
+    assert launchAndroid("http://machine:8000/") is not None
 
 
 def test_ios_launcher_opens_the_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
-    from ruo.go import launchIos
+    from ruo.go import launchIosSimulator
 
     calls: list[list[str]] = []
 
@@ -74,10 +75,8 @@ def test_ios_launcher_opens_the_simulator(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
-    assert launchIos("ruo://machine:8000/go?token=abc") is None
-    assert calls == [
-        ["/usr/bin/xcrun", "simctl", "openurl", "booted", "ruo://machine:8000/go?token=abc"]
-    ]
+    assert launchIosSimulator("http://machine:8000/") is None
+    assert calls == [["/usr/bin/xcrun", "simctl", "openurl", "booted", "http://machine:8000/"]]
 
 
 def test_android_launcher_opens_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -275,21 +274,21 @@ def test_android_launcher_targets_the_chosen_device(monkeypatch: pytest.MonkeyPa
 
 
 def test_ios_launcher_explains_it_needs_macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ruo.go import launchIos
+    from ruo.go import launchIosSimulator
 
     monkeypatch.setattr("ruo.go.sys.platform", "linux")
     monkeypatch.setattr("ruo.go.shutil.which", lambda name: None)
-    problem = launchIos("http://machine:8000/", "00008110-000944C11A62401E")
+    problem = launchIosSimulator("http://machine:8000/", "00008110-000944C11A62401E")
     assert problem is not None
     assert "macOS" in problem
 
 
-def test_ios_launcher_uses_xtool_without_a_simulator(
+def test_iphone_launcher_uses_xtool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
 
-    from ruo.go import launchIos
+    from ruo.go import launchIphone
 
     calls: list[list[str]] = []
 
@@ -302,7 +301,7 @@ def test_ios_launcher_uses_xtool_without_a_simulator(
     monkeypatch.setattr("ruo.go.subprocess.run", run)
 
     url = "http://192.168.1.72:8000/"
-    assert launchIos(url, "00008110-000944C11A62401E") is None
+    assert launchIphone(url, "00008110-000944C11A62401E") is None
     assert calls == [
         [
             "/usr/local/bin/xtool",
@@ -342,4 +341,31 @@ def test_launch_hint_boots_a_simulator_on_macos(monkeypatch: pytest.MonkeyPatch)
     from ruo.go import Device, launchHint
 
     monkeypatch.setattr("ruo.go.sys.platform", "darwin")
-    assert "simulator" in launchHint("ios", [Device("iPhone 15 (Shutdown)", "AAAA-BBBB")])
+    simulator = Device("iPhone 15 (Shutdown)", "AAAA-BBBB", "simulator")
+    assert "simulator" in launchHint("ios", [simulator])
+
+
+def test_launch_target_dispatches_on_the_device_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from ruo.go import Device, launchTarget
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("ruo.go.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("ruo.go.subprocess.run", run)
+    monkeypatch.setattr("ruo.go.sys.platform", "darwin")
+
+    phone = Device("Espoir LOEMBA [usb]", "00008110-000944C11A62401E", "phone")
+    assert launchTarget("ios", "http://machine:8000/", phone) is None
+    assert calls[-1][0].endswith("xtool")
+
+    simulator = Device("iPhone 15 (Booted)", "AAAA-BBBB", "simulator")
+    assert launchTarget("ios", "http://machine:8000/", simulator) is None
+    assert calls[-1][0].endswith("xcrun")
