@@ -36,8 +36,7 @@ enum PythonRuntime {
         try? FileManager.default.removeItem(at: log)
         let started = run(project(zip: pythonLiteral(zip.path), directory: pythonLiteral(directory.path), log: pythonLiteral(log.path)))
         guard !started else { return nil }
-        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? "The native runtime failed."
-        return text.split(separator: "\n").last.map(String.init) ?? text
+        return (try? String(contentsOf: log, encoding: .utf8)) ?? "The native runtime failed."
     }
 
     /// *text* as a Python string literal.
@@ -54,9 +53,14 @@ enum PythonRuntime {
             shutil.rmtree(PROJECT, ignore_errors=True)
             zipfile.ZipFile(\(zip)).extractall(PROJECT)
             os.chdir(PROJECT)
-            for entry in (PROJECT, os.path.join(PROJECT, "src")):
-                if entry not in sys.path:
+            for entry in (os.path.join(PROJECT, "src"), PROJECT):
+                if os.path.isdir(entry) and entry not in sys.path:
                     sys.path.insert(0, entry)
+
+            # Project files may hold JSX: the same import hook as ruo start.
+            from ruo_lang.import_hook import install
+
+            install([PROJECT])
 
             import importlib
             import toga

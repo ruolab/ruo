@@ -251,7 +251,7 @@ struct DestinationView: View {
             failure = "Source sync unavailable: is ruo start running?"
         }
         if let failure {
-            nativeMessage = failure
+            nativeMessage = failure.split(separator: "\n").last.map(String.init) ?? failure
             report("Native runtime failed for \(url.absoluteString):\n\(failure)")
             withAnimation(.snappy) { nativeDone = true }
         } else {

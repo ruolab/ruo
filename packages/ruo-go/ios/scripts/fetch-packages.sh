@@ -32,4 +32,5 @@ fi
 cp -R ../../../packages/ruo/src/ruo "$SITE/"
 cp -R ../../../packages/ruo-toga/src/ruo_toga "$SITE/"
 cp -R ../../../packages/ruo-router/src/ruo_router "$SITE/"
-find "$SITE/ruo" "$SITE/ruo_toga" "$SITE/ruo_router" -name __pycache__ -type d -exec rm -rf {} +
+cp -R ../../../packages/ruo-lang/src/ruo_lang "$SITE/"
+find "$SITE/ruo" "$SITE/ruo_toga" "$SITE/ruo_router" "$SITE/ruo_lang" -name __pycache__ -type d -exec rm -rf {} +
