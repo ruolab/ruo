@@ -1,7 +1,7 @@
 [project]
 name = "demo"
 version = "0.1.0"
-description = "A Ruo application"
+description = "A WhatsApp-style chat UI built with Ruo"
 requires-python = ">=3.12"
 dependencies = [
     "ruo>=0.1.0",

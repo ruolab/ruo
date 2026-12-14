@@ -1,17 +1,25 @@
-from ruo import View
+"""The responsive shell: desktop rail, mobile header, then the screen."""
 
-from components.BottomNav import BottomNav
-from components.Sidebar import Sidebar
+from __future__ import annotations
+
+from ruo import View, useRouter
+
+from components.MobileHeader import MobileHeader
+from components.NavRail import NavRail
 
 
 def AppShell(children=()):
-    # The responsive frame: sidebar on desktop, bottom bar on mobile.
+    """Wide screens get the rail; narrow screens get the tab header."""
+    router = useRouter()
+    inChat = router.pathname.startswith("/chat/")
     return (
-        <View className="app flex-col">
-            <View className="flex-1 flex-row min-w-0">
-                <Sidebar />
-                <View className="flex-1 flex-col gap-4 p-5 overflow-auto">{children}</View>
+        <View className="wa-app">
+            <View className="wa-shell">
+                <NavRail />
+                <View className="wa-main">
+                    {None if inChat else <MobileHeader />}
+                    {children}
+                </View>
             </View>
-            <BottomNav />
         </View>
     )

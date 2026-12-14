@@ -1,4 +1,0 @@
-ITEMS = (
-    ("Home", "/"),
-    ("About", "/about"),
-)
