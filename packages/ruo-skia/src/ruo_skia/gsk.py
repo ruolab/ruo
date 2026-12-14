@@ -2758,10 +2758,12 @@ def run(
             names = ", ".join(device.name for device in devices) or "none found"
             log(f"{target}: {names}")
             first = next((device.target for device in devices if device.target), None)
-            url = pairingUrl()
-            problem = launch(url, first) if url else "the dev server has no port"
+            # The project URL, not the Ruo Go pairing one: i/a only drive the
+            # platform tooling, installed or not.
+            url = str(state.get("webUrl") or "")
+            problem = launch(url, first) if url else "the web server is not running"
             if problem is None:
-                log(f"opened Ruo Go on {target}")
+                log(f"opened {target} at {url}")
             else:
                 # The tool's own error, then the next step. The QR stays one
                 # key away (h) instead of flooding the terminal.

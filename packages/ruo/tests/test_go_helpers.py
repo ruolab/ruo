@@ -274,33 +274,13 @@ def test_android_launcher_targets_the_chosen_device(monkeypatch: pytest.MonkeyPa
     assert calls[0][:3] == ["/usr/bin/adb", "-s", "emulator-5554"]
 
 
-def test_ios_launcher_uses_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-
+def test_ios_launcher_explains_it_needs_macos(monkeypatch: pytest.MonkeyPatch) -> None:
     from ruo.go import launchIos
 
-    calls: list[list[str]] = []
-
-    def run(command: list[str], **kwargs: object) -> SimpleNamespace:
-        calls.append(command)
-        return SimpleNamespace(returncode=0)
-
     monkeypatch.setattr("ruo.go.sys.platform", "linux")
-    monkeypatch.setattr("ruo.go.shutil.which", lambda name: "/usr/local/bin/xtool")
-    monkeypatch.setattr("ruo.go.subprocess.run", run)
-
-    url = "ruo://machine:8000/go?token=abc"
-    assert launchIos(url, "00008110-000944C11A62401E") is None
-    assert calls == [
-        [
-            "/usr/local/bin/xtool",
-            "launch",
-            "--udid",
-            "00008110-000944C11A62401E",
-            "dev.ruo.go",
-            f"ruo-url={url}",
-        ]
-    ]
+    problem = launchIos("http://machine:8000/", "00008110-000944C11A62401E")
+    assert problem is not None
+    assert "macOS" in problem
 
 
 def test_launch_hint_names_the_next_step(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,7 +292,7 @@ def test_launch_hint_names_the_next_step(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "platform-tools" in launchHint("android", [])
 
     phone = [Device("Espoir LOEMBA [usb]: 00008110-000944C11A62401E", "00008110-000944C11A62401E")]
-    assert "APK" in launchHint("android", phone)
+    assert "adb devices" in launchHint("android", phone)
 
     from types import SimpleNamespace
 

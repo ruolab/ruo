@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from collections.abc import Callable, Iterator
 from http import server as httpServer
 from pathlib import Path
@@ -1156,18 +1157,22 @@ def _installCommands(
             launch = launchAndroid if target == "android" else launchIos
             names = ", ".join(device.name for device in devices) or "none found"
             print(f"  {target}: {names}", file=sys.stderr, flush=True)
-            url = pairing.address(goBase() + "/go") if pairing is not None else ""
+            # The project URL, not the Ruo Go pairing one: i/a only drive the
+            # platform tooling, installed or not.
+            url = webUrl()
             first = next((device.target for device in devices if device.target), None)
-            problem = launch(url, first) if url else "the dev server has no port"
+            problem = launch(url, first)
             if problem is None:
-                print(f"  opened Ruo Go on {target}", file=sys.stderr, flush=True)
+                print(f"  opened {target} at {url}", file=sys.stderr, flush=True)
             else:
                 # The tool's own error, then the next step. The QR stays one
                 # key away (h) instead of flooding the terminal.
                 print(f"  {problem}", file=sys.stderr, flush=True)
                 print(f"  {launchHint(target, devices)}", file=sys.stderr, flush=True)
         elif key == "w":
-            print(f"  web      {webUrl()}", file=sys.stderr, flush=True)
+            url = webUrl()
+            if not webbrowser.open(url):
+                print(f"  web      {url}", file=sys.stderr, flush=True)
         elif key in ("h", "?"):
             banner()
         elif key == "q":
