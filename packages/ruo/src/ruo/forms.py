@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ruo.element import Element, component, normalizeChildren
+from ruo.element import Element, normalizeChildren
 from ruo.runtime import useState
 
 __all__ = ["Form", "FormState", "Label"]
@@ -35,7 +33,7 @@ def _wire(
     """Attach value/change/submit handlers to the fields of a subtree."""
     props = dict(element.props)
     name = props.get("name")
-    if element.type == "TextInput" and isinstance(name, str):
+    if element.type == "Input" and isinstance(name, str):
         props["value"] = values.get(name, "")
         props["onChange"] = lambda value, name=name: setValues({**values, name: value})
         props["onSubmit"] = submit
@@ -50,6 +48,8 @@ def _wire(
 
 def _requestTarget(action: str, method: str, data: Mapping[str, str]) -> tuple[str, bytes | None]:
     """(url, body) for a form submitted to a URL."""
+    import urllib.parse
+
     method = method.upper()
     encoded = urllib.parse.urlencode(dict(data))
     if method in ("GET", "HEAD"):
@@ -59,6 +59,8 @@ def _requestTarget(action: str, method: str, data: Mapping[str, str]) -> tuple[s
 
 
 def _request(action: str, method: str, data: Mapping[str, str]) -> Any:
+    import urllib.request
+
     url, body = _requestTarget(action, method, data)
     request = urllib.request.Request(url, data=body, method=method.upper())
     if body is not None:
@@ -71,7 +73,6 @@ def _request(action: str, method: str, data: Mapping[str, str]) -> Any:
         return payload
 
 
-@component
 def Form(
     action: Callable[[Mapping[str, str]], Any] | str | None = None,
     method: str = "POST",
@@ -142,7 +143,6 @@ def _labelChildren(children: Any) -> Any:
     return children
 
 
-@component
 def Label(
     children: Any,
     className: str | None = None,

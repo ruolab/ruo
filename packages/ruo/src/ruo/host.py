@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from ruo.layout import Frame, Size
 from ruo.style import Style
 
-__all__ = ["HostConfig"]
+__all__ = [
+    "HostConfig",
+    "hostFactory",
+    "registerHostComponent",
+    "unregisterHostComponent",
+]
 
 
 class HostConfig(Protocol):
@@ -43,3 +48,31 @@ class HostConfig(Protocol):
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         """Measure text for layout."""
+
+
+# -- custom host components ---------------------------------------------------
+
+HostFactory = Callable[[Mapping[str, Any]], Any]
+
+_hostFactories: dict[str, HostFactory] = {}
+
+
+def registerHostComponent(name: str, factory: HostFactory) -> None:
+    """Let *name* be a host component rendered by *factory*.
+
+    A backend that does not implement the kind natively calls the factory to
+    create its node: this is how a plugin adds a widget (a chart, a map...) to
+    every backend that opts in. Registering the same name again replaces the
+    factory.
+    """
+    _hostFactories[str(name)] = factory
+
+
+def unregisterHostComponent(name: str) -> None:
+    """Forget a custom host component (tests, plugins unloaded)."""
+    _hostFactories.pop(str(name), None)
+
+
+def hostFactory(name: str) -> HostFactory | None:
+    """The factory registered for *name*, if any."""
+    return _hostFactories.get(str(name))

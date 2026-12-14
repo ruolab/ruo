@@ -81,7 +81,7 @@ class TogaBackend:
             box = toga.Box(children=[label], style=Pack(direction="column", align_items="start"))
             self._textBoxes[id(box)] = _TextBox(box, label)
             node = box
-        elif kind == "TextInput":
+        elif kind == "Input":
             node = toga.TextInput()
         elif kind == "Button":
             node = toga.Button("")
@@ -320,10 +320,23 @@ class TogaBackend:
         radius = self._px(style.borderRadius)
         if radius is not None:
             rules.append(f"border-radius: {int(radius)}px;")
+        borderColor = self._cssColor(style.borderColor) or "rgba(255, 255, 255, 0.1)"
         width = self._px(style.borderWidth)
         if width is not None:
-            color = self._cssColor(style.borderColor) or "rgba(255, 255, 255, 0.1)"
-            rules.append(f"border: {int(width)}px solid {color};")
+            rules.append(f"border: {int(width)}px solid {borderColor};")
+        baseStyle = style.borderStyle or "solid"
+        for edge in _EDGES:
+            edgeWidth = self._px(getattr(style, f"border{edge}Width"))
+            edgeColorValue = getattr(style, f"border{edge}Color")
+            edgeStyleValue = getattr(style, f"border{edge}Style")
+            if edgeWidth is None and edgeColorValue is None and edgeStyleValue is None:
+                continue
+            effectiveWidth = edgeWidth if edgeWidth is not None else (width or 0)
+            if effectiveWidth <= 0:
+                continue
+            edgeColor = self._cssColor(edgeColorValue) or borderColor
+            edgeStyle = edgeStyleValue or baseStyle
+            rules.append(f"border-{edge.lower()}: {int(effectiveWidth)}px {edgeStyle} {edgeColor};")
         for edge in _EDGES:
             padding = self._px(getattr(style, f"padding{edge}"))
             if padding is None:
@@ -343,6 +356,39 @@ class TogaBackend:
         fg = self._cssColor(style.color)
         if fg is not None:
             rules.append(f"color: {fg};")
+        decoration = style.textDecorationLine
+        if decoration:
+            rules.append(f"text-decoration-line: {decoration};")
+            if style.textDecorationStyle:
+                rules.append(f"text-decoration-style: {style.textDecorationStyle};")
+            decorationColor = self._cssColor(style.textDecorationColor)
+            if decorationColor is not None:
+                rules.append(f"text-decoration-color: {decorationColor};")
+        underlineOffset = self._px(style.textUnderlineOffset)
+        if underlineOffset is not None:
+            rules.append(f"text-underline-offset: {int(underlineOffset)}px;")
+        outlineWidth = self._px(style.outlineWidth)
+        if outlineWidth is not None and outlineWidth > 0:
+            outlineColor = (
+                self._cssColor(style.outlineColor) or self._cssColor(style.color) or "currentColor"
+            )
+            outlineStyle = style.outlineStyle or "solid"
+            rules.append(f"outline: {int(outlineWidth)}px {outlineStyle} {outlineColor};")
+            outlineOffset = self._px(style.outlineOffset)
+            if outlineOffset is not None:
+                rules.append(f"outline-offset: {int(outlineOffset)}px;")
+        if style.mixBlendMode:
+            rules.append(f"mix-blend-mode: {style.mixBlendMode};")
+        if style.isolation:
+            rules.append(f"isolation: {style.isolation};")
+        wordSpacing = self._px(style.wordSpacing)
+        if wordSpacing is not None:
+            rules.append(f"word-spacing: {int(wordSpacing)}px;")
+        fontStyle = str(style.fontStyle or "normal").strip().lower()
+        if fontStyle in ("italic", "oblique"):
+            rules.append(f"font-style: {fontStyle};")
+        if style.fontWeight is not None:
+            rules.append(f"font-weight: {style.fontWeight};")
         return rules
 
     def _cssColor(self, value: str | None) -> str | None:

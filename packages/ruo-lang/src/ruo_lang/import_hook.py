@@ -22,15 +22,27 @@ __all__ = ["JsxFinder", "JsxLoader", "install", "uninstall"]
 class JsxLoader(importlib.abc.Loader):
     """Loader that rewrites JSX in a Python source file before executing it."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, root: str | None = None) -> None:
         self.path = path
+        self.root = root
 
     def create_module(self, spec: ModuleSpec) -> types.ModuleType | None:
         return None
 
     def exec_module(self, module: types.ModuleType) -> None:
         source = importlib.util.decode_source(Path(self.path).read_bytes())
-        code = compile(transform(source, self.path), self.path, "exec", dont_inherit=True)
+        transformed = transform(source, self.path)
+        if transformed != source:
+            # JSX compiles to el(...) calls; provide the helper like a runtime.
+            from ruo.element import el
+
+            module.__dict__["el"] = el
+        if "__ruo_static__(" in transformed:
+            # Static imports resolve relative to the importing file.
+            from ruo_lang.static import staticLoader
+
+            module.__dict__["__ruo_static__"] = staticLoader(Path(self.path).parent, self.root)
+        code = compile(transformed, self.path, "exec", dont_inherit=True)
         exec(code, module.__dict__)
 
 
@@ -52,14 +64,21 @@ class JsxFinder(importlib.abc.MetaPathFinder):
         origin = spec.origin
         if origin is None or not self._is_under_roots(origin):
             return spec
-        spec.loader = JsxLoader(origin)
+        spec.loader = JsxLoader(origin, str(self._rootFor(origin)))
         return spec
+
+    def _rootFor(self, path: str | Path) -> Path:
+        resolved = Path(path).resolve()
+        for root in self.roots:
+            if resolved.is_relative_to(root):
+                return root
+        return resolved.parent
 
     def loaderFor(self, path: str | Path) -> JsxLoader | None:
         """Return a JSX loader when *path* is under the hooked roots."""
         resolved = Path(path).resolve()
         if any(resolved.is_relative_to(root) for root in self.roots):
-            return JsxLoader(str(resolved))
+            return JsxLoader(str(resolved), str(self._rootFor(resolved)))
         return None
 
     def _is_under_roots(self, origin: str) -> bool:

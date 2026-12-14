@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from ruo import Button, Element, Image, Root, Text, TextInput, View, component, useState
+from ruo import Button, Element, Image, Input, Link, Root, Text, View, useState
+from ruo.element import el
 from ruo.layout import Box, Frame, Size, layout, layoutSubtree
 from ruo.style import Style
 from ruo_test import HeadlessBackend, Node
@@ -135,7 +136,6 @@ def test_paint_only_update_skips_layout() -> None:
     root, container, backend = makeCountingRoot()
     setter: list[Callable[[bool], None]] = []
 
-    @component
     def Card() -> Element:
         hovered, setHovered = useState(False)
         setter.append(setHovered)
@@ -147,7 +147,7 @@ def test_paint_only_update_skips_layout() -> None:
             )
         )
 
-    root.render(Card())
+    root.render(el(Card))
     backend.calls.clear()
 
     setter[0](True)
@@ -162,13 +162,12 @@ def test_layout_change_still_reflows() -> None:
     root, container, _backend = makeCountingRoot()
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Card() -> Element:
         width, setWidth = useState(50)
         setter.append(setWidth)
         return View(style=Style(width=width, height=20))
 
-    root.render(Card())
+    root.render(el(Card))
     setter[0](80)
 
     view = container.children[0]
@@ -196,13 +195,12 @@ def test_unchanged_text_is_not_remeasured_after_a_change() -> None:
     root, _container, backend = makeCountingRoot()
     setter: list[Callable[[str], None]] = []
 
-    @component
     def Labels() -> Element:
         value, setValue = useState("b")
         setter.append(setValue)
         return View(children=[Text(children=["a"]), Text(children=[value])])
 
-    root.render(Labels())
+    root.render(el(Labels))
     backend.calls.clear()
 
     setter[0]("c")
@@ -240,23 +238,21 @@ def test_incremental_layout_matches_a_fresh_layout(
 
     monkeypatch.setattr(runtimeModule, "layoutSubtree", counting)
 
-    @component
     def Card(label: str) -> Element:
         return View(style=Style(width=100, height=40), children=[Text(children=[label])])
 
     setter: list[Callable[[str], None]] = []
 
-    @component
     def App() -> Element:
         value, setValue = useState("a")
         setter.append(setValue)
         return View(
             style=Style(width=200, height=100, gap=10),
-            children=[Card(label=value), Card(label="stable")],
+            children=[el(Card, label=value), el(Card, label="stable")],
         )
 
     root, container = makeRoot()
-    root.render(App())
+    root.render(el(App))
     calls.clear()
 
     setter[0]("longer")
@@ -266,7 +262,7 @@ def test_incremental_layout_matches_a_fresh_layout(
     freshRoot.render(
         View(
             style=Style(width=200, height=100, gap=10),
-            children=[Card(label="longer"), Card(label="stable")],
+            children=[el(Card, label="longer"), el(Card, label="stable")],
         )
     )
     assert treeFrames(container) == treeFrames(freshContainer)
@@ -318,7 +314,6 @@ def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
             ],
         )
 
-    @component
     def App() -> Element:
         label, setLabel = useState("a")
         wide, setWide = useState(False)
@@ -327,7 +322,7 @@ def test_incremental_layout_matches_fresh_on_auto_sizes() -> None:
         return page(label, wide)
 
     root, container = makeRoot()
-    root.render(App())
+    root.render(el(App))
 
     updates: list[tuple[str, Any]] = [
         ("label", "un texte bien plus long"),
@@ -389,9 +384,72 @@ def test_button_shrinks_to_fit_by_default() -> None:
     assert button.frame.width == 16
 
 
+def test_link_shrinks_to_fit_by_default() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Link(children=["docs"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    link = page.children[0]
+    assert isinstance(link, Node)
+    assert link.frame is not None
+    assert link.frame.width == 32
+
+
+def test_raw_text_inherits_the_parent_font_size() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Button(style=Style(fontSize=20), children=["Save"])]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    assert button.frame is not None
+    # Headless text measurement: one character is fontSize px wide.
+    assert button.frame.width == 80
+
+
+def test_raw_text_frame_is_inset_by_the_parent_padding() -> None:
+    root, container = makeRoot()
+    root.render(
+        View(
+            children=[
+                Button(style=Style(fontSize=16, padding=10, borderWidth=2), children=["Save"])
+            ]
+        )
+    )
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    button = page.children[0]
+    assert isinstance(button, Node)
+    text = button.children[0]
+    assert not isinstance(text, Node)
+    assert text.frame is not None
+    # The text frame already sits inside the padding and border of the button,
+    # so painting must not subtract them a second time.
+    assert (text.frame.x, text.frame.y) == (12, 12)
+    assert text.frame.width == 64
+
+
+def test_aspect_ratio_ratio_string_sizes_the_other_axis() -> None:
+    from ruo.css import styleFromMapping
+
+    style = styleFromMapping({"style": {"width": "160px", "aspect-ratio": "16 / 9"}})
+    assert style is not None
+    root, container = makeRoot()
+    root.render(View(style=Style(alignItems="flex-start"), children=[View(style=style)]))
+
+    page = container.children[0]
+    assert isinstance(page, Node)
+    box = page.children[0]
+    assert isinstance(box, Node)
+    assert box.frame == Frame(0, 0, 160, 90)
+
+
 def test_text_input_has_an_intrinsic_height() -> None:
     root, container = makeRoot()
-    root.render(View(children=[TextInput()]))
+    root.render(View(children=[Input()]))
 
     page = container.children[0]
     assert isinstance(page, Node)
@@ -430,3 +488,31 @@ def test_explicit_image_size_wins_over_the_intrinsic_one() -> None:
     image = page.children[0]
     assert isinstance(image, Node)
     assert image.frame == Frame(0, 0, 10, 10)
+
+
+def test_incremental_layout_moves_unchanged_siblings() -> None:
+    from ruo.element import el
+    from ruo.runtime import Root
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(200, 400))
+
+    def tree(height: int) -> Any:
+        return el(
+            "View",
+            style=Style(flexDirection="column"),
+            children=[
+                el("View", style=Style(height=height)),
+                el("View", style=Style(width=10, height=10)),
+            ],
+        )
+
+    root.render(tree(20))
+    column = container.children[0]
+    assert isinstance(column, Node)
+    square = column.children[1]
+    assert isinstance(square, Node)
+    assert square.frame is not None and square.frame.y == 20
+    root.render(tree(50))
+    assert square.frame is not None and (square.frame.y, square.frame.height) == (50, 10)

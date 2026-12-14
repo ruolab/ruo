@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from ruo import Image, Root, Style, View
+from ruo import Element, Image, Input, Root, Style, View, component
 from ruo.css import Keyframe, Keyframes
+from ruo.element import el
 from ruo.layout import Frame, Size
 from ruo_skia import (
     GradientStop,
@@ -16,6 +20,7 @@ from ruo_skia import (
     _applyPoint,
     _backdropRegion,
     _composeDead,
+    _cornerShapeExponents,
     _editText,
     _filterMatrix,
     _focusables,
@@ -36,29 +41,56 @@ from ruo_skia import (
     _parseTransforms,
     _resolveTransforms,
     _scrollbar,
+    _skiaBlendMode,
     _snapOffset,
     _snapTargets,
     _stickyOffset,
     _svgIntrinsicSize,
     _textLines,
+    _textSelectable,
     _tiledStops,
     _topScope,
     _transformMatrix,
     _transformOrigin,
+    _transitionDelay,
     _transitionDuration,
+    _transitionEasing,
+    _underlineOffset,
 )
 from ruo_skia.gsk import (
+    _KEY_BACKSPACE,
+    _KEY_LEFT,
+    Painter,
+    _accessibleWidget,
     _borderEdges,
     _byteToChar,
     _charToByte,
+    _clipboardText,
+    _colorSchemeOf,
+    _defaultTextColor,
+    _editInput,
+    _ensureDesktopEntry,
+    _focusOrder,
     _gskColorMatrix,
     _gskGradientBands,
     _gskMatrix,
     _gskShadows,
+    _halfLeading,
+    _Ime,
+    _inputDisplayText,
+    _inputMultiline,
+    _inputType,
+    _make_view_class,
+    _pangoAlignment,
+    _pangoMeasurer,
     _pangoWrapMode,
     _renderedText,
+    _selectableTexts,
+    _selectionRanges,
     _selectionRects,
-    _textSelectable,
+    _shellElement,
+    _streamChunks,
+    _titleBarScheme,
     _wordRange,
 )
 
@@ -199,6 +231,32 @@ def test_transition_animates_and_finishes() -> None:
 
     backend.advanceAnimations(time.monotonic() + 1.0)
     assert not backend.hasAnimations()
+    assert backend._style(node).backgroundColor == "#FFFFFF"
+
+
+def test_transition_delay_holds_the_from_value_then_finishes() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance(
+        "View",
+        {"style": Style(backgroundColor="#000000", transitionDuration=100, transitionDelay=100)},
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(
+        node,
+        {"style": Style(backgroundColor="#FFFFFF", transitionDuration=100, transitionDelay=100)},
+        node.props,
+    )
+    animation = backend._animations[id(node)]["backgroundColor"]
+
+    backend.advanceAnimations(animation.start + 0.05)
+    assert backend._style(node).backgroundColor == "#000000"
+
+    backend.advanceAnimations(animation.start + 0.15)
+    color = backend._style(node).backgroundColor
+    assert color not in ("#000000", "#FFFFFF")
+
+    backend.advanceAnimations(animation.start + 0.25)
     assert backend._style(node).backgroundColor == "#FFFFFF"
 
 
@@ -377,6 +435,16 @@ def test_measure_image_from_svg_markup() -> None:
     assert backend.measureImage("missing.png") is None
 
 
+def test_measure_image_from_data_url() -> None:
+    backend = SkiaBackend()
+    markup = '<svg width="24" height="12"></svg>'
+
+    percent = "data:image/svg+xml," + markup.replace("<", "%3C").replace(">", "%3E")
+    assert backend.measureImage(percent) == Size(24, 12)
+    base64Url = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMTIiPjwvc3ZnPg=="
+    assert backend.measureImage(base64Url) == Size(24, 12)
+
+
 def test_css_color_functions() -> None:
     assert _parseCssColor("rgb(255, 0, 0)") == (1.0, 0.0, 0.0, 1.0)
     assert _parseCssColor("rgb(100% 0% 0% / 50%)") == pytest.approx((1.0, 0.0, 0.0, 0.5))
@@ -461,6 +529,7 @@ def test_transform_matrix_round_trip() -> None:
 
 
 def test_hit_testing_follows_transforms() -> None:
+    pytest.importorskip("cairo")
     backend = SkiaBackend()
     root = backend.createInstance("View", {"style": Style(width=200, height=100)})
     child = backend.createInstance(
@@ -600,7 +669,7 @@ def test_css_animation_advances() -> None:
         "View", {"style": Style(width=10, height=10, animation="fade 1s linear")}
     )
     backend.setFrame(node, Frame(0, 0, 10, 10))
-    start = backend._cssAnimations[id(node)].start
+    start = backend._cssAnimations[id(node)][0].start
 
     backend.advanceAnimations(start + 0.5)
     assert backend._style(node).opacity == pytest.approx(0.5)
@@ -709,7 +778,7 @@ def test_focus_helpers() -> None:
     backend = SkiaBackend()
     root = backend.createInstance("View", {})
     panel = backend.createInstance("View", {"_focusScope": True})
-    field = backend.createInstance("TextInput", {})
+    field = backend.createInstance("Input", {})
     button = backend.createInstance("Button", {"onPress": lambda: None})
     hidden = backend.createInstance(
         "Button", {"onPress": lambda: None, "style": Style(display="none")}
@@ -722,6 +791,36 @@ def test_focus_helpers() -> None:
     assert _focusables(panel) == [field, button]
     assert _nearestScope(field) is panel
     assert _topScope(root) is panel
+
+
+def test_focus_order_honors_tab_index() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    field = backend.createInstance("Input", {})
+    second = backend.createInstance("View", {"tabIndex": 2, "onPress": lambda: None})
+    first = backend.createInstance("View", {"tabIndex": 1, "onPress": lambda: None})
+    disabled = backend.createInstance("View", {"onPress": lambda: None, "disabled": True})
+    skipped = backend.createInstance("View", {"tabIndex": -1, "onPress": lambda: None})
+    link = backend.createInstance("Link", {"href": "https://example.com"})
+    for child in (field, second, disabled, skipped, first, link):
+        backend.appendChild(root, child)
+
+    assert _focusOrder(root) == [first, second, field, link]
+
+
+def test_text_input_types_and_masking() -> None:
+    backend = SkiaBackend()
+    text = backend.createInstance("Input", {})
+    password = backend.createInstance("Input", {"type": "password"})
+    multiline = backend.createInstance("Input", {"type": "multiline"})
+    unknown = backend.createInstance("Input", {"type": "wat"})
+
+    assert _inputType(text) == "text"
+    assert _inputType(unknown) == "text"
+    assert _inputMultiline(multiline)
+    assert not _inputMultiline(text)
+    assert _inputDisplayText(password, "abcé") == "\u2022\u2022\u2022\u2022"
+    assert _inputDisplayText(text, "abcé") == "abcé"
 
 
 def test_scrollbar_is_none_when_content_fits() -> None:
@@ -899,14 +998,25 @@ def test_object_fit_rect() -> None:
     assert _objectFitRect(frame, 80, 40, "scale-down") == Frame(10, 5, 80, 40)
 
 
+def test_underline_offset() -> None:
+    assert _underlineOffset(Style()) == 0.0
+    assert _underlineOffset(Style(textUnderlineOffset="auto")) == 0.0
+    assert _underlineOffset(Style(textUnderlineOffset="4px")) == 4.0
+    assert _underlineOffset(Style(textUnderlineOffset=2)) == 2.0
+
+
 def test_outline_parts() -> None:
-    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0)
-    assert _outlineParts(Style(outlineWidth=3, outlineColor="#00FF00", outlineOffset=2)) == (
+    assert _outlineParts(Style(outline="2px solid red")) == (2.0, "red", 0.0, "solid")
+    assert _outlineParts(Style(outline="1px dashed blue")) == (1.0, "blue", 0.0, "dashed")
+    assert _outlineParts(
+        Style(outlineWidth=3, outlineColor="#00FF00", outlineOffset=2, outlineStyle="dotted")
+    ) == (
         3.0,
         "#00FF00",
         2.0,
+        "dotted",
     )
-    assert _outlineParts(Style()) == (0.0, None, 0.0)
+    assert _outlineParts(Style()) == (0.0, None, 0.0, "solid")
 
 
 def test_transform_origin() -> None:
@@ -1077,6 +1187,86 @@ def test_render_svg_keeps_inline_svg_icons_vector() -> None:
     assert 'id="img_0"' in output
 
 
+def test_mix_blend_mode_mapping() -> None:
+    pytest.importorskip("skia")
+    import skia
+
+    assert _skiaBlendMode("multiply") == skia.BlendMode.kMultiply
+    assert _skiaBlendMode("luminosity") == skia.BlendMode.kLuminosity
+    assert _skiaBlendMode("normal") is None
+    assert _skiaBlendMode("not-a-blend-mode") is None
+
+
+def test_mix_blend_mode_blends_with_the_backdrop() -> None:
+    pytest.importorskip("skia")
+
+    def pixel(blend: str | None) -> tuple[int, int, int, int]:
+        backend = SkiaBackend()
+        rootNode = backend.createInstance("View", {})
+        root = Root(backend, rootNode, size=Size(20, 20))
+        root.render(
+            View(
+                style=Style(width=20, height=20, backgroundColor="#FF0000"),
+                children=[
+                    View(
+                        style=Style(
+                            position="absolute",
+                            top=0,
+                            left=0,
+                            width=20,
+                            height=20,
+                            backgroundColor="#0000FF",
+                            mixBlendMode=blend,
+                        )
+                    )
+                ],
+            )
+        )
+        pixels, width, _height = backend.renderPixels(rootNode, 20, 20)
+        offset = (10 * width + 10) * 4
+        blue, green, red, alpha = pixels[offset : offset + 4]
+        return red, green, blue, alpha
+
+    assert pixel(None) == (0, 0, 255, 255)
+    assert pixel("multiply") == (0, 0, 0, 255)
+
+
+def test_mix_blend_mode_applies_in_the_skia_renderer() -> None:
+    pytest.importorskip("skia")
+    import skia
+
+    def pixel(blend: str | None) -> tuple[int, ...]:
+        backend = SkiaBackend()
+        rootNode = backend.createInstance("View", {})
+        root = Root(backend, rootNode, size=Size(20, 20))
+        root.render(
+            View(
+                style=Style(width=20, height=20, backgroundColor="#FF0000"),
+                children=[
+                    View(
+                        style=Style(
+                            position="absolute",
+                            top=0,
+                            left=0,
+                            width=20,
+                            height=20,
+                            backgroundColor="#0000FF",
+                            mixBlendMode=blend,
+                        )
+                    )
+                ],
+            )
+        )
+        data = backend.renderPng(rootNode, 20, 20)
+        image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        assert image is not None
+        # toarray() yields BGRA.
+        return tuple(int(channel) for channel in image.toarray()[10][10])
+
+    assert pixel(None) == (255, 0, 0, 255)
+    assert pixel("multiply") == (0, 0, 0, 255)
+
+
 def test_per_side_border_widths_and_colors_render() -> None:
     pytest.importorskip("skia")
     backend = SkiaBackend()
@@ -1110,6 +1300,143 @@ def test_per_side_border_widths_and_colors_render() -> None:
     assert pixel(95, 50) == (0, 0, 255, 255)
     assert pixel(50, 95) == (0, 128, 0, 255)
     assert pixel(5, 50) == (255, 255, 0, 255)
+
+
+def test_corner_shape_exponents_expand_shorthand() -> None:
+    assert _cornerShapeExponents("scoop") == (-1.0, -1.0, -1.0, -1.0)
+    assert _cornerShapeExponents("scoop notch") == (-1.0, -math.inf, -1.0, -math.inf)
+    assert _cornerShapeExponents("scoop notch bevel") == (-1.0, -math.inf, 0.0, -math.inf)
+    assert _cornerShapeExponents("scoop notch bevel round") == (-1.0, -math.inf, 0.0, 1.0)
+    assert _cornerShapeExponents("superellipse(0.5)") == (0.5, 0.5, 0.5, 0.5)
+    assert _cornerShapeExponents("unknown-shape") == (1.0, 1.0, 1.0, 1.0)
+
+
+def _cornerShapeRender(shape: str) -> tuple[Any, Any, int, int]:
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(100, 100))
+    root.render(
+        View(
+            style=Style(
+                width=100,
+                height=100,
+                backgroundColor="red",
+                borderRadius=40,
+                cornerShape=shape,
+            )
+        )
+    )
+    return backend, rootNode, 100, 100
+
+
+def test_corner_shape_keywords_fill_distinct_areas() -> None:
+    pytest.importorskip("cairo")
+
+    def cornerArea(shape: str) -> int:
+        backend, rootNode, width, height = _cornerShapeRender(shape)
+        pixels, pixelWidth, _pixelHeight = backend.renderPixels(rootNode, width, height)
+        return sum(
+            1 for y in range(40) for x in range(40) if pixels[(y * pixelWidth + x) * 4 + 3] > 127
+        )
+
+    areas = {
+        shape: cornerArea(shape)
+        for shape in ("square", "squircle", "round", "bevel", "scoop", "notch")
+    }
+
+    assert areas["square"] == 40 * 40
+    assert areas["notch"] == 0
+    assert (
+        areas["square"]
+        > areas["squircle"]
+        > areas["round"]
+        > areas["bevel"]
+        > areas["scoop"]
+        > areas["notch"]
+    )
+
+
+def test_corner_shape_changes_skia_png_output() -> None:
+    pytest.importorskip("skia")
+
+    def png(shape: str) -> bytes:
+        backend, rootNode, width, height = _cornerShapeRender(shape)
+        return bytes(backend.renderPng(rootNode, width, height))
+
+    assert png("round") != png("scoop")
+    assert png("round") == png("round")
+
+
+def _renderInput(
+    anchor: int,
+    caret: int,
+    value: str = "abcdef",
+    width: int = 180,
+) -> bytes:
+    backend = SkiaBackend()
+    rootNode = backend.createInstance("View", {})
+    root = Root(backend, rootNode, size=Size(200, 60))
+    root.render(
+        View(
+            style=Style(width=200, height=60, backgroundColor="#111111", padding=10),
+            children=[
+                Input(
+                    value=value,
+                    style=Style(
+                        width=width,
+                        height=40,
+                        backgroundColor="#222222",
+                        color="#FFFFFF",
+                        borderRadius=8,
+                        borderWidth=1,
+                        borderColor="#555555",
+                    ),
+                )
+            ],
+        )
+    )
+    inputNode = rootNode.children[0].children[0]
+    inputNode.props["_focused"] = True
+    inputNode.props["_caret"] = True
+    inputNode.props["_caretIndex"] = caret
+    inputNode.props["_selectionAnchor"] = anchor
+    pixels, _width, _height = backend.renderPixels(rootNode, 200, 60)
+    return pixels
+
+
+def test_text_input_selection_changes_pixels() -> None:
+    pytest.importorskip("cairo")
+    assert _renderInput(3, 3) != _renderInput(0, 3)
+
+
+def test_text_input_scrolls_to_keep_caret_visible() -> None:
+    pytest.importorskip("cairo")
+    value = "a very long value that does not fit in the input"
+    assert _renderInput(0, 0, value, width=80) != _renderInput(0, len(value), value, width=80)
+
+
+def test_text_input_index_at_cairo_coordinates() -> None:
+    pytest.importorskip("cairo")
+    import cairo
+
+    backend = SkiaBackend()
+    node = backend.createInstance("Input", {"value": "abcdef"})
+    ctx = backend._measureContext()
+    assert ctx is not None
+    style = Style(fontSize=14)
+    frame = Frame(0, 0, 200, 40)
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 2) == 0
+    ctx.select_font_face(backend._family(style), cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(14)
+    width = ctx.text_extents("abc").x_advance
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 2 + width) == 3
+    assert backend._textInputIndexAtCairo(ctx, node, style, frame, 500) == 6
+
+
+def test_set_scroll_accepts_horizontal_offset() -> None:
+    backend = SkiaBackend()
+    backend.setScroll(10, 25)
+    assert (backend._scrollY, backend._scrollX) == (10, 25)
 
 
 def test_gsk_per_side_border_widths() -> None:
@@ -1151,6 +1478,73 @@ def test_pango_wrap_mode_matches_css_word_breaking() -> None:
     assert _pangoWrapMode(Style(overflowWrap="normal")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="none")) == Pango.WrapMode.WORD
     assert _pangoWrapMode(Style(hyphens="auto")) == Pango.WrapMode.WORD
+
+
+def test_pango_alignment_matches_css_text_align() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Pango
+
+    assert _pangoAlignment(Style()) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="start")) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="left")) == Pango.Alignment.LEFT
+    assert _pangoAlignment(Style(textAlign="center")) == Pango.Alignment.CENTER
+    assert _pangoAlignment(Style(textAlign="right")) == Pango.Alignment.RIGHT
+    assert _pangoAlignment(Style(textAlign="end")) == Pango.Alignment.RIGHT
+
+
+def test_pango_measurer_matches_painted_wrapping() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+
+    class LayoutFactory:
+        def create_pango_layout(self, text: str) -> Pango.Layout:
+            layout = Pango.Layout(context)
+            layout.set_text(text, -1)
+            return layout
+
+    measure = _pangoMeasurer(LayoutFactory())
+    style = Style(fontSize=14)
+    text = "Aucun nom saisi"
+    narrow = measure(text, style, 105.0)
+    wide = measure(text, style, 1000.0)
+
+    # "Aucun nom saisi" is wider than 105px in Pango, so it wraps there.
+    assert narrow.height == 2 * 14 * 1.4
+    assert narrow.width <= 105.0
+    assert wide.height == 14 * 1.4
+    assert wide.width > 105.0
+
+
+def test_half_leading_centers_glyphs_in_the_line_box() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+    layout = Pango.Layout(context)
+    layout.set_text("Hello", -1)
+    desc = Pango.FontDescription()
+    desc.set_family("Adwaita Sans")
+    desc.set_absolute_size(14 * Pango.SCALE)
+    layout.set_font_description(desc)
+    pangoHeight = layout.get_pixel_size()[1]
+
+    # The default 1.4 line box is taller than Pango's glyph box: the excess is
+    # split above and below, so the glyphs land on the vertical center.
+    style = Style(fontSize=14)
+    offset = _halfLeading(layout, style)
+    assert offset == pytest.approx((14 * 1.4 - pangoHeight) / 2)
+    assert offset > 0
+    assert offset + pangoHeight / 2 == pytest.approx(14 * 1.4 / 2)
+
+    # An explicit line-height smaller than the glyphs gives negative leading.
+    assert _halfLeading(layout, Style(fontSize=14, lineHeight=10)) < 0
 
 
 def test_rendered_text_selection_helpers_and_unicode() -> None:
@@ -1211,6 +1605,17 @@ def test_transition_duration_css_units() -> None:
     assert _transitionDuration(Style(transitionDuration=0.15)) == 0.00015
 
 
+def test_transition_delay_and_easing() -> None:
+    assert _transitionDelay(Style(transition="all 150ms 50ms")) == 0.05
+    assert _transitionDelay(Style(transitionDelay="0.2s")) == 0.2
+    assert _transitionDelay(Style(transitionDelay=200)) == 0.2
+    assert _transitionDelay(Style()) == 0.0
+    assert _transitionEasing(Style(transition="all 150ms linear")) == "linear"
+    assert _transitionEasing(Style(transition="all 150ms ease-in-out")) == "ease-in-out"
+    assert _transitionEasing(Style(transitionTimingFunction="ease-in")) == "ease-in"
+    assert _transitionEasing(Style()) == "ease"
+
+
 def test_text_lines_follows_html_word_rules() -> None:
     # A word moves to the next line before it is ever split.
     assert _textLines("aa bbbb", 50, fakeMeasure, Style()) == ["aa", "bbbb"]
@@ -1237,3 +1642,442 @@ def test_text_lines_white_space_variants() -> None:
     ]
     assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre")) == ["a  b"]
     assert _textLines("a  b", 0, fakeMeasure, Style(whiteSpace="pre-wrap")) == ["a  b"]
+
+
+def test_edit_input_behaves_like_an_html_field() -> None:
+    backend = SkiaBackend()
+    changes: list[str] = []
+    node = backend.createInstance("Input", {"value": "hello", "onChange": changes.append})
+
+    def edit(
+        keyval: int, shift: bool = False, shortcut: bool = False, text: str = "", **kwargs: Any
+    ) -> bool:
+        handled = _editInput(node, keyval, shift, shortcut, text, **kwargs)
+        if changes:
+            node.props["value"] = changes[-1]
+        return handled
+
+    # Typing inserts at the caret (which starts at the end).
+    assert edit(ord("!"), text="!")
+    assert changes[-1] == "hello!"
+
+    # Backspace removes the character before the caret.
+    assert edit(_KEY_BACKSPACE)
+    assert changes[-1] == "hello"
+
+    # Left moves the caret, Shift+Left extends the selection.
+    assert edit(_KEY_LEFT)
+    assert node.props["_caretIndex"] == 4
+    assert edit(_KEY_LEFT, shift=True)
+    assert (node.props["_selectionAnchor"], node.props["_caretIndex"]) == (4, 3)
+
+    # Typing replaces the selected range ("l" at index 3).
+    assert edit(ord("x"), text="x")
+    assert changes[-1] == "helxo"
+
+    # Ctrl+A selects everything, Ctrl+C copies it.
+    copied: list[str] = []
+    assert edit(ord("a"), shortcut=True, setClipboard=copied.append)
+    assert (node.props["_selectionAnchor"], node.props["_caretIndex"]) == (0, 5)
+    assert edit(ord("c"), shortcut=True, setClipboard=copied.append)
+    assert copied == ["helxo"]
+
+    # Ctrl+X cuts the selection.
+    assert edit(ord("x"), shortcut=True, setClipboard=copied.append)
+    assert copied == ["helxo", "helxo"]
+    assert changes[-1] == ""
+
+    # Ctrl+V pastes at the caret, replacing any selection.
+    assert edit(
+        ord("v"),
+        shortcut=True,
+        readClipboard=lambda callback: callback("world"),
+    )
+    assert changes[-1] == "world"
+    assert node.props["_caretIndex"] == 5
+
+
+def test_clipboard_text_uses_the_available_gtk_api() -> None:
+    class OldClipboard:
+        def __init__(self) -> None:
+            self.text: list[str] = []
+
+        def set_text(self, text: str) -> None:
+            self.text.append(text)
+
+    old = OldClipboard()
+    setter = _clipboardText(old)
+    assert setter is not None
+    setter("copied")
+    assert old.text == ["copied"]
+    assert _clipboardText(None) is None
+
+    # GTK 4.16+ removed set_text in favor of content providers. Loading Gdk in
+    # this process would lock its version before the Toga (GTK3) tests, so the
+    # fallback runs in a subprocess.
+    pytest.importorskip("gi")
+    script = """
+from ruo_skia.gsk import _clipboardText
+
+
+class NewClipboard:
+    def __init__(self):
+        self.content = []
+
+    def set_content(self, provider):
+        self.content.append(provider)
+
+
+clipboard = NewClipboard()
+setter = _clipboardText(clipboard)
+assert setter is not None
+setter("copied")
+assert len(clipboard.content) == 1, clipboard.content
+print("ok")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
+
+
+def test_multi_node_selection_spans_between_texts() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    first = backend.createInstance("Text", {})
+    backend.appendChild(first, backend.createText("alpha"))
+    skipped = backend.createInstance("Text", {"style": Style(userSelect="none")})
+    backend.appendChild(skipped, backend.createText("skip"))
+    second = backend.createInstance("Text", {})
+    backend.appendChild(second, backend.createText("beta"))
+    third = backend.createInstance("Text", {})
+    backend.appendChild(third, backend.createText("gamma"))
+    for child in (first, skipped, second, third):
+        backend.appendChild(root, child)
+
+    nodes = _selectableTexts(root)
+    assert nodes == [first, second, third]
+
+    spans = _selectionRanges(nodes, (first, 2), (third, 3))
+    assert spans == [(first, 2, 5), (second, 0, 4), (third, 0, 3)]
+    # Dragging backwards selects the same range.
+    assert _selectionRanges(nodes, (third, 3), (first, 2)) == spans
+    # Within a single node.
+    assert _selectionRanges(nodes, (second, 1), (second, 3)) == [(second, 1, 3)]
+    # Points outside the selectable list are ignored.
+    other = backend.createInstance("Text", {})
+    assert _selectionRanges(nodes, (other, 0), (third, 1)) == []
+
+
+def test_text_index_at_converts_pixels_to_pango_units() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    context = PangoCairo.FontMap.get_default().create_context()
+
+    class FakeView:
+        def get_scale_factor(self) -> int:
+            return 1
+
+        def create_pango_layout(self, text: str) -> Pango.Layout:
+            layout = Pango.Layout(context)
+            layout.set_text(text, -1)
+            return layout
+
+    backend = SkiaBackend()
+    node = backend.createInstance("Text", {"style": Style(fontSize=14)})
+    backend.appendChild(node, backend.createText("hello world"))
+    node.frame = Frame(0, 0, 200, 20)
+    painter = Painter(FakeView(), 0, 0)
+
+    # Without the pixel -> Pango unit conversion every x below 1024 px
+    # mapped to index 0, so dragging never selected anything.
+    start = painter._textIndexAt(node, 1, 5)
+    middle = painter._textIndexAt(node, 40, 5)
+    end = painter._textIndexAt(node, 200, 5)
+    assert start == 0
+    assert 0 < middle < len("hello world")
+    assert end == len("hello world")
+
+
+def test_stream_chunks_mounts_children_progressively() -> None:
+    from typing import cast
+
+    backend = SkiaBackend()
+    children = [backend.createInstance("View", {}) for _ in range(3)]
+    element = Element("View", {}, cast(tuple[Element | str, ...], tuple(children)))
+
+    chunks = list(_streamChunks(element))
+    assert [len(chunk.children) for chunk in chunks] == [1, 2, 3]
+    # Every chunk is a superset of the previous one: reconciliation reuses
+    # what is already mounted.
+    assert list(chunks[-1].children) == cast(list[Any], children)
+
+    single = Element("View", {}, cast(tuple[Element | str, ...], (children[0],)))
+    assert list(_streamChunks(single)) == [single]
+
+
+def test_shell_element_is_the_root_without_children() -> None:
+    element = Element("View", {"className": "root"}, ("a", "b"))
+    shell = _shellElement(element)
+    assert shell is not None
+    assert (shell.type, shell.props, shell.children) == ("View", {"className": "root"}, ())
+    # A component root has no known frame before it runs, so there is no shell.
+    assert _shellElement(Element(component(lambda: None), {}, ())) is None
+
+
+def test_desktop_entry_is_written_for_development_icons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    icon = tmp_path / "icon.svg"
+    icon.write_text("<svg/>")
+
+    path = _ensureDesktopEntry("dev.ruo.gsk", icon, "Dashboard")
+    assert path == tmp_path / "applications" / "dev.ruo.gsk.desktop"
+    content = path.read_text()
+    assert "Icon=" + str(icon) in content
+    assert "Name=Dashboard" in content
+    # Idempotent: an unchanged entry is left alone.
+    assert _ensureDesktopEntry("dev.ruo.gsk", icon, "Dashboard") == path
+
+
+def test_default_text_color_follows_the_background() -> None:
+    assert _defaultTextColor("#FFFFFF") == "#09090B"
+    assert _defaultTextColor("white") == "#09090B"
+    assert _defaultTextColor("#09090B") == "#FAFAFA"
+    assert _defaultTextColor(None) == "#FAFAFA"
+    assert _defaultTextColor("not-a-color") == "#FAFAFA"
+
+
+def test_color_scheme_is_found_in_the_tree() -> None:
+    backend = SkiaBackend()
+    root = backend.createInstance("View", {})
+    child = backend.createInstance("View", {"style": Style(colorScheme="dark")})
+    nested = backend.createInstance("View", {})
+    backend.appendChild(root, nested)
+    backend.appendChild(nested, child)
+
+    assert _colorSchemeOf(root) == "dark"
+    assert _colorSchemeOf(backend.createInstance("View", {})) is None
+
+
+def test_chrome_scheme_follows_the_app_colors() -> None:
+    backend = SkiaBackend()
+    light = backend.createInstance("View", {"style": Style(backgroundColor="#FFFFFF")})
+    assert _titleBarScheme(light) == "light"
+
+    dark = backend.createInstance("View", {"style": Style(backgroundColor="#09090B")})
+    assert _titleBarScheme(dark) == "dark"
+
+    # An explicit color-scheme wins over the background.
+    declared = backend.createInstance(
+        "View", {"style": Style(backgroundColor="#FFFFFF", colorScheme="dark")}
+    )
+    assert _titleBarScheme(declared) == "dark"
+
+    assert _titleBarScheme(backend.createInstance("View", {})) is None
+
+
+def test_edit_input_inserts_ime_committed_text() -> None:
+    # The IME commit handler feeds composed text through the same editor.
+    backend = SkiaBackend()
+    changes: list[str] = []
+    node = backend.createInstance("Input", {"value": "ab", "onChange": changes.append})
+    node.props["_caretIndex"] = 1
+    node.props["_selectionAnchor"] = 1
+
+    assert _editInput(node, 0, text="é")
+    assert changes == ["aéb"]
+
+
+def test_ime_context_composes_with_the_simple_context() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    context = Gtk.IMContextSimple()
+    committed: list[str] = []
+    preedit: list[str] = []
+    context.connect("commit", lambda _context, text: committed.append(text))
+    context.connect("preedit-changed", lambda _context, text: preedit.append(text))
+    # No IM key is mapped in the headless display, but the signals are wired.
+    assert committed == [] and preedit == []
+
+
+def test_custom_host_component_in_the_skia_backend() -> None:
+    from ruo import Root, registerHostComponent
+    from ruo.element import el
+    from ruo.host import unregisterHostComponent
+    from ruo_skia import _Node
+
+    registerHostComponent("Chart", lambda props: _Node("Chart", dict(props)))
+    try:
+        backend = SkiaBackend()
+        node = backend.createInstance("View", {"style": Style(width=200, height=100)})
+        root = Root(backend, node, size=Size(200, 100))
+        root.render(el("Chart", value=1))
+        chart = node.children[0]
+        assert chart.kind == "Chart"
+        assert chart.props["value"] == 1
+
+        root.render(el("Chart", value=2))
+        assert node.children[0] is chart  # updated in place
+        assert chart.props["value"] == 2
+    finally:
+        unregisterHostComponent("Chart")
+
+
+def test_a_custom_host_component_must_build_a_backend_node() -> None:
+    from ruo import registerHostComponent
+    from ruo.host import unregisterHostComponent
+
+    registerHostComponent("Bad", lambda props: "not a node")
+    try:
+        with pytest.raises(TypeError, match="must build a Skia node"):
+            SkiaBackend().createInstance("Bad", {})
+    finally:
+        unregisterHostComponent("Bad")
+
+
+def test_transition_events_are_emitted() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance("View", {"style": Style(opacity=0.0, transitionDuration=100)})
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+
+    backend.updateInstance(node, {"style": Style(opacity=1.0, transitionDuration=100)}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.property_name) for event in events] == [
+        ("transitionrun", "opacity"),
+        ("transitionstart", "opacity"),
+    ]
+
+    backend.advanceAnimations(time.monotonic() + 1.0)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.property_name, event.elapsed_time) for event in events] == [
+        ("transitionend", "opacity", pytest.approx(0.1))
+    ]
+
+
+def test_transition_cancel_when_interrupted() -> None:
+    backend = SkiaBackend()
+    node = backend.createInstance("View", {"style": Style(opacity=0.0, transitionDuration=100)})
+    backend.updateInstance(node, {"style": Style(opacity=1.0, transitionDuration=100)}, node.props)
+    backend.takeAnimationEvents()
+
+    backend.updateInstance(node, {"style": Style(opacity=0.5, transitionDuration=100)}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [event.type for event in events] == [
+        "transitioncancel",
+        "transitionrun",
+        "transitionstart",
+    ]
+
+
+def test_css_animation_events_follow_iterations() -> None:
+    backend = SkiaBackend()
+    backend.defineKeyframes(
+        "fade",
+        Keyframes("fade", (Keyframe(0.0, {"opacity": "0"}), Keyframe(1.0, {"opacity": "1"}))),
+    )
+    node = backend.createInstance(
+        "View",
+        {"style": Style(width=10, height=10, animation="fade 1s linear 2")},
+    )
+    backend.setFrame(node, Frame(0, 0, 10, 10))
+    start = backend._cssAnimations[id(node)][0].start
+
+    backend.advanceAnimations(start + 0.5)
+    assert [event.type for _, event in backend.takeAnimationEvents()] == ["animationstart"]
+
+    backend.advanceAnimations(start + 1.5)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.animation_name, event.elapsed_time) for event in events] == [
+        ("animationiteration", "fade", 1.0)
+    ]
+
+    backend.advanceAnimations(start + 2.5)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [(event.type, event.animation_name) for event in events] == [("animationend", "fade")]
+
+
+def test_css_animation_restart_emits_cancel() -> None:
+    backend = SkiaBackend()
+    backend.defineKeyframes(
+        "fade",
+        Keyframes("fade", (Keyframe(0.0, {"opacity": "0"}), Keyframe(1.0, {"opacity": "1"}))),
+    )
+    node = backend.createInstance("View", {"style": Style(animation="fade 1s linear")})
+    backend.takeAnimationEvents()
+
+    backend.updateInstance(node, {"style": Style(animation="fade 2s linear")}, node.props)
+    events = [event for _, event in backend.takeAnimationEvents()]
+    assert [event.type for event in events] == ["animationcancel"]
+
+
+def test_accessible_child_mirrors_the_semantic_role() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    try:
+        Gtk.init()
+    except Exception:
+        pytest.skip("needs a display")
+
+    button = _accessibleWidget("button", "Delete")
+    assert isinstance(button, Gtk.Button)
+    assert button.get_label() == "Delete"
+    label = _accessibleWidget("text", "Hello")
+    assert isinstance(label, Gtk.Label)
+    assert label.get_text() == "Hello"
+
+    from ruo import Root, View
+    from ruo.layout import Size
+
+    backend = SkiaBackend()
+    host = backend.createInstance("View", {"style": Style(width=200, height=100)})
+    root = Root(backend, host, size=Size(200, 100))
+    root.render(
+        View(
+            children=[
+                el("Button", children=["Delete"]),
+                el("Text", children=["Title"]),
+                el("Input", value="typed"),
+            ]
+        )
+    )
+    view = _make_view_class()()
+    view.node = host
+    mirror = view.get_first_accessible_child()
+    assert mirror is not None
+    children = list(mirror.observe_children())
+    roles = [child.get_accessible_role() for child in children]
+    assert len(children) >= 3
+    assert Gtk.AccessibleRole.BUTTON in roles
+
+
+def test_ime_commit_and_preedit_reach_the_handlers() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    try:
+        Gtk.init()
+    except Exception:
+        pytest.skip("needs a display")
+
+    commits: list[str] = []
+    preedits: list[str] = []
+    ime = _Ime(_make_view_class()(), commits.append, preedits.append)
+
+    # The composition in progress, then the committed text: exactly what an
+    # input method emits (no dead key needed).
+    ime.preedit("e\u0301")
+    ime.commit("\u00e9")
+
+    assert preedits == ["e\u0301"]
+    assert commits == ["\u00e9"]

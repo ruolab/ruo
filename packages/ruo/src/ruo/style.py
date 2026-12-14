@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import dataclasses
+import copy
+import operator
+import weakref
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 __all__ = [
@@ -51,7 +53,16 @@ FIT_CONTENT = _ContentSize("fit-content")
 Length = float | Percent | _Auto | _ContentSize
 LengthInput = Length | str | int | None
 
-Display = Literal["flex", "block", "grid", "none"]
+Display = Literal[
+    "flex",
+    "block",
+    "grid",
+    "none",
+    "inline",
+    "inline-block",
+    "inline-flex",
+    "inline-grid",
+]
 Position = Literal["relative", "static", "absolute", "fixed", "sticky"]
 FlexDirection = Literal["row", "column", "row-reverse", "column-reverse"]
 Justify = Literal[
@@ -79,7 +90,7 @@ Align = Literal[
     "self-end",
     "normal",
 ]
-CornerShape = Literal["round", "squircle"]
+CornerShape = Literal["round", "squircle", "square", "bevel", "scoop", "notch"]
 Overflow = Literal["visible", "hidden", "scroll", "auto", "clip"]
 TextAlign = Literal["left", "center", "right", "justify", "start", "end"]
 Cursor = Literal[
@@ -157,14 +168,35 @@ class Style:
     gridTemplateColumns: str | None = None
     gridTemplateRows: str | None = None
     gridAutoFlow: Literal["row", "column"] | None = None
+    gridColumn: str | int | None = None
+    gridRow: str | int | None = None
     boxSizing: Literal["border-box", "content-box"] | None = None
+    # Anchor positioning: @position-try fallbacks resolved by the runtime.
+    positionTryFallbacks: str | None = None
+    positionTryOrder: str | None = None
+    positionTryStyles: tuple[Style, ...] | None = None
+    positionAnchor: str | None = None
+    anchorName: str | None = None
 
     # paint and text (forwarded to the backend)
     backgroundColor: str | None = None
+    # Hint for the UI (and the window decorations): "light", "dark" or both.
+    colorScheme: Literal["normal", "light", "dark", "light dark", "dark light"] | None = None
     backgroundImage: str | None = None
+    backgroundSize: str | None = None
+    backgroundPosition: str | None = None
+    backgroundRepeat: str | None = None
+    backgroundClip: str | None = None
+    backgroundOrigin: str | None = None
     color: str | None = None
     borderRadius: LengthInput = None
-    cornerShape: CornerShape | None = None
+    # Per-corner radius; CSS accepts one value or two (horizontal / vertical).
+    borderTopLeftRadius: LengthInput = None
+    borderTopRightRadius: LengthInput = None
+    borderBottomRightRadius: LengthInput = None
+    borderBottomLeftRadius: LengthInput = None
+    # CSS corner-shape shorthand: 1-4 keyword or superellipse() values.
+    cornerShape: CornerShape | str | None = None
     borderWidth: LengthInput = None
     borderColor: str | None = None
     borderTopWidth: LengthInput = None
@@ -176,15 +208,26 @@ class Style:
     borderBottomColor: str | None = None
     borderLeftColor: str | None = None
     borderStyle: str | None = None
+    borderTopStyle: str | None = None
+    borderRightStyle: str | None = None
+    borderBottomStyle: str | None = None
+    borderLeftStyle: str | None = None
+    borderImage: str | None = None
+    # Where the border sits relative to the element edge. CSS borders are
+    # "inset"; "center" and "outset" mimic Figma-style strokes.
+    borderAlign: Literal["inset", "center", "outset"] | None = None
     opacity: float | None = None
     backdropBlur: float | None = None
     backdropFilter: str | None = None
     filter: str | None = None
+    mixBlendMode: str | None = None
+    isolation: str | None = None
     boxShadow: str | None = None
     outline: str | None = None
     outlineColor: str | None = None
     outlineWidth: LengthInput = None
     outlineOffset: LengthInput = None
+    outlineStyle: str | None = None
     overflow: Overflow | None = None
     overflowX: Overflow | None = None
     overflowY: Overflow | None = None
@@ -195,6 +238,15 @@ class Style:
     scrollbarRadius: LengthInput = None
     scrollbarGutter: str | None = None
     clipPath: str | None = None
+    maskImage: str | None = None
+    maskSize: str | None = None
+    maskPosition: str | None = None
+    maskRepeat: str | None = None
+    maskComposite: str | None = None
+    maskMode: str | None = None
+    maskOrigin: str | None = None
+    maskClip: str | None = None
+    maskType: str | None = None
     scrollSnapType: str | None = None
     scrollSnapAlign: str | None = None
     zIndex: int | None = None
@@ -203,6 +255,14 @@ class Style:
     userSelect: Literal["auto", "none", "text", "all", "contain"] | None = None
     visibility: Literal["visible", "hidden", "collapse"] | None = None
     fontFamily: str | None = None
+    fontStyle: Literal["normal", "italic", "oblique"] | str | None = None
+    fontVariant: str | None = None
+    fontStretch: str | int | None = None
+    fontKerning: str | None = None
+    fontFeatureSettings: str | None = None
+    fontVariantAlternates: str | None = None
+    fontVariationSettings: str | None = None
+    wordSpacing: LengthInput = None
     fontSize: float | None = None
     fontWeight: int | str | None = None
     lineHeight: float | int | str | None = None
@@ -215,8 +275,10 @@ class Style:
     textDecorationLine: str | None = None
     textDecorationColor: str | None = None
     textDecorationStyle: str | None = None
+    textUnderlineOffset: LengthInput = None
     textTransform: Literal["none", "uppercase", "lowercase", "capitalize"] | None = None
     whiteSpace: str | None = None
+    textWrap: str | None = None
     wordBreak: str | None = None
     overflowWrap: str | None = None
     textOverflow: Literal["clip", "ellipsis"] | str | None = None
@@ -226,12 +288,54 @@ class Style:
     # transforms / motion / interaction (accepted for web/RN compatibility)
     transform: str | list[Any] | None = None
     transformOrigin: str | None = None
+    perspective: LengthInput = None
+    perspectiveOrigin: str | None = None
+    transformStyle: Literal["flat", "preserve-3d"] | None = None
+    backfaceVisibility: Literal["visible", "hidden"] | None = None
+    offsetPath: str | None = None
+    offsetDistance: LengthInput = None
+    offsetRotate: str | None = None
+    offsetAnchor: str | None = None
+    offsetPosition: str | None = None
+    offset: str | None = None
     transition: str | None = None
     transitionProperty: str | None = None
     transitionDuration: str | int | float | None = None
     transitionTimingFunction: str | None = None
     transitionDelay: str | int | float | None = None
+    transitionBehavior: str | None = None
     animation: str | None = None
+    animationName: str | None = None
+    animationDuration: str | int | float | None = None
+    animationTimingFunction: str | None = None
+    animationDelay: str | int | float | None = None
+    animationIterationCount: str | int | float | None = None
+    animationDirection: str | None = None
+    animationFillMode: str | None = None
+    animationPlayState: str | None = None
+    animationComposition: str | None = None
+    animationTimeline: str | None = None
+    animationRangeStart: str | None = None
+    animationRangeEnd: str | None = None
+    animationRange: str | None = None
+
+    # text flow / tables / columns / logical direction
+    direction: Literal["ltr", "rtl"] | None = None
+    writingMode: str | None = None
+    float: Literal["left", "right", "none"] | None = None
+    clear: Literal["left", "right", "both", "none"] | None = None
+    verticalAlign: str | None = None
+    columnCount: int | None = None
+    columnWidth: LengthInput = None
+    columnRule: str | None = None
+    columnSpan: str | None = None
+    tableLayout: str | None = None
+    borderCollapse: str | None = None
+    borderSpacing: LengthInput = None
+    captionSide: str | None = None
+    listStyleType: str | None = None
+    listStylePosition: str | None = None
+    listStyleImage: str | None = None
 
     # responsive / container queries (accepted; layout support can be added later)
     containerType: Literal["normal", "size", "inline-size"] | str | None = None
@@ -241,15 +345,77 @@ class Style:
     contain: str | None = None
 
 
+#: Every Style field, read in C: the generated ``__eq__``/``__hash__`` load
+#: each of the ~200 fields in Python bytecode, which dominates style diffing.
+_STYLE_FIELDS = operator.attrgetter(
+    *(item.name for item in fields(Style) if item.compare and item.hash is not False)
+)
+
+
+#: id -> (weak style, hash). Styles are immutable once shared, so their hash is
+#: computed once; the weak reference keeps a reused id from matching.
+_styleHashes: dict[int, tuple[weakref.ref[Style], int]] = {}
+
+
+def _cachedHash(style: Style) -> int | None:
+    entry = _styleHashes.get(id(style))
+    if entry is not None and entry[0]() is style:
+        return entry[1]
+    return None
+
+
+def _styleEq(self: Style, other: object) -> Any:
+    if self is other:
+        return True
+    if other.__class__ is not self.__class__:
+        return NotImplemented
+    mine = _cachedHash(self)
+    if mine is not None:
+        theirs = _cachedHash(other)
+        if theirs is not None and theirs != mine:
+            return False
+    # Every field takes part in equality and an instance dict holds exactly the
+    # fields, so comparing the dicts in C avoids building two 200-item tuples.
+    return bool(self.__dict__ == other.__dict__)
+
+
+def _styleHash(self: Style) -> int:
+    cached = _cachedHash(self)
+    if cached is not None:
+        return cached
+    value = hash(_STYLE_FIELDS(self))
+    if len(_styleHashes) >= 1 << 15:
+        _styleHashes.clear()
+    _styleHashes[id(self)] = (weakref.ref(self), value)
+    return value
+
+
+Style.__eq__ = _styleEq  # type: ignore[assignment,method-assign]
+Style.__hash__ = _styleHash  # type: ignore[assignment,method-assign]
+
+
 def mergeStyles(*styles: Style) -> Style:
     """Merge styles left to right; unset properties do not override."""
-    values: dict[str, Any] = {}
-    for style in styles:
-        for item in dataclasses.fields(style):
-            value = getattr(style, item.name)
+    if not styles:
+        return Style()
+    merged = copy.copy(styles[0])
+    for style in styles[1:]:
+        for name, value in vars(style).items():
             if value is not None:
-                values[item.name] = value
-    return Style(**values)
+                object.__setattr__(merged, name, value)
+    return merged
+
+
+def replaceStyle(style: Style, **changes: Any) -> Style:
+    """Return a copy of *style* with *changes* applied.
+
+    ``dataclasses.replace`` walks every field of this large dataclass, which
+    is measurable in hot paths such as reconciliation and layout.
+    """
+    clone = copy.copy(style)
+    for name, value in changes.items():
+        object.__setattr__(clone, name, value)
+    return clone
 
 
 @dataclass(frozen=True)
@@ -282,13 +448,35 @@ class Theme:
                 "fit-content": FIT_CONTENT,
             }[lower]
         if lower.endswith("px"):
-            return float(lower[:-2])
+            try:
+                return float(lower[:-2])
+            except ValueError:
+                return None
         if lower.endswith("rem"):
             return float(lower[:-3]) * 16
         if lower.endswith("em"):
             return float(lower[:-2]) * 16
         # CSS functions/viewport/container units are accepted but resolved later by layout.
-        if lower.startswith(("calc(", "clamp(", "min(", "max(", "env(", "var(")):
+        if lower.startswith(
+            (
+                "calc(",
+                "clamp(",
+                "min(",
+                "max(",
+                "env(",
+                "var(",
+                "round(",
+                "mod(",
+                "rem(",
+                "pow(",
+                "sqrt(",
+                "hypot(",
+                "log(",
+                "exp(",
+                "abs(",
+                "sign(",
+            )
+        ):
             return None
         if lower.endswith(
             (
@@ -317,6 +505,11 @@ class Theme:
             return self.spacing[text]
         if text in self.radii:
             return self.radii[text]
+        try:
+            # CSS allows a unitless zero (and any bare number) as a length.
+            return float(text)
+        except ValueError:
+            pass
         # Unknown/advanced CSS values (calc, clamp, env, var, container units...) are
         # preserved as unsupported by layout instead of crashing.
         return None
@@ -359,6 +552,18 @@ class StyleSheet:
     classes: Mapping[str, Style]
     rules: tuple[Any, ...] = ()
     keyframes: Mapping[str, Any] = field(default_factory=dict)
+    # Parsed at-rule metadata (@property, @font-face, @page, ...).
+    properties: Mapping[str, Any] = field(default_factory=dict)
+    fontFaces: tuple[Any, ...] = ()
+    pages: tuple[Any, ...] = ()
+    counterStyles: Mapping[str, Any] = field(default_factory=dict)
+    startingRules: tuple[Any, ...] = ()
+    imports: tuple[str, ...] = ()
+    viewTransitions: tuple[Any, ...] = ()
+    scrollTimelines: Mapping[str, Any] = field(default_factory=dict)
+    viewTimelines: Mapping[str, Any] = field(default_factory=dict)
+    positionTries: Mapping[str, Any] = field(default_factory=dict)
+    fontFeatureValues: Mapping[str, Any] = field(default_factory=dict)
 
     def resolve(self, className: str | None) -> Style:
         """Merge the classes of *className* in order."""

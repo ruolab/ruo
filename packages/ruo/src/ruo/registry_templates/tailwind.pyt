@@ -6,6 +6,9 @@ complete. Utility names follow shadcn / Tailwind conventions where supported.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
+
 _SPACING: dict[str, float] = {
     "0": 0.0,
     "px": 0.25,
@@ -67,6 +70,9 @@ _COLORS = {
     "border": "var(--border)",
     "input": "var(--input)",
     "ring": "var(--ring)",
+    "success": "var(--success)",
+    "warning": "var(--warning)",
+    "brand": "var(--brand)",
 }
 
 _MAX_WIDTHS: dict[str, str] = {
@@ -91,8 +97,21 @@ def _px(value: float) -> str:
     return f"{value:g}px"
 
 
+_SPECIAL = ".:/[]#%(),"
+
+
+def _escapeClass(name: str) -> str:
+    """Escape a class token for a CSS selector (``gap-1.5`` -> ``gap-1\\.5``)."""
+    return "".join(f"\\{char}" if char in _SPECIAL else char for char in name)
+
+
 def _cls(name: str, body: str) -> str:
-    return f".{name} {{ {body} }}"
+    return f".{_escapeClass(name)} {{ {body} }}"
+
+
+def _variantRule(token: str, state: str, declarations: str) -> str:
+    """One state variant: ``hover:bg-primary`` -> ``.hover\\:bg-primary:hover``."""
+    return f".{_escapeClass(token)}:{state} {{ {declarations} }}"
 
 
 def _spacingUtilities() -> list[str]:
@@ -183,6 +202,15 @@ def _sizingUtilities() -> list[str]:
             _cls("max-w-none", "max-width: none;"),
             _cls("max-w-full", "max-width: 100%;"),
             _cls("max-w-screen", "max-width: 100vw;"),
+            _cls("max-w-min", "max-width: min-content;"),
+            _cls("max-w-max", "max-width: max-content;"),
+            _cls("max-w-fit", "max-width: fit-content;"),
+            _cls("basis-0", "flex-basis: 0;"),
+            _cls("basis-auto", "flex-basis: auto;"),
+            _cls("basis-full", "flex-basis: 100%;"),
+            _cls("basis-1/2", "flex-basis: 50%;"),
+            _cls("basis-1/3", "flex-basis: 33.333333%;"),
+            _cls("basis-2/3", "flex-basis: 66.666667%;"),
             _cls("aspect-square", "aspect-ratio: 1;"),
             _cls("aspect-video", "aspect-ratio: 1.7777777777777777;"),
         ]
@@ -209,11 +237,162 @@ def _colorUtilities() -> list[str]:
                 _cls(f"scrollbar-track-{name}", f"scrollbar-track-color: {value};"),
             ]
         )
+        if name == "transparent":
+            continue
+        for alpha in (10, 20, 30, 40, 50, 60, 70, 80, 90):
+            if name == "black":
+                mixed = f"rgba(0, 0, 0, {alpha / 100:g})"
+            elif name == "white":
+                mixed = f"rgba(255, 255, 255, {alpha / 100:g})"
+            else:
+                mixed = f"color-mix(in srgb, {value} {alpha}%, transparent)"
+            rules.append(_cls(f"bg-{name}/{alpha}", f"background-color: {mixed};"))
+            if alpha == 90:
+                rules.append(
+                    _variantRule(
+                        f"hover:bg-{name}/{alpha}",
+                        "hover",
+                        f"background-color: {mixed};",
+                    )
+                )
+        for state in ("hover", "focus-visible", "disabled"):
+            rules.extend(
+                [
+                    _variantRule(f"{state}:bg-{name}", state, f"background-color: {value};"),
+                    _variantRule(f"{state}:text-{name}", state, f"color: {value};"),
+                    _variantRule(f"{state}:border-{name}", state, f"border-color: {value};"),
+                ]
+            )
     return rules
 
 
-def tailwindCss() -> str:
-    """Return a renderer-compatible Tailwind utility subset as CSS."""
+#: Extra utilities: class name -> CSS body. Add a line here when a template
+#: needs a utility that the core subset does not generate.
+_EXTRA_UTILITIES: dict[str, str] = {
+    "inline-flex": "display: inline-flex;",
+    "inline-block": "display: inline-block;",
+    "outline-none": "outline: none;",
+    "top-full": "top: 100%;",
+    "bottom-full": "bottom: 100%;",
+    "left-full": "left: 100%;",
+    "right-full": "right: 100%;",
+    "z-10": "z-index: 10;",
+    "z-20": "z-index: 20;",
+    "z-30": "z-index: 30;",
+    "z-40": "z-index: 40;",
+    "z-50": "z-index: 50;",
+    "border-dashed": "border-style: dashed;",
+    "border-solid": "border-style: solid;",
+    "object-cover": "object-fit: cover;",
+    "object-contain": "object-fit: contain;",
+    "rounded-t-sm": "border-top-left-radius: 6px; border-top-right-radius: 6px;",
+    "rounded-t-md": "border-top-left-radius: 8px; border-top-right-radius: 8px;",
+    "rounded-t-lg": "border-top-left-radius: 10px; border-top-right-radius: 10px;",
+    "rounded-t-xl": "border-top-left-radius: 14px; border-top-right-radius: 14px;",
+    "rounded-b-md": "border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;",
+    "rounded-t-none": "border-top-left-radius: 0; border-top-right-radius: 0;",
+    "rounded-b-none": "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
+    "rounded-l-none": "border-top-left-radius: 0; border-bottom-left-radius: 0;",
+    "rounded-r-none": "border-top-right-radius: 0; border-bottom-right-radius: 0;",
+    "underline-offset-4": "text-underline-offset: 4px;",
+    "opacity-40": "opacity: 0.4;",
+    "opacity-60": "opacity: 0.6;",
+}
+
+#: State variants that are not generated from the color tables.
+_STATE_VARIANTS: tuple[str, ...] = (
+    ".last\\:border-b-0:last-child { border-bottom-width: 0; }",
+    ".hover\\:underline:hover { text-decoration-line: underline; }",
+    ".focus-visible\\:ring-2:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent); outline-offset: 2px; }",
+    ".disabled\\:pointer-events-none:disabled { pointer-events: none; }",
+    ".disabled\\:opacity-50:disabled { opacity: 0.5; }",
+    ".placeholder\\:text-muted-foreground::placeholder { color: var(--muted-foreground); }",
+)
+
+
+def _extraUtilities() -> list[str]:
+    """Utilities used by the ELUI registry that the core subset lacked."""
+    rules = [_cls(name, body) for name, body in _EXTRA_UTILITIES.items()]
+    rules.extend(_STATE_VARIANTS)
+    return rules
+
+
+#: Arbitrary value prefixes -> CSS properties. Pass the class tokens your app
+#: uses to ``tailwindCss(extraClasses)``: ``p-[4px]`` becomes a real rule.
+_ARBITRARY_PROPERTIES: dict[str, tuple[str, ...]] = {
+    "p": ("padding",),
+    "px": ("padding-left", "padding-right"),
+    "py": ("padding-top", "padding-bottom"),
+    "pt": ("padding-top",),
+    "pr": ("padding-right",),
+    "pb": ("padding-bottom",),
+    "pl": ("padding-left",),
+    "m": ("margin",),
+    "mx": ("margin-left", "margin-right"),
+    "my": ("margin-top", "margin-bottom"),
+    "mt": ("margin-top",),
+    "mr": ("margin-right",),
+    "mb": ("margin-bottom",),
+    "ml": ("margin-left",),
+    "gap": ("gap",),
+    "w": ("width",),
+    "h": ("height",),
+    "size": ("width", "height"),
+    "min-w": ("min-width",),
+    "min-h": ("min-height",),
+    "max-w": ("max-width",),
+    "max-h": ("max-height",),
+    "rounded": ("border-radius",),
+    "opacity": ("opacity",),
+    "z": ("z-index",),
+    "top": ("top",),
+    "right": ("right",),
+    "bottom": ("bottom",),
+    "left": ("left",),
+    "leading": ("line-height",),
+    "tracking": ("letter-spacing",),
+    "duration": ("transition-duration",),
+}
+
+
+def _looksColor(value: str) -> bool:
+    return value.startswith(("#", "rgb", "hsl", "oklch", "var(", "color("))
+
+
+def _arbitraryRule(token: str, declarations: dict[str, str]) -> str:
+    body = " ".join(f"{name}: {value};" for name, value in declarations.items())
+    return f".{_escapeClass(token)} {{ {body} }}"
+
+
+def _arbitraryRules(classes: Iterable[str]) -> list[str]:
+    """Rules for arbitrary values such as ``text-[10px]`` or ``ring-[3px]``."""
+    rules: list[str] = []
+    for token in classes:
+        match = re.fullmatch(r"([a-z-]+)-\[([^\]]+)\]", token)
+        if match is None:
+            continue
+        prefix, value = match.groups()
+        if prefix == "text":
+            prop = "color" if _looksColor(value) else "font-size"
+            rules.append(_arbitraryRule(token, {prop: value}))
+        elif prefix in ("bg", "border", "fill", "stroke"):
+            prop = {"bg": "background-color", "border": "border-color"}.get(prefix, prefix)
+            rules.append(_arbitraryRule(token, {prop: value}))
+        elif prefix == "ring":
+            rules.append(_arbitraryRule(token, {"outline-width": value, "outline-style": "solid"}))
+        elif prefix in _ARBITRARY_PROPERTIES:
+            rules.append(
+                _arbitraryRule(token, {prop: value for prop in _ARBITRARY_PROPERTIES[prefix]})
+            )
+    return rules
+
+
+def tailwindCss(extraClasses: Iterable[str] = ()) -> str:
+    """Return a renderer-compatible Tailwind utility subset as CSS.
+
+    *extraClasses* is the list of arbitrary-value tokens used by the app
+    (``tailwindCss(["text-[10px]"])``), since they cannot be enumerated.
+    """
     rules: list[str] = [
         _cls("block", "display: block;"),
         _cls("flex", "display: flex;"),
@@ -295,10 +474,10 @@ def tailwindCss() -> str:
         _cls("scrollbar-radius-full", "scrollbar-radius: 9999px;"),
         _cls("rounded-none", "border-radius: 0;"),
         _cls("rounded", "border-radius: 4px;"),
-        _cls("rounded-sm", "border-radius: 4px;"),
-        _cls("rounded-md", "border-radius: 6px;"),
-        _cls("rounded-lg", "border-radius: 8px;"),
-        _cls("rounded-xl", "border-radius: 12px;"),
+        _cls("rounded-sm", "border-radius: 6px;"),
+        _cls("rounded-md", "border-radius: 8px;"),
+        _cls("rounded-lg", "border-radius: 10px;"),
+        _cls("rounded-xl", "border-radius: 14px;"),
         _cls("rounded-2xl", "border-radius: 16px;"),
         _cls("rounded-full", "border-radius: 9999px;"),
         _cls("border", "border-width: 1px;"),
@@ -369,6 +548,9 @@ def tailwindCss() -> str:
         _cls("normal-case", "text-transform: none;"),
         _cls("whitespace-normal", "white-space: normal;"),
         _cls("whitespace-nowrap", "white-space: nowrap;"),
+        _cls("break-normal", "overflow-wrap: normal; word-break: normal;"),
+        _cls("break-words", "overflow-wrap: break-word;"),
+        _cls("break-all", "word-break: break-all;"),
         _cls("whitespace-pre", "white-space: pre;"),
         _cls("whitespace-pre-wrap", "white-space: pre-wrap;"),
         _cls("truncate", "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"),
@@ -407,4 +589,6 @@ def tailwindCss() -> str:
     rules.extend(_spacingUtilities())
     rules.extend(_sizingUtilities())
     rules.extend(_colorUtilities())
+    rules.extend(_extraUtilities())
+    rules.extend(_arbitraryRules(extraClasses))
     return "@layer utilities {\n" + "\n".join(rules) + "\n}\n"

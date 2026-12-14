@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Component", "Element", "HostComponent", "component", "normalizeChildren"]
+__all__ = ["Component", "Element", "HostComponent", "component", "el", "normalizeChildren"]
 
 Props = Mapping[str, Any]
 
@@ -19,11 +19,12 @@ class Element:
     type: str | Component
     props: Props
     children: tuple[Element | str, ...]
+    key: str | int | None = field(init=False, default=None)
 
-    @property
-    def key(self) -> str | int | None:
+    def __post_init__(self) -> None:
         value = self.props.get("key")
-        return value if isinstance(value, (str, int)) else None
+        if isinstance(value, (str, int)):
+            object.__setattr__(self, "key", value)
 
 
 class Component:
@@ -59,12 +60,34 @@ class HostComponent:
 
 
 def component(fn: Callable[..., Any]) -> Component:
-    """Decorate a function as a component."""
+    """Wrap *fn* as a component.
+
+    Deprecated for stateless components: any callable is accepted as a
+    component. Keep it for components that use hooks, which still need a
+    ``Component`` instance.
+    """
     return Component(fn)
+
+
+def el(componentType: Any, **props: Any) -> Element:
+    """Build an element without calling *componentType*.
+
+    This is what the JSX transform emits for ``<Tag .../>``: a host component
+    instance becomes its kind, any other value is kept as the element type and
+    is called later by the reconciler (which is what makes hooks work).
+    """
+    children = normalizeChildren(props.pop("children", ()))
+    if isinstance(componentType, HostComponent):
+        return Element(componentType.kind, props, children)
+    return Element(componentType, props, children)
 
 
 def normalizeChildren(value: Any) -> tuple[Element | str, ...]:
     """Flatten children, dropping ``None`` and booleans like JSX does."""
+    if value is None or isinstance(value, bool):
+        return ()
+    if isinstance(value, (str, Element)):
+        return (value,)
     result: list[Element | str] = []
 
     def walk(item: Any) -> None:

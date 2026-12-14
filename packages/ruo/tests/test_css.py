@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ruo import Root, StyleSheet, Text, View
 from ruo.css import (
     Environment,
@@ -10,6 +12,7 @@ from ruo.css import (
     parseCssDocument,
     parseMediaQuery,
     parseSelector,
+    resolveStyleAndVariables,
     resolveStyleSheet,
     styleFromMapping,
     stylesheetFromCss,
@@ -30,6 +33,26 @@ def test_style_from_mapping_expands_aliases_and_shorthands() -> None:
     assert style.borderWidth == "1px"
     assert style.borderStyle == "solid"
     assert style.borderColor == "red"
+
+
+def test_style_from_mapping_keeps_corner_shape_shorthand() -> None:
+    style = styleFromMapping({"style": {"corner-shape": "scoop notch"}})
+
+    assert style is not None
+    assert style.cornerShape == "scoop notch"
+
+
+def test_style_from_mapping_memoizes_equal_dicts() -> None:
+    first = styleFromMapping({"style": {"margin": "8px 16px", "color": "red"}})
+    second = styleFromMapping({"style": {"color": "red", "margin": "8px 16px"}})
+
+    assert first is not None and second is not None
+    assert first is second
+    assert first == Style(**vars(first))
+
+
+def test_style_from_mapping_ignores_non_style_props() -> None:
+    assert styleFromMapping({"className": "card", "onPress": object()}) is None
 
 
 def test_gap_shorthand() -> None:
@@ -94,8 +117,13 @@ def test_parse_selector() -> None:
 
     assert parseSelector("*") is not None
     assert parseSelector(":root") is not None
-    assert parseSelector(".a .b") is None
-    assert parseSelector(":hover") is None
+    combinator = parseSelector(".a .b")
+    assert combinator is not None
+    assert combinator.combinator == " "
+    assert combinator.classes == frozenset({"b"})
+    assert combinator.left is not None
+    assert combinator.left.classes == frozenset({"a"})
+    assert parseSelector(":hover") is not None
 
 
 def test_parse_css_rules() -> None:
@@ -172,11 +200,14 @@ def test_custom_properties_and_var() -> None:
     assert style.backgroundColor == "#00FF00"
 
 
-def test_unsupported_selectors_are_skipped() -> None:
+def test_combinator_selectors_are_accepted() -> None:
     rules = parseCss(".a .b { color: red; } .ok { color: blue; }")
 
-    assert len(rules) == 1
-    assert rules[0].selector.classes == frozenset({"ok"})
+    assert len(rules) == 2
+    assert rules[0].selector.classes == frozenset({"b"})
+    assert rules[0].selector.left is not None
+    assert rules[0].selector.left.classes == frozenset({"a"})
+    assert rules[1].selector.classes == frozenset({"ok"})
 
 
 def test_root_applies_css_styles_to_elements() -> None:
@@ -273,7 +304,7 @@ def test_per_side_border_properties_and_shorthands() -> None:
 
 
 def test_unknown_media_features_are_skipped() -> None:
-    rules = parseCss("@media (resolution: 2dppx) { .card { color: red; } }")
+    rules = parseCss("@media (unknown-feature: 1) { .card { color: red; } }")
 
     assert rules == []
 
@@ -660,3 +691,165 @@ def test_apply_expands_utilities_inside_layers() -> None:
     assert style.display == "flex"
     assert style.paddingTop == "16px"
     assert style.paddingLeft == "16px"
+
+
+def test_corner_radius_shorthands() -> None:
+    style = styleFromMapping({"borderRadius": 4, "borderTopRadius": 12})
+    assert style is not None
+    assert (style.borderTopLeftRadius, style.borderTopRightRadius) == (12, 12)
+    assert style.borderBottomLeftRadius is None and style.borderBottomRightRadius is None
+
+    pair = styleFromMapping({"border-top-radius": "8px 16px"})
+    assert pair is not None
+    assert (pair.borderTopLeftRadius, pair.borderTopRightRadius) == ("8px", "16px")
+
+    bottom = styleFromMapping({"borderBottomRadius": 6})
+    assert bottom is not None
+    assert (bottom.borderBottomRightRadius, bottom.borderBottomLeftRadius) == (6, 6)
+
+
+def test_color_scheme_alias() -> None:
+    style = styleFromMapping({"color-scheme": "dark"})
+    assert style is not None
+    assert style.colorScheme == "dark"
+
+
+def _selectorClasses(text: str) -> frozenset[str]:
+    selector = parseSelector(text)
+    assert selector is not None
+    return selector.classes
+
+
+def test_selector_escapes_are_unescaped() -> None:
+    assert _selectorClasses(r".gap-1\.5") == frozenset({"gap-1.5"})
+    assert _selectorClasses(r".bg-muted\/50") == frozenset({"bg-muted/50"})
+    assert _selectorClasses(r".\31 0") == frozenset({"10"})
+
+
+def test_root_pseudo_has_class_specificity() -> None:
+    rootSelector = parseSelector(":root")
+    assert rootSelector is not None
+    assert rootSelector.specificity == (0, 1, 0)
+    darkSelector = parseSelector(".dark")
+    assert darkSelector is not None
+    assert darkSelector.specificity == (0, 1, 0)
+
+
+def test_dark_class_overrides_root_variables() -> None:
+    sheet = stylesheetFromCss(":root { --primary: #18181B; } .dark { --primary: #FAFAFA; }")
+    _style, variables = resolveStyleAndVariables(sheet, "dark", "View")
+    assert variables["--primary"] == "#FAFAFA"
+
+
+def test_escaped_class_names_resolve() -> None:
+    # Tailwind writes fractional utilities as `.h-1\.5`; the selector parser
+    # must unescape the name so the element's class "h-1.5" matches.
+    sheet = stylesheetFromCss(".h-1\\.5 { height: 6px; }\n.w-1\\/2 { width: 50%; }")
+    assert resolveStyleSheet(sheet, "h-1.5").height == "6px"
+    assert resolveStyleSheet(sheet, "w-1/2").width == "50%"
+
+
+def test_tailwind_import_expands_the_utilities() -> None:
+    pytest.importorskip("ruo_tailwindcss")
+    sheet = stylesheetFromCss('@import "tailwindcss";\n.card { padding: 8px; }')
+
+    assert "tailwindcss" in sheet.imports
+    flex = next(rule for rule in sheet.rules if "flex" in rule.selector.classes)
+    assert flex.declarations == {"display": "flex"}
+    assert any("card" in rule.selector.classes for rule in sheet.rules)
+
+
+def test_aspect_ratio_accepts_css_ratio_and_auto() -> None:
+    ratio = styleFromMapping({"style": {"aspect-ratio": "16 / 9"}})
+    assert ratio is not None
+    assert ratio.aspectRatio == pytest.approx(16 / 9)
+
+    compact = styleFromMapping({"style": {"aspectRatio": "4/3"}})
+    assert compact is not None
+    assert compact.aspectRatio == pytest.approx(4 / 3)
+
+    automatic = styleFromMapping({"style": {"aspect-ratio": "auto"}})
+    assert automatic is not None
+    assert automatic.aspectRatio is None
+
+
+def test_font_shorthand_expands_to_longhands() -> None:
+    style = styleFromMapping({"style": {"font": "italic bold 16px/1.5 Inter, sans-serif"}})
+    assert style is not None
+    assert style.fontStyle == "italic"
+    assert style.fontWeight == "bold"
+    assert style.fontSize == 16
+    assert style.lineHeight == "1.5"
+    assert style.fontFamily == "Inter, sans-serif"
+
+
+def test_font_shorthand_accepts_split_line_height() -> None:
+    style = styleFromMapping({"style": {"font": "small-caps 12px / 2 'JetBrains Mono'"}})
+    assert style is not None
+    assert style.fontVariant == "small-caps"
+    assert style.fontSize == 12
+    assert style.lineHeight == "2"
+    assert style.fontFamily == "'JetBrains Mono'"
+
+
+def test_list_style_shorthand_expands_to_longhands() -> None:
+    style = styleFromMapping({"style": {"list-style": "inside square url(marker.png)"}})
+    assert style is not None
+    assert style.listStylePosition == "inside"
+    assert style.listStyleType == "square"
+    assert style.listStyleImage == "url(marker.png)"
+
+
+def test_css_sheet_accepts_font_and_list_style_shorthands() -> None:
+    rules = parseCss(".x { font: 12px Inter; list-style: outside disc; }")
+    assert len(rules) == 1
+    assert rules[0].declarations == {"font": "12px Inter", "list-style": "outside disc"}
+
+
+def test_unknown_css_module_import_is_ignored() -> None:
+    sheet = stylesheetFromCss('@import "not-a-css-module";\n.card { padding: 8px; }')
+    assert len(sheet.rules) == 1
+
+
+def test_css_imports_expand_for_the_browser() -> None:
+    from ruo.css import expandCssImports
+
+    pytest.importorskip("ruo_tailwindcss")
+    expanded = expandCssImports('@import "tailwindcss";\n.card { padding: 8px; }')
+    assert "@import" not in expanded
+    assert ".flex" in expanded
+    assert ".card" in expanded
+
+
+def test_imported_css_source_is_kept() -> None:
+    from ruo.css import (
+        clearGlobalStylesheets,
+        globalCss,
+        registerGlobalStylesheet,
+        stylesheetFromCss,
+    )
+
+    clearGlobalStylesheets()
+    try:
+        registerGlobalStylesheet(stylesheetFromCss(".x { color: red; }"), ".x { color: red; }")
+        assert globalCss() == ".x { color: red; }"
+    finally:
+        clearGlobalStylesheets()
+
+
+def test_individual_transform_properties_fold_into_transform() -> None:
+    from ruo.css import resolveStyleSheet, stylesheetFromCss
+
+    def transform(declarations: str) -> object:
+        sheet = stylesheetFromCss(".a { " + declarations + " }")
+        return resolveStyleSheet(sheet, "a", "View").transform
+
+    assert transform("translate: 4px 2px;") == "translate(4px, 2px)"
+    assert transform("rotate: x 30deg;") == "rotateX(30deg)"
+    assert transform("scale: 1 2 3;") == "scale3d(1, 2, 3)"
+    # CSS order: translate, rotate, scale, then the transform list.
+    assert (
+        transform("transform: skewX(5deg); scale: 2; rotate: 45deg; translate: 10px;")
+        == "translate(10px) rotate(45deg) scale(2) skewX(5deg)"
+    )
+    assert transform("translate: none;") is None

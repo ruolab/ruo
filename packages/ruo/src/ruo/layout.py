@@ -7,10 +7,15 @@ platforms. Text is measured through a callback provided by the host.
 from __future__ import annotations
 
 import math
+import os
+import re
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from ruo.style import (
+    AUTO,
     DEFAULT_THEME,
     FIT_CONTENT,
     MAX_CONTENT,
@@ -19,6 +24,8 @@ from ruo.style import (
     Percent,
     Style,
     Theme,
+    mergeStyles,
+    replaceStyle,
 )
 
 __all__ = ["Box", "Frame", "MeasureText", "Size", "layout", "layoutSubtree"]
@@ -43,6 +50,7 @@ class Frame:
 
 
 MeasureText = Callable[[str, Style, float], Size]
+MeasureBaseline = Callable[[str, Style, float], tuple[float, float] | None]
 
 
 @dataclass
@@ -53,7 +61,9 @@ class Box:
     text: str | None = None
     children: list[Box] = field(default_factory=list)
     frame: Frame | None = None
-    parent: Box | None = field(default=None, repr=False, compare=False)
+    # Weak, so a tree has no parent/child cycle and CPython frees it as soon
+    # as the last strong reference is dropped (no cyclic GC needed).
+    _parent: weakref.ReferenceType[Box] | None = field(default=None, repr=False, compare=False)
     fresh: bool = field(default=False, repr=False, compare=False)
     ownChange: bool = field(default=False, repr=False, compare=False)
     sourceStyle: Style | None = field(default=None, repr=False, compare=False)
@@ -61,6 +71,14 @@ class Box:
     origin: tuple[float, float] = field(default=(0.0, 0.0), repr=False, compare=False)
     lastSize: Size | None = field(default=None, repr=False, compare=False)
     layoutKey: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def parent(self) -> Box | None:
+        return self._parent() if self._parent is not None else None
+
+    @parent.setter
+    def parent(self, value: Box | None) -> None:
+        self._parent = weakref.ref(value) if value is not None else None
 
 
 @dataclass(frozen=True)
@@ -85,11 +103,141 @@ class _GridItem:
     marginR: float
     marginB: float
     marginL: float
+    span: int = 1
+    rowSpan: int = 1
 
 
-def layout(root: Box, available: Size, measure: MeasureText, theme: Theme = DEFAULT_THEME) -> None:
+def _gridLine(value: object, columns: int) -> tuple[int | None, int]:
+    """(0-based start or ``None`` for auto, span) for ``grid-column``/``grid-row``.
+
+    *columns* is the explicit track count, used to resolve negative lines;
+    with no explicit tracks a negative line is treated as auto.
+    """
+    if value is None:
+        return None, 1
+    parts = [part.strip().lower() for part in str(value).split("/")]
+
+    def line(text: str) -> int | None:
+        try:
+            number = int(text)
+        except ValueError:
+            return None
+        if number > 0:
+            return number
+        if number < 0 and columns + 2 + number > 0:
+            return columns + 2 + number
+        return None
+
+    def span(text: str) -> int | None:
+        if text.startswith("span"):
+            try:
+                return max(int(text[4:].strip()), 1)
+            except ValueError:
+                return None
+        return None
+
+    first = parts[0]
+    second = parts[1] if len(parts) > 1 else "auto"
+    start = line(first)
+    count = span(first) or span(second)
+    if start is not None and count is None:
+        end = line(second)
+        count = end - start if end is not None and end > start else 1
+    return (start - 1 if start is not None else None), (count or 1)
+
+
+def _placeGrid(items: list[Box], columns: int, rows: int) -> list[tuple[Box, int, int, int, int]]:
+    """Row-major auto-placement with ``grid-column``/``grid-row`` lines and spans.
+
+    Returns ``(box, row, column, rowSpan, columnSpan)``. Cells are tracked so
+    spanning and explicitly placed items never overlap (sparse packing).
+    """
+    occupied: set[tuple[int, int]] = set()
+    placements: list[tuple[Box, int, int, int, int]] = []
+    cursorRow = cursorColumn = 0
+
+    def fits(row: int, column: int, rowSpan: int, columnSpan: int) -> bool:
+        if column + columnSpan > columns:
+            return False
+        return all(
+            (r, c) not in occupied
+            for r in range(row, row + rowSpan)
+            for c in range(column, column + columnSpan)
+        )
+
+    for child in items:
+        columnStart, columnSpan = _gridLine(child.style.gridColumn, columns)
+        rowStart, rowSpan = _gridLine(child.style.gridRow, rows)
+        columnSpan = min(columnSpan, columns)
+        if columnStart is not None:
+            columnStart = min(columnStart, columns - 1)
+            columnSpan = min(columnSpan, columns - columnStart)
+        if rowStart is not None:
+            row = rowStart
+            if columnStart is not None:
+                column = columnStart
+            else:
+                column = next((c for c in range(columns) if fits(row, c, rowSpan, columnSpan)), 0)
+        else:
+            row, column = cursorRow, cursorColumn
+            while True:
+                if columnStart is not None:
+                    if columnStart < column:
+                        row, column = row + 1, 0
+                        continue
+                    column = columnStart
+                if fits(row, column, rowSpan, columnSpan):
+                    break
+                column += 1
+                if column + columnSpan > columns:
+                    row, column = row + 1, 0
+            cursorRow, cursorColumn = row, column + columnSpan
+            if cursorColumn >= columns:
+                cursorRow, cursorColumn = cursorRow + 1, 0
+        for r in range(row, row + rowSpan):
+            for c in range(column, column + columnSpan):
+                occupied.add((r, c))
+        placements.append((child, row, column, rowSpan, columnSpan))
+    return placements
+
+
+def _loadNative() -> tuple[Any, Any] | None:
+    """The Rust layout core, unless missing or disabled by ``RUO_LAYOUT=python``."""
+    if os.environ.get("RUO_LAYOUT", "").strip().lower() == "python":
+        return None
+    try:
+        from ruo_native import layout as nativeLayout
+        from ruo_native import layout_subtree as nativeSubtree
+    except ImportError:
+        return None
+    return nativeLayout, nativeSubtree
+
+
+def _nativeContext() -> tuple[Any, ...]:
+    return (Frame, Size, Constraints, Percent, AUTO, MIN_CONTENT, MAX_CONTENT, FIT_CONTENT)
+
+
+#: ``(layout, layout_subtree)`` of ``ruo_native``, or None. The native core
+#: covers the common flex subset and returns a miss for anything else, so the
+#: Python engine below stays the reference and the fallback.
+_native = _loadNative()
+
+
+def layout(
+    root: Box,
+    available: Size,
+    measure: MeasureText,
+    theme: Theme = DEFAULT_THEME,
+    baseline: MeasureBaseline | None = None,
+) -> None:
     """Lay out *root* and fill every ``frame``."""
-    _Engine(measure, theme).run(root, available)
+    if _native is not None and _native[0](
+        root, available.width, available.height, measure, _nativeContext()
+    ):
+        return
+    engine = _Engine(measure, theme)
+    engine.baseline = baseline
+    engine.run(root, available)
 
 
 def layoutSubtree(
@@ -99,17 +247,33 @@ def layoutSubtree(
     *,
     natural: bool = False,
     viewport: Size | None = None,
+    reuseClean: bool = False,
 ) -> Size:
     """Re-run layout for *box* with the constraints of its previous layout.
 
     Used for incremental layout: only the changed subtree (and its ancestors
     when its size changes) is recomputed. With *natural*, the parent-imposed
-    width and height are dropped, so the box measures itself again.
+    width and height are dropped, so the box measures itself again. With
+    *reuseClean*, descendants whose ``fresh`` flag is False (the runtime kept
+    them and their whole subtree) are moved instead of laid out again when
+    their constraints did not change.
     """
     constraints = box.constraints
     if constraints is None:
         raise ValueError("box has never been laid out")
+    if _native is not None:
+        size = _native[1](
+            box,
+            measure,
+            _nativeContext(),
+            natural,
+            reuseClean,
+            (viewport.width, viewport.height) if viewport is not None else None,
+        )
+        if size is not None:
+            return Size(size[0], size[1])
     engine = _Engine(measure, theme)
+    engine.reuseClean = reuseClean
     if viewport is not None:
         engine.rootFrame = Frame(0, 0, viewport.width, viewport.height)
     return engine._box(
@@ -281,6 +445,10 @@ class _LengthParser:
             return value
         if kind == "func":
             self._expect("(")
+            if payload == "round":
+                return self._round()
+            if payload == "env":
+                return self._env()
             args = [self._expression()]
             while self._peek() == ("op", ","):
                 self._take()
@@ -299,8 +467,78 @@ class _LengthParser:
                     raise ValueError("clamp")
                 low, value, high = args
                 return max(low, min(value, high))
+            if payload == "abs" and len(args) == 1:
+                return abs(args[0])
+            if payload == "sign" and len(args) == 1:
+                return float((args[0] > 0) - (args[0] < 0))
+            if payload == "sqrt" and len(args) == 1:
+                return math.sqrt(args[0])
+            if payload == "exp" and len(args) == 1:
+                return math.exp(args[0])
+            if payload == "pow" and len(args) == 2:
+                return math.pow(args[0], args[1])
+            if payload == "hypot" and args:
+                return math.hypot(*args)
+            if payload == "log" and len(args) in (1, 2):
+                return math.log(args[0]) if len(args) == 1 else math.log(args[0], args[1])
+            if payload == "mod" and len(args) == 2:
+                return args[0] - math.floor(args[0] / args[1]) * args[1]
+            if payload == "rem" and len(args) == 2:
+                return args[0] - math.trunc(args[0] / args[1]) * args[1]
             raise ValueError(str(payload))
         raise ValueError(kind)
+
+    def _env(self) -> float:
+        """CSS ``env(name[, fallback])``; platform values default to zero."""
+        token = self._take()
+        if token[0] != "func":
+            raise ValueError("env")
+        fallback = 0.0
+        if self._peek() == ("op", ","):
+            self._take()
+            fallback = self._expression()
+        self._expect(")")
+        return fallback
+
+    def _round(self) -> float:
+        """CSS ``round([strategy,] value[, step])``."""
+        strategy = "nearest"
+        token = self._peek()
+        if (
+            token is not None
+            and token[0] == "func"
+            and token[1]
+            in {
+                "nearest",
+                "up",
+                "down",
+                "to-zero",
+            }
+        ):
+            saved = self.index
+            self._take()
+            if self._peek() == ("op", ","):
+                strategy = str(token[1])
+                self._take()
+            else:
+                self.index = saved
+        value = self._expression()
+        step = 1.0
+        if self._peek() == ("op", ","):
+            self._take()
+            step = self._expression()
+        self._expect(")")
+        if step == 0:
+            return value
+        lower = math.floor(value / step) * step
+        upper = math.ceil(value / step) * step
+        if strategy == "up":
+            return upper
+        if strategy == "down":
+            return lower
+        if strategy == "to-zero":
+            return math.trunc(value / step) * step
+        return min((lower, upper), key=lambda candidate: (abs(candidate - value), -candidate))
 
 
 def _evalLength(text: str, base: float, viewport: Size) -> float | None:
@@ -392,13 +630,82 @@ def _parseTrack(token: str, available: float) -> tuple[str, float, float]:
         return "fr", 1.0, 0.0
 
 
+_ANCHOR_FUNCTION = re.compile(r"anchor\(\s*(--[\w-]+)?\s*([\w-]*)\s*\)", re.IGNORECASE)
+
+
+def _anchorLength(
+    value: Any,
+    prop: str,
+    containing: Frame,
+    anchorFrame: Frame | None,
+) -> Any:
+    """Resolve ``anchor(<name>? <side>)`` for one inset property."""
+    if not isinstance(value, str) or "anchor(" not in value.lower():
+        return value
+    axis = "y" if prop in ("top", "bottom") else "x"
+
+    def replace(match: re.Match[str]) -> str:
+        if anchorFrame is None:
+            return "0px"
+        side = (match.group(2) or prop).lower()
+        if axis == "y":
+            if side in ("top", "start"):
+                point = anchorFrame.y
+            elif side in ("bottom", "end"):
+                point = anchorFrame.y + anchorFrame.height
+            else:
+                point = anchorFrame.y + anchorFrame.height / 2
+            length = (
+                point - containing.y if prop == "top" else containing.y + containing.height - point
+            )
+        else:
+            if side in ("left", "start"):
+                point = anchorFrame.x
+            elif side in ("right", "end"):
+                point = anchorFrame.x + anchorFrame.width
+            else:
+                point = anchorFrame.x + anchorFrame.width / 2
+            length = (
+                point - containing.x if prop == "left" else containing.x + containing.width - point
+            )
+        return f"{length:g}px"
+
+    return _ANCHOR_FUNCTION.sub(replace, value)
+
+
+_ANCHOR_SIZE_FUNCTION = re.compile(r"anchor-size\(\s*(--[\w-]+)?\s*([\w-]*)\s*\)", re.IGNORECASE)
+
+
+def _anchorSize(value: Any, prop: str, anchorFrame: Frame | None) -> Any:
+    """Resolve ``anchor-size(<name>? width|height|inline|block)``."""
+    if not isinstance(value, str) or "anchor-size(" not in value.lower():
+        return value
+
+    def replace(match: re.Match[str]) -> str:
+        if anchorFrame is None:
+            return "0px"
+        side = (match.group(2) or prop).lower()
+        if side in ("width", "inline"):
+            return f"{anchorFrame.width:g}px"
+        if side in ("height", "block"):
+            return f"{anchorFrame.height:g}px"
+        return "0px"
+
+    return _ANCHOR_SIZE_FUNCTION.sub(replace, value)
+
+
 class _Engine:
     def __init__(self, measure: MeasureText, theme: Theme) -> None:
         self.measure = measure
         self.theme = theme
+        #: Incremental runs skip unchanged subtrees whose constraints match.
+        self.reuseClean = False
+        self.baseline: MeasureBaseline | None = None
         self.rootFrame = Frame(0, 0, 0, 0)
         self._intrinsicCache: dict[tuple[int, float], float] = {}
         self._minContentCache: dict[tuple[int, float], float] = {}
+        self._edgesCache: dict[tuple[int, str, float], tuple[float, float, float, float]] = {}
+        self._borderCache: dict[tuple[int, float], tuple[float, float, float, float]] = {}
 
     def run(self, root: Box, available: Size) -> None:
         self.rootFrame = Frame(0, 0, available.width, available.height)
@@ -412,13 +719,37 @@ class _Engine:
             return None
         text = value.strip().lower()
         if not (
-            text.startswith(("calc(", "min(", "max(", "clamp("))
+            text.startswith(
+                (
+                    "calc(",
+                    "min(",
+                    "max(",
+                    "clamp(",
+                    "round(",
+                    "mod(",
+                    "rem(",
+                    "pow(",
+                    "sqrt(",
+                    "hypot(",
+                    "log(",
+                    "exp(",
+                    "abs(",
+                    "sign(",
+                    "env(",
+                )
+            )
             or any(unit in text for unit in ("vw", "vh", "vmin", "vmax", "dvh"))
         ):
             return None
         return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height))
 
     def _len(self, value: LengthInput, base: float) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, Percent):
+            return base * value.value / 100
         evaluated = self._evaluateLength(value, base)
         if evaluated is not None:
             return evaluated
@@ -545,6 +876,10 @@ class _Engine:
 
     def _borderEdges(self, style: Style, base: float) -> tuple[float, float, float, float]:
         """(top, right, bottom, left) border widths in CSS pixels."""
+        key = (id(style), base)
+        cached = self._borderCache.get(key)
+        if cached is not None:
+            return cached
         uniform = max(self._len(style.borderWidth, base) or 0.0, 0.0)
 
         def side(value: LengthInput) -> float:
@@ -552,14 +887,20 @@ class _Engine:
                 return uniform
             return max(self._len(value, base) or 0.0, 0.0)
 
-        return (
+        edges = (
             side(style.borderTopWidth),
             side(style.borderRightWidth),
             side(style.borderBottomWidth),
             side(style.borderLeftWidth),
         )
+        self._borderCache[key] = edges
+        return edges
 
     def _edges(self, style: Style, prefix: str, base: float) -> tuple[float, float, float, float]:
+        key = (id(style), prefix, base)
+        cached = self._edgesCache.get(key)
+        if cached is not None:
+            return cached
         shorthand = getattr(style, prefix)
         horizontal = getattr(style, f"{prefix}Horizontal", None)
         vertical = getattr(style, f"{prefix}Vertical", None)
@@ -585,7 +926,9 @@ class _Engine:
                 out.append(0.0)
                 continue
             out.append(self._len(value, base) or 0.0)
-        return (out[0], out[1], out[2], out[3])
+        edges = (out[0], out[1], out[2], out[3])
+        self._edgesCache[key] = edges
+        return edges
 
     def _flex(self, style: Style) -> tuple[float, float, LengthInput]:
         """Resolve flex shorthand to (grow, shrink, basis) using web semantics."""
@@ -680,8 +1023,20 @@ class _Engine:
         availH: float,
         stretch: bool = False,
     ) -> Size:
+        constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
+        if (
+            self.reuseClean
+            and not box.fresh
+            and box.lastSize is not None
+            and box.frame is not None
+            and box.constraints == constraints
+        ):
+            # A reused subtree (``fresh`` is False only when the runtime kept
+            # the box and, transitively, its children) laid out under the same
+            # constraints lands on the same frames: just move it.
+            return self._placeMeasured(box, x, y)
         box.origin = (x, y)
-        box.constraints = Constraints(forcedW, forcedH, availW, availH, stretch)
+        box.constraints = constraints
         size = self._computeBox(box, x, y, forcedW, forcedH, availW, availH, stretch)
         self._applyRelativeOffset(box, availW, availH)
         box.lastSize = size
@@ -821,7 +1176,7 @@ class _Engine:
         for child in box.children:
             if child.style.display == "none":
                 child.frame = Frame(0, 0, 0, 0)
-        if style.display == "grid":
+        if style.display in ("grid", "inline-grid"):
             usedW, usedH = self._grid(box, innerX, innerY, contentW, contentH)
         else:
             usedW, usedH = self._flow(box, innerX, innerY, contentW, contentH)
@@ -842,9 +1197,12 @@ class _Engine:
         self, box: Box, x: float, y: float, contentW: float, contentH: float | None
     ) -> tuple[float, float]:
         style = box.style
+        writingMode = (style.writingMode or "horizontal-tb").strip().lower()
+        vertical = writingMode.startswith(("vertical", "sideways"))
         direction = style.flexDirection or "column"
+        reverse = vertical and "rl" in writingMode
         if style.display == "block":
-            direction = "column"
+            direction = "row" if vertical else "column"
         items = [
             child
             for child in box.children
@@ -857,8 +1215,140 @@ class _Engine:
             or 0.0
         )
         if direction in ("row", "row-reverse"):
-            return self._row(box, items, x, y, contentW, contentH, colGap, rowGap)
+            return self._row(box, items, x, y, contentW, contentH, colGap, rowGap, reverse=reverse)
         return self._column(box, items, x, y, contentW, contentH, rowGap, colGap)
+
+    def _findAnchor(self, box: Box, name: str) -> Box | None:
+        """Nearest laid-out box named *name* among siblings and ancestors."""
+        current: Box | None = box
+        seen: set[int] = set()
+        while current is not None:
+            for candidate in current.children:
+                if id(candidate) in seen:
+                    continue
+                seen.add(id(candidate))
+                if candidate.style.anchorName == name and candidate.frame is not None:
+                    return candidate
+            current = current.parent
+        return None
+
+    def _isInlineBox(self, child: Box) -> bool:
+        if child.text is not None and not child.children:
+            return True
+        return child.style.display in ("inline", "inline-block", "inline-flex", "inline-grid")
+
+    def _inlineFlow(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        gap: float,
+    ) -> tuple[float, float]:
+        """Lay inline-level children into line boxes with vertical-align."""
+        lines: list[list[tuple[Box, float, float, float, float, str]]] = []
+        current: list[tuple[Box, float, float, float, float, str]] = []
+        used = 0.0
+        for child in items:
+            _marginT, marginR, _marginB, marginL = self._edges(child.style, "margin", contentW)
+            available = max(contentW - used - marginL - marginR, 0.0)
+            width = self._resolveBoxSize(child.style.width, child, contentW)
+            if width is None:
+                width = min(
+                    self._intrinsicWidth(child, available or contentW), available or contentW
+                )
+            measured = self._box(
+                child, 0.0, 0.0, width, None, available or contentW, contentH or 0.0
+            )
+            outer = marginL + width + marginR
+            if current and used + outer > contentW:
+                lines.append(current)
+                current = []
+                used = 0.0
+                available = max(contentW - marginL - marginR, 0.0)
+                measured = self._box(child, 0.0, 0.0, width, None, available, contentH or 0.0)
+            alignment = str(child.style.verticalAlign or "baseline").strip().lower()
+            current.append((child, width, measured.height, marginL, marginR, alignment))
+            used += outer
+        if current:
+            lines.append(current)
+
+        cursorY = y
+        for line in lines:
+            heights = [height for _c, _w, height, _l, _r, _v in line]
+            baselineItems = [
+                (child, height)
+                for child, _w, height, _l, _r, value in line
+                if value in ("baseline", "")
+            ]
+
+            def ascentOf(child: Box, height: float) -> float:
+                if self.baseline is not None and child.text is not None:
+                    measured = self.baseline(child.text, child.style, height)
+                    if measured is not None:
+                        return min(max(measured[0], 0.0), height)
+                return height * 0.8
+
+            maxAscent = max(
+                (ascentOf(child, height) for child, height in baselineItems), default=0.0
+            )
+            maxDescent = max(
+                (height - ascentOf(child, height) for child, height in baselineItems),
+                default=0.0,
+            )
+            lineHeight = max(max(heights, default=0.0), maxAscent + maxDescent)
+            rtlBase = (box.style.direction or "ltr").strip().lower() == "rtl"
+            baseLevel = 1 if rtlBase else 0
+            levels: list[int] = []
+            for child, _width, _height, _marginL, _marginR, _alignment in line:
+                childDirection = (
+                    (child.style.direction or box.style.direction or "ltr").strip().lower()
+                )
+                runRtl = childDirection.startswith("rtl")
+                levels.append(baseLevel if runRtl == rtlBase else baseLevel + 1)
+            order = list(range(len(line)))
+            highest = max(levels, default=0)
+            lowestOdd = min((level for level in levels if level % 2 == 1), default=highest + 1)
+            for level in range(highest, lowestOdd - 1, -1):
+                index = 0
+                while index < len(order):
+                    if levels[order[index]] < level:
+                        index += 1
+                        continue
+                    end = index
+                    while end < len(order) and levels[order[end]] >= level:
+                        end += 1
+                    order[index:end] = reversed(order[index:end])
+                    index = end
+            ordered = [line[position] for position in order]
+            totalWidth = sum(
+                marginL + width + marginR for _c, width, _h, marginL, marginR, _a in ordered
+            )
+            cursorX = x + max(contentW - totalWidth, 0.0) if rtlBase else x
+            for child, width, height, marginL, marginR, alignment in ordered:
+                if alignment in ("top", "text-top"):
+                    offset = 0.0
+                elif alignment in ("bottom", "text-bottom"):
+                    offset = lineHeight - height
+                elif alignment == "middle":
+                    offset = (lineHeight - height) / 2
+                else:
+                    offset = maxAscent - ascentOf(child, height)
+                childX = cursorX + marginL
+                cursorX += marginL + width + marginR
+                self._box(
+                    child,
+                    childX,
+                    cursorY + max(offset, 0.0),
+                    width,
+                    height,
+                    contentW,
+                    contentH or 0.0,
+                )
+            cursorY += lineHeight + gap
+        return contentW, max(cursorY - y - gap, 0.0)
 
     def _column(
         self,
@@ -879,6 +1369,18 @@ class _Engine:
             and box.style.flexWrap in ("wrap", "wrap-reverse")
         ):
             return self._columnWrap(box, items, x, y, contentW, contentH, mainGap, crossGap)
+        if box.style.display == "block" and any(
+            child.style.float in ("left", "right") for child in items
+        ):
+            return self._columnWithFloats(box, items, x, y, contentW, contentH, mainGap)
+        if box.style.display == "block" and (box.style.columnCount or box.style.columnWidth):
+            return self._multiColumn(box, items, x, y, contentW, contentH, crossGap)
+        if (
+            box.style.display == "block"
+            and items
+            and all(self._isInlineBox(item) for item in items)
+        ):
+            return self._inlineFlow(box, items, x, y, contentW, contentH, mainGap)
         align = (
             "stretch"
             if box.style.display == "block"
@@ -1000,6 +1502,176 @@ class _Engine:
                     self._translateBox(child, 0, delta)
         return maxRight, contentH if contentH is not None else total
 
+    def _columnWithFloats(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        mainGap: float,
+    ) -> tuple[float, float]:
+        """Block flow with left/right floats and ``clear``.
+
+        Floats are taken out of normal flow and stack on their side; following
+        block boxes are narrowed and shifted next to them until the floats'
+        bottom edge is passed. This is a simplified CSS float model: no line
+        boxes, shape-outside or float wrapping across text lines.
+        """
+        floats: list[tuple[str, Frame]] = []
+        cursor = y
+        maxRight = 0.0
+        for child in items:
+            side = child.style.float
+            marginT, marginR, marginB, marginL = self._edges(child.style, "margin", contentW)
+            if side in ("left", "right"):
+                width = self._resolveBoxSize(child.style.width, child, contentW)
+                if width is None:
+                    width = self._intrinsicWidth(child, contentW)
+                width = max(min(width, contentW - marginL - marginR), 0.0)
+                top = cursor
+                sameSide = [
+                    frame
+                    for floatSide, frame in floats
+                    if floatSide == side and frame.y + frame.height > top
+                ]
+                if sameSide:
+                    top = max(frame.y + frame.height for frame in sameSide)
+                leftOffset = sum(
+                    frame.width
+                    for floatSide, frame in floats
+                    if floatSide == "left" and frame.y + frame.height > top
+                )
+                rightOffset = sum(
+                    frame.width
+                    for floatSide, frame in floats
+                    if floatSide == "right" and frame.y + frame.height > top
+                )
+                floatX = (
+                    x + leftOffset + marginL
+                    if side == "left"
+                    else x + contentW - width - rightOffset - marginR
+                )
+                size = self._box(
+                    child,
+                    floatX,
+                    top + marginT,
+                    width,
+                    None,
+                    contentW,
+                    contentH or 0.0,
+                )
+                floats.append(
+                    (side, Frame(floatX, top + marginT, size.width, size.height + marginB))
+                )
+                maxRight = max(maxRight, floatX + size.width + marginR)
+                continue
+
+            clear = child.style.clear
+            if clear in ("left", "both"):
+                bottoms = [
+                    frame.y + frame.height for floatSide, frame in floats if floatSide == "left"
+                ]
+                if bottoms:
+                    cursor = max(cursor, max(bottoms))
+            if clear in ("right", "both"):
+                bottoms = [
+                    frame.y + frame.height for floatSide, frame in floats if floatSide == "right"
+                ]
+                if bottoms:
+                    cursor = max(cursor, max(bottoms))
+
+            active = [
+                (floatSide, frame)
+                for floatSide, frame in floats
+                if frame.y <= cursor < frame.y + frame.height
+            ]
+            leftWidth = sum(frame.width for floatSide, frame in active if floatSide == "left")
+            rightWidth = sum(frame.width for floatSide, frame in active if floatSide == "right")
+            available = max(contentW - leftWidth - rightWidth, 0.0)
+            explicit = self._resolveBoxSize(child.style.width, child, contentW)
+            width = (
+                min(explicit, max(available - marginL - marginR, 0.0))
+                if explicit is not None
+                else max(available - marginL - marginR, 0.0)
+            )
+            size = self._box(
+                child,
+                x + leftWidth + marginL,
+                cursor + marginT,
+                width,
+                None,
+                contentW,
+                contentH or 0.0,
+            )
+            cursor += marginT + size.height + marginB + mainGap
+            maxRight = max(maxRight, leftWidth + marginL + size.width + marginR)
+
+        floatBottom = max((frame.y + frame.height for _side, frame in floats), default=y)
+        totalHeight = max(cursor - mainGap, floatBottom) - y
+        return maxRight, totalHeight
+
+    def _multiColumn(
+        self,
+        box: Box,
+        items: list[Box],
+        x: float,
+        y: float,
+        contentW: float,
+        contentH: float | None,
+        gap: float,
+    ) -> tuple[float, float]:
+        """CSS multi-column layout: balance items across columns."""
+        count = int(box.style.columnCount or 0)
+        columnWidth = self._len(box.style.columnWidth, contentW) if box.style.columnWidth else None
+        if count <= 0 and columnWidth:
+            count = max(int((contentW + gap) // (columnWidth + gap)), 1)
+        count = max(count, 1)
+        if count == 1:
+            return self._column(box, items, x, y, contentW, contentH, 0.0, gap)
+        width = max((contentW - gap * (count - 1)) / count, 0.0)
+
+        heights: list[float] = []
+        for child in items:
+            children = [child]
+            measured = self._column(
+                Box(style=replaceStyle(box.style, columnCount=None, columnWidth=None)),
+                children,
+                0,
+                0,
+                width,
+                None,
+                0.0,
+                gap,
+            )[1]
+            heights.append(measured)
+        total = sum(heights)
+        target = total / count
+        columns: list[list[int]] = []
+        current: list[int] = []
+        used = 0.0
+        for index, height in enumerate(heights):
+            current.append(index)
+            used += height
+            if used >= target and len(columns) < count - 1:
+                columns.append(current)
+                current = []
+                used = 0.0
+        if current:
+            columns.append(current)
+
+        tallest = 0.0
+        for columnIndex, indexes in enumerate(columns):
+            columnX = x + columnIndex * (width + gap)
+            cursor = y
+            for itemIndex in indexes:
+                child = items[itemIndex]
+                size = self._box(child, columnX, cursor, width, None, width, contentH or 0.0)
+                cursor += size.height
+            tallest = max(tallest, cursor - y)
+        return contentW, tallest
+
     def _columnWrap(
         self,
         box: Box,
@@ -1078,6 +1750,7 @@ class _Engine:
         mainGap: float,
         crossGap: float,
         wrapped: bool = False,
+        reverse: bool = False,
     ) -> tuple[float, float]:
         if not wrapped and items and box.style.flexWrap in ("wrap", "wrap-reverse"):
             return self._rowWrap(box, items, x, y, contentW, contentH, mainGap, crossGap)
@@ -1164,7 +1837,7 @@ class _Engine:
                 self._placeMeasured(child, childX, y + marginT + (maxH - height) / 2, height)
             elif childAlign == "flex-end":
                 self._placeMeasured(child, childX, y + marginT + (maxH - height), height)
-        if box.style.flexDirection == "row-reverse":
+        if reverse or box.style.flexDirection == "row-reverse":
             for child in items:
                 frame = child.frame
                 if frame is None:
@@ -1230,7 +1903,7 @@ class _Engine:
 
     # -- grid --------------------------------------------------------------
 
-    def _tracks(self, template: str | None, available: float) -> list[float]:
+    def _tracks(self, template: str | None, available: float, gap: float = 0.0) -> list[float]:
         if not template:
             return [available]
         specs = [_parseTrack(token, available) for token in _trackTokens(template)]
@@ -1238,7 +1911,8 @@ class _Engine:
             return [available]
         fixed = sum(value for kind, value, _minimum in specs if kind == "px")
         fractions = sum(value for kind, value, _minimum in specs if kind == "fr")
-        remaining = max(available - fixed, 0.0)
+        # Fractions share what the fixed tracks and the gaps between tracks leave.
+        remaining = max(available - fixed - gap * (len(specs) - 1), 0.0)
         return [
             max(
                 minimum,
@@ -1278,8 +1952,6 @@ class _Engine:
             if child.style.display != "none" and child.style.position not in ("absolute", "fixed")
         ]
         items.sort(key=lambda child: child.style.order or 0)
-        tracks = self._tracks(box.style.gridTemplateColumns, contentW)
-        columns = max(len(tracks), 1)
         colGap = (
             self._len(
                 box.style.columnGap if box.style.columnGap is not None else box.style.gap, contentW
@@ -1290,35 +1962,41 @@ class _Engine:
             self._len(box.style.rowGap if box.style.rowGap is not None else box.style.gap, contentW)
             or 0.0
         )
+        tracks = self._tracks(box.style.gridTemplateColumns, contentW, colGap)
+        columns = max(len(tracks), 1)
         align, justify = self._itemsAlignment(box.style)
 
         rowTracks = (
-            self._tracks(box.style.gridTemplateRows, contentH or 0.0)
+            self._tracks(box.style.gridTemplateRows, contentH or 0.0, rowGap)
             if box.style.gridTemplateRows
             else []
         )
         columnFlow = bool(rowTracks) and (box.style.gridAutoFlow or "").startswith("column")
-        placements: list[tuple[Box, int, int]] = []
+        placements: list[tuple[Box, int, int, int, int]] = []
         if columnFlow:
             rows = len(rowTracks)
             for index, child in enumerate(items):
-                placements.append((child, index % rows, index // rows))
+                placements.append((child, index % rows, index // rows, 1, 1))
         else:
-            for index, child in enumerate(items):
-                placements.append((child, index // columns, index % columns))
-        neededColumns = max((column for _child, _row, column in placements), default=0) + 1
+            placements = _placeGrid(items, columns, len(rowTracks))
+        neededColumns = max(
+            (column + span for _child, _row, column, _rowSpan, span in placements), default=1
+        )
         if neededColumns > len(tracks):
             remaining = max(contentW - sum(tracks) - colGap * max(len(tracks) - 1, 0), 0.0)
             extra = neededColumns - len(tracks)
             share = max((remaining - colGap * extra) / extra, 0.0)
             tracks.extend([share] * extra)
             columns = len(tracks)
-        neededRows = max((row for _child, row, _column in placements), default=0) + 1
+        neededRows = max(
+            (row + rowSpan for _child, row, _column, rowSpan, _span in placements), default=1
+        )
 
         records: list[_GridItem] = []
         rowHeights: list[float] = [0.0] * neededRows
-        for child, rowIndex, columnIndex in placements:
-            cellW = tracks[columnIndex]
+        spanning: list[tuple[int, int, float]] = []
+        for child, rowIndex, columnIndex, rowSpan, span in placements:
+            cellW = sum(tracks[columnIndex : columnIndex + span]) + colGap * (span - 1)
             marginT, marginR, marginB, marginL = self._edges(child.style, "margin", cellW)
             itemJustify = self._alignName(child.style.justifySelf or justify)
             explicit = self._resolveBoxSize(child.style.width, child, cellW)
@@ -1343,11 +2021,23 @@ class _Engine:
                     marginR,
                     marginB,
                     marginL,
+                    span,
+                    rowSpan,
                 )
             )
-            rowHeights[rowIndex] = max(rowHeights[rowIndex], size.height + marginT + marginB)
+            outer = size.height + marginT + marginB
+            if rowSpan == 1:
+                rowHeights[rowIndex] = max(rowHeights[rowIndex], outer)
+            else:
+                spanning.append((rowIndex, rowSpan, outer))
         for index in range(min(len(rowTracks), neededRows)):
             rowHeights[index] = rowTracks[index]
+        for rowIndex, rowSpan, outer in spanning:
+            # A spanning item grows its last auto row by what the rows lack.
+            covered = sum(rowHeights[rowIndex : rowIndex + rowSpan]) + rowGap * (rowSpan - 1)
+            last = rowIndex + rowSpan - 1
+            if outer > covered and last >= len(rowTracks):
+                rowHeights[last] += outer - covered
 
         alignContent, justifyContent = self._contentAlignment(box.style)
         totalH = sum(rowHeights) + rowGap * max(len(rowHeights) - 1, 0)
@@ -1372,10 +2062,10 @@ class _Engine:
 
         for item in records:
             child = item.box
-            cellW = tracks[item.column]
+            cellW = sum(tracks[item.column : item.column + item.span]) + colGap * (item.span - 1)
             cellX = trackX[item.column]
             cellY = rowY[item.row]
-            rowH = rowHeights[item.row]
+            rowH = sum(rowHeights[item.row : item.row + item.rowSpan]) + rowGap * (item.rowSpan - 1)
             itemAlign = self._alignName(child.style.alignSelf or align)
             itemJustify = self._alignName(child.style.justifySelf or justify)
             if itemJustify == "center":
@@ -1424,23 +2114,117 @@ class _Engine:
                     frame.width - borderL - borderR,
                     frame.height - borderT - borderB,
                 )
-            left = self._len(child.style.left, containing.width)
-            right = self._len(child.style.right, containing.width)
-            top = self._len(child.style.top, containing.height)
-            bottom = self._len(child.style.bottom, containing.height)
-            width = self._len(child.style.width, containing.width)
-            height = self._len(child.style.height, containing.height)
-            if width is None and left is not None and right is not None:
-                width = max(containing.width - left - right, 0.0)
-            if height is None and top is not None and bottom is not None:
-                height = max(containing.height - top - bottom, 0.0)
-            marginT, marginR, marginB, marginL = self._edges(
-                child.style, "margin", containing.width
+            fallbacks = child.style.positionTryStyles or ()
+            attempts = (child.style, *(mergeStyles(child.style, item) for item in fallbacks))
+
+            def place(
+                attempt: Style,
+                child: Box = child,
+                containing: Frame = containing,
+                box: Box = box,
+            ) -> Frame | None:
+                anchorName = attempt.positionAnchor
+                anchorFrame = None
+                if isinstance(anchorName, str) and anchorName:
+                    anchorBox = self._findAnchor(box, anchorName)
+                    if anchorBox is not None:
+                        anchorFrame = anchorBox.frame
+                if anchorFrame is not None:
+                    resolved = {
+                        prop: _anchorLength(getattr(attempt, prop), prop, containing, anchorFrame)
+                        for prop in ("top", "right", "bottom", "left")
+                        if getattr(attempt, prop) is not None
+                    }
+                    for prop in ("width", "height"):
+                        if getattr(attempt, prop) is not None:
+                            resolved[prop] = _anchorSize(getattr(attempt, prop), prop, anchorFrame)
+                    attempt = replaceStyle(attempt, **resolved)
+                inset = attempt.inset
+                left = self._len(
+                    attempt.left if attempt.left is not None else inset, containing.width
+                )
+                right = self._len(
+                    attempt.right if attempt.right is not None else inset, containing.width
+                )
+                top = self._len(
+                    attempt.top if attempt.top is not None else inset, containing.height
+                )
+                bottom = self._len(
+                    attempt.bottom if attempt.bottom is not None else inset,
+                    containing.height,
+                )
+                width = self._len(attempt.width, containing.width)
+                height = self._len(attempt.height, containing.height)
+                if width is None and left is not None and right is not None:
+                    width = max(containing.width - left - right, 0.0)
+                if height is None and top is not None and bottom is not None:
+                    height = max(containing.height - top - bottom, 0.0)
+                marginT, marginR, marginB, marginL = self._edges(
+                    attempt, "margin", containing.width
+                )
+                childX = containing.x + (left if left is not None else 0.0) + marginL
+                childY = containing.y + (top if top is not None else 0.0) + marginT
+                if left is None and right is not None and width is not None:
+                    childX = containing.x + containing.width - right - width - marginR
+                if top is None and bottom is not None and height is not None:
+                    childY = containing.y + containing.height - bottom - height - marginB
+                self._box(
+                    child,
+                    childX,
+                    childY,
+                    width,
+                    height,
+                    containing.width,
+                    containing.height,
+                )
+                placed = child.frame
+                if placed is not None:
+                    # An auto-sized box still anchors to bottom/right after
+                    # its measured size is known.
+                    if top is None and bottom is not None:
+                        desiredY = (
+                            containing.y + containing.height - bottom - placed.height - marginB
+                        )
+                        if desiredY != placed.y:
+                            self._translateBox(child, 0, desiredY - placed.y)
+                    if left is None and right is not None:
+                        desiredX = containing.x + containing.width - right - placed.width - marginR
+                        if desiredX != placed.x:
+                            self._translateBox(child, desiredX - placed.x, 0)
+                return child.frame
+
+            def fits(placed: Frame, containing: Frame = containing) -> bool:
+                return (
+                    placed.x >= containing.x - 0.5
+                    and placed.y >= containing.y - 0.5
+                    and placed.x + placed.width <= containing.x + containing.width + 0.5
+                    and placed.y + placed.height <= containing.y + containing.height + 0.5
+                )
+
+            order = str(child.style.positionTryOrder or "").strip().lower()
+            ordered = order in (
+                "most-width",
+                "most-height",
+                "most-block-size",
+                "most-inline-size",
             )
-            childX = containing.x + (left if left is not None else 0.0) + marginL
-            childY = containing.y + (top if top is not None else 0.0) + marginT
-            if left is None and right is not None and width is not None:
-                childX = containing.x + containing.width - right - width - marginR
-            if top is None and bottom is not None and height is not None:
-                childY = containing.y + containing.height - bottom - height - marginB
-            self._box(child, childX, childY, width, height, containing.width, containing.height)
+            if ordered:
+                best: tuple[float, Style] | None = None
+                for attempt in attempts:
+                    placed = place(attempt)
+                    if placed is None or not fits(placed):
+                        continue
+                    score = (
+                        placed.width
+                        if order in ("most-width", "most-inline-size")
+                        else placed.height
+                    )
+                    if best is None or score > best[0]:
+                        best = (score, attempt)
+                if best is not None:
+                    place(best[1])
+            else:
+                for attempt in attempts:
+                    placed = place(attempt)
+                    if placed is None or fits(placed) or attempt is attempts[-1]:
+                        break

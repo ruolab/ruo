@@ -1,19 +1,32 @@
-"""Shadcn-style `ruo add` + `ruo remove` component registry."""
+"""Shadcn-style `ruo add` + `ruo remove` + `ruo update` component registry."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from importlib.metadata import entry_points
 from pathlib import Path
 
 __all__ = [
+    "MANIFEST",
     "REGISTRY",
     "RegistryFile",
     "RegistryItem",
+    "UpdateResult",
     "addComponent",
+    "registryItems",
     "removeComponent",
     "renderComponentDocs",
+    "updateComponent",
 ]
+
+#: Manifest tracking installed registry items and the hash of their files.
+MANIFEST = ".ruo/registry.json"
+
+#: Entry point group through which packages expose extra registry items.
+REGISTRY_ENTRY_POINT = "ruo.registries"
 
 _TEMPLATES = Path(__file__).parent / "registry_templates"
 
@@ -62,6 +75,10 @@ class RegistryItem:
     registryDependencies: tuple[str, ...] = ()
     dependencies: tuple[str, ...] = ()
     devDependencies: tuple[str, ...] = ()
+    exports: tuple[str, ...] = ()
+    #: Module re-exported through ``component/ui/__init__.py`` (defaults to the
+    #: stem of the first target file).
+    module: str = ""
 
 
 def _component(name: str, *, target: str | None = None) -> RegistryFile:
@@ -148,6 +165,22 @@ REGISTRY: dict[str, RegistryItem] = {
 }
 
 
+def registryItems() -> dict[str, RegistryItem]:
+    """Return built-in items merged with registries exposed by installed packages.
+
+    A package exposes a registry through the ``ruo.registries`` entry point
+    group. The entry point must resolve to a module with a ``REGISTRY`` mapping
+    of namespaced names (``"elUI/button"``) to :class:`RegistryItem` values.
+    """
+    items = dict(REGISTRY)
+    for entry in entry_points(group=REGISTRY_ENTRY_POINT):
+        module = entry.load()
+        registry = getattr(module, "REGISTRY", None)
+        if isinstance(registry, dict):
+            items.update(registry)
+    return items
+
+
 @dataclass
 class AddResult:
     """What `addComponent` added + external packages required."""
@@ -157,6 +190,17 @@ class AddResult:
     dependencies: list[str] = field(default_factory=list)
     devDependencies: list[str] = field(default_factory=list)
     registryDependencies: list[str] = field(default_factory=list)
+
+
+@dataclass
+class UpdateResult:
+    """What `updateComponent` changed, skipped or restored."""
+
+    updated: list[Path] = field(default_factory=list)
+    added: list[Path] = field(default_factory=list)
+    unchanged: list[Path] = field(default_factory=list)
+    skipped: list[Path] = field(default_factory=list)
+    missing: list[Path] = field(default_factory=list)
 
 
 def _appendUnique(values: list[str], additions: Sequence[str]) -> None:
@@ -182,8 +226,22 @@ def _appendUniqueLine(path: Path, line: str) -> None:
     path.write_text(current + separator + line + "\n", encoding="utf-8")
 
 
-def _addComponentExport(project: Path, name: str) -> None:
+def _exportInfo(name: str, item: RegistryItem) -> tuple[str, tuple[str, ...]] | None:
+    """Module + exported names for a registry item.
+
+    Built-in items keep their historical mapping; external items declare
+    ``exports`` and the module is the stem of their first target file.
+    """
     exportInfo = _COMPONENT_EXPORTS.get(name)
+    if exportInfo is not None:
+        return exportInfo
+    if item.exports and item.files:
+        return item.module or Path(item.files[0].target).stem, item.exports
+    return None
+
+
+def _addComponentExport(project: Path, name: str, item: RegistryItem) -> None:
+    exportInfo = _exportInfo(name, item)
     if exportInfo is None:
         return
     module, exports = exportInfo
@@ -198,8 +256,8 @@ def _addComponentExport(project: Path, name: str) -> None:
     _appendUniqueLine(componentInit, "from component.ui import *")
 
 
-def _removeComponentExport(project: Path, name: str) -> None:
-    exportInfo = _COMPONENT_EXPORTS.get(name)
+def _removeComponentExport(project: Path, name: str, item: RegistryItem) -> None:
+    exportInfo = _exportInfo(name, item)
     if exportInfo is None:
         return
     module, exports = exportInfo
@@ -215,13 +273,56 @@ def _removeComponentExport(project: Path, name: str) -> None:
 
 
 def _renderedSource(source: str) -> str:
-    return (_TEMPLATES / source).read_text(encoding="utf-8")
+    path = Path(source)
+    if not path.is_absolute():
+        path = _TEMPLATES / source
+    return path.read_text(encoding="utf-8")
+
+
+def _hashContent(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _readManifest(project: Path) -> dict[str, dict[str, str]]:
+    path = project / MANIFEST
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, dict):
+        return {}
+    manifest: dict[str, dict[str, str]] = {}
+    for name, entry in items.items():
+        files = entry.get("files") if isinstance(entry, dict) else None
+        if isinstance(name, str) and isinstance(files, dict):
+            manifest[name] = {str(target): str(digest) for target, digest in files.items()}
+    return manifest
+
+
+def _writeManifest(project: Path, manifest: dict[str, dict[str, str]]) -> None:
+    path = project / MANIFEST
+    if not manifest:
+        path.unlink(missing_ok=True)
+        if path.parent.exists() and not any(path.parent.iterdir()):
+            path.parent.rmdir()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "items": {
+            name: {"files": dict(sorted(files.items()))} for name, files in sorted(manifest.items())
+        },
+    }
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _validateName(name: str) -> RegistryItem:
-    item = REGISTRY.get(name)
+    item = registryItems().get(name)
     if item is None:
-        known = ", ".join(sorted(REGISTRY))
+        known = ", ".join(sorted(registryItems()))
         raise ValueError(f"unknown component {name!r}; known: {known}")
     return item
 
@@ -243,10 +344,13 @@ def addComponent(
     """
     project = Path(cwd)
     result = AddResult()
+    manifest = _readManifest(project)
+    manifestDirty = False
     visiting: set[str] = set()
     done: set[str] = set()
 
     def visit(name: str) -> None:
+        nonlocal manifestDirty
         if name in done:
             return
         if name in visiting:
@@ -259,7 +363,6 @@ def addComponent(
             _appendUnique(result.registryDependencies, list(item.registryDependencies))
         _appendUnique(result.dependencies, list(item.dependencies))
         _appendUnique(result.devDependencies, list(item.devDependencies))
-        componentName = item.name
         for registryFile in item.files:
             target = project / registryFile.target
             if target.exists() and not force:
@@ -269,21 +372,26 @@ def addComponent(
             if dryRun:
                 result.added.append(target)
                 continue
+            content = _renderedSource(registryFile.source)
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
             if target.suffix == ".py":
                 _ensurePackage(target.parent, result.added)
                 # `utils/` + `component/` root package files.
                 if target.parent.name == "ui":
                     _ensurePackage(target.parent.parent, result.added)
-            target.write_text(_renderedSource(registryFile.source), encoding="utf-8")
+            manifest.setdefault(item.name, {})[registryFile.target] = _hashContent(content)
+            manifestDirty = True
             result.added.append(target)
         if not dryRun:
-            _addComponentExport(project, componentName)
+            _addComponentExport(project, item.name, item)
         visiting.remove(name)
         done.add(name)
 
     for name in names:
         visit(name)
+    if not dryRun and manifestDirty:
+        _writeManifest(project, manifest)
     return result
 
 
@@ -301,30 +409,114 @@ def removeComponent(
     may still use them.
     """
     project = Path(cwd)
+    manifest = _readManifest(project)
     removed: list[Path] = []
     for name in names:
         item = _validateName(name)
+        recorded = manifest.get(name, {})
         for registryFile in item.files:
             target = project / registryFile.target
             if not target.exists():
                 continue
-            if not force and target.read_text(encoding="utf-8") != _renderedSource(
-                registryFile.source
-            ):
+            current = target.read_text(encoding="utf-8")
+            digest = recorded.get(registryFile.target)
+            customized = (
+                _hashContent(current) != digest
+                if digest is not None
+                else current != _renderedSource(registryFile.source)
+            )
+            if not force and customized:
                 raise RuntimeError(f"refusing to remove customized file without force: {target}")
             removed.append(target)
             if not dryRun:
                 target.unlink()
         if not dryRun:
-            _removeComponentExport(project, name)
+            _removeComponentExport(project, name, item)
+            manifest.pop(name, None)
+    if not dryRun:
+        _writeManifest(project, manifest)
     return removed
+
+
+def updateComponent(
+    names: Sequence[str] | None = None,
+    *,
+    cwd: str | Path = ".",
+    force: bool = False,
+    dryRun: bool = False,
+) -> UpdateResult:
+    """Update copied registry files to their latest template.
+
+    Only files recorded in the manifest are touched. A file whose content still
+    matches the manifest is updated in place; a customized file is skipped
+    unless `force=True`. Files added to the registry item since installation
+    are copied too. Files recorded but deleted are reported as missing (and
+    restored with `force=True`).
+    """
+    project = Path(cwd)
+    manifest = _readManifest(project)
+    result = UpdateResult()
+    selected = list(names) if names else list(manifest)
+    for name in selected:
+        if name not in manifest:
+            raise ValueError(f"component {name!r} is not installed; use `ruo add {name}`")
+        try:
+            item = _validateName(name)
+        except ValueError:
+            if names:
+                raise
+            continue
+        recorded = manifest[name]
+        for registryFile in item.files:
+            target = project / registryFile.target
+            content = _renderedSource(registryFile.source)
+            digest = recorded.get(registryFile.target)
+            if not target.exists():
+                if digest is None or force:
+                    if dryRun:
+                        result.added.append(target)
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.suffix == ".py":
+                        _ensurePackage(target.parent, result.added)
+                        if target.parent.name == "ui":
+                            _ensurePackage(target.parent.parent, result.added)
+                    target.write_text(content, encoding="utf-8")
+                    recorded[registryFile.target] = _hashContent(content)
+                    result.added.append(target)
+                else:
+                    result.missing.append(target)
+                continue
+            current = target.read_text(encoding="utf-8")
+            currentHash = _hashContent(current)
+            if not force:
+                if digest is not None and currentHash != digest:
+                    result.skipped.append(target)
+                    continue
+                if digest is None and currentHash != _hashContent(content):
+                    result.skipped.append(target)
+                    continue
+            if current == content:
+                recorded[registryFile.target] = currentHash
+                result.unchanged.append(target)
+                continue
+            if dryRun:
+                result.updated.append(target)
+                continue
+            target.write_text(content, encoding="utf-8")
+            recorded[registryFile.target] = _hashContent(content)
+            result.updated.append(target)
+    if not dryRun:
+        _writeManifest(project, manifest)
+    return result
 
 
 def renderComponentDocs() -> str:
     """Markdown docs generated from registry component metadata + templates."""
+    items = registryItems()
     lines = ["# Ruo components", ""]
-    for name in sorted(REGISTRY):
-        item = REGISTRY[name]
+    for name in sorted(items):
+        item = items[name]
         lines.extend([f"## {name}", "", item.description, ""])
         if item.registryDependencies:
             dependencies = ", ".join(f"`{dependency}`" for dependency in item.registryDependencies)

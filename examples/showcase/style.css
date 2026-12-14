@@ -12,8 +12,8 @@
         --muted-foreground: #71717B;
         --border: #E4E4E7;
         --input: #E4E4E7;
-        --ring: #F500ED;
-        --primary: #F500ED;
+        --ring: #72ff43;
+        --primary: #f55e00;
         --primary-foreground: #FFF7ED;
         --secondary: #F4F4F5;
         --secondary-foreground: #18181B;
@@ -29,10 +29,14 @@
     .showcase-root {
         background-color: var(--background);
         color: var(--foreground);
-        min-height: 100dvh;
-        overflow-x: auto;
-        overflow-y: auto;
+        height: 100dvh;
+        /* overflow-x: auto; */
+        /* overflow-y: auto; */
+        overflow: hidden;
         user-select: auto;
+    }
+    Text{
+        cursor: pointer;
     }
 }
 

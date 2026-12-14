@@ -12,12 +12,12 @@ from ruo import (
     Root,
     Text,
     View,
-    component,
     createSignal,
     useEffect,
     useSignal,
     useState,
 )
+from ruo.element import el
 from ruo.style import Style, StyleSheet
 from ruo_test import HeadlessBackend, Node, toDict
 
@@ -86,14 +86,13 @@ def test_key_is_not_forwarded_to_the_backend() -> None:
 def test_state_re_renders() -> None:
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         count, setCount = useState(0)
         setter.append(setCount)
         return Text(children=[f"count: {count}"])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     assert toDict(container)["children"][0]["children"] == ["count: 0"]
 
     setter[0](1)
@@ -104,14 +103,12 @@ def test_state_update_only_re_renders_the_owner() -> None:
     renders = {"a": 0, "b": 0}
     setters: dict[str, Callable[[int], None]] = {}
 
-    @component
     def A() -> Element:
         renders["a"] += 1
         value, setValue = useState(0)
         setters["a"] = setValue
         return Text(children=[f"a: {value}"])
 
-    @component
     def B() -> Element:
         renders["b"] += 1
         value, setValue = useState(0)
@@ -119,7 +116,7 @@ def test_state_update_only_re_renders_the_owner() -> None:
         return Text(children=[f"b: {value}"])
 
     root, _ = makeRoot()
-    root.render(View(children=[A(), B()]))
+    root.render(View(children=[el(A), el(B)]))
     assert renders == {"a": 1, "b": 1}
 
     setters["a"](1)
@@ -133,7 +130,6 @@ def test_batch_coalesces_updates_into_one_render() -> None:
     renders = 0
     setters: list[Callable[[int], None]] = []
 
-    @component
     def Pair() -> Element:
         nonlocal renders
         renders += 1
@@ -143,7 +139,7 @@ def test_batch_coalesces_updates_into_one_render() -> None:
         return Text(children=[f"{first}-{second}"])
 
     root, container = makeRoot()
-    root.render(Pair())
+    root.render(el(Pair))
     assert renders == 1
 
     with root.batch():
@@ -157,14 +153,13 @@ def test_batch_coalesces_updates_into_one_render() -> None:
 def test_setter_after_unmount_is_ignored() -> None:
     setter: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         value, setValue = useState(0)
         setter.append(setValue)
         return Text(children=[str(value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     root.render(Text(children=["gone"]))
 
     setter[0](1)
@@ -175,18 +170,16 @@ def test_signal_only_re_renders_its_readers() -> None:
     renders = {"reader": 0, "other": 0}
     count = createSignal(0)
 
-    @component
     def Reader() -> Element:
         renders["reader"] += 1
         return Text(children=[f"count: {count.value}"])
 
-    @component
     def Other() -> Element:
         renders["other"] += 1
         return Text(children=["other"])
 
     root, container = makeRoot()
-    root.render(View(children=[Reader(), Other()]))
+    root.render(View(children=[el(Reader), el(Other)]))
     assert renders == {"reader": 1, "other": 1}
 
     count.set(1)
@@ -201,7 +194,6 @@ def test_use_signal_persists_across_renders() -> None:
     seen: list[int] = []
     signal: list[Any] = []
 
-    @component
     def Counter() -> Element:
         count = useSignal(0)
         signal.append(count)
@@ -209,7 +201,7 @@ def test_use_signal_persists_across_renders() -> None:
         return Text(children=[str(count.value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     signal[0].set(1)
 
     assert signal[0] is signal[1]
@@ -221,7 +213,6 @@ def test_effect_runs_after_commit_and_cleans_up() -> None:
     events: list[tuple[str, int]] = []
     setter: list[Callable[[int], None]] = []
 
-    @component
     def App() -> Element:
         count, setCount = useState(0)
         setter.append(setCount)
@@ -238,7 +229,7 @@ def test_effect_runs_after_commit_and_cleans_up() -> None:
         return Text(children=[str(count)])
 
     root, _ = makeRoot()
-    root.render(App())
+    root.render(el(App))
     assert events == [("effect", 0)]
 
     setter[0](1)
@@ -294,12 +285,11 @@ def test_explicit_child_style_wins_over_inheritance() -> None:
 
 
 def test_inheritance_crosses_component_boundaries() -> None:
-    @component
     def Label() -> Element:
         return Text(children=["hi"])
 
     root, container = makeRoot()
-    root.render(View(style=Style(color="#ABCDEF"), children=[Label()]))
+    root.render(View(style=Style(color="#ABCDEF"), children=[el(Label)]))
 
     page = container.children[0]
     assert isinstance(page, Node)
@@ -312,7 +302,6 @@ def test_host_scheduler_defers_updates_until_flush() -> None:
     renders = 0
     setters: list[Callable[[int], None]] = []
 
-    @component
     def Counter() -> Element:
         nonlocal renders
         renders += 1
@@ -321,7 +310,7 @@ def test_host_scheduler_defers_updates_until_flush() -> None:
         return Text(children=[str(value)])
 
     root, container = makeRoot()
-    root.render(Counter())
+    root.render(el(Counter))
     scheduled: list[int] = []
     root.onUpdate = lambda: scheduled.append(1)
 
@@ -392,14 +381,38 @@ def test_css_shorthand_strings_expand() -> None:
     )
 
 
-def test_async_component_reports_a_clear_error() -> None:
-    @component
-    async def Async() -> Element:
-        return Text(children=["x"])
+def test_async_component_resolves_through_post() -> None:
+    import asyncio
+    import time
 
-    root, _ = makeRoot()
-    with pytest.raises(RuntimeError, match="async components"):
-        root.render(Async())
+    async def Slow() -> Element:
+        await asyncio.sleep(0)
+        return Text(children=["ready"])
+
+    root, container = makeRoot()
+    posted: list[Callable[[], None]] = []
+    root.post = posted.append
+
+    root.render(View(children=[el(Slow, fallback=Text(children=["loading"]))]))
+    # Pending: the declared fallback is mounted as the skeleton.
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["loading"]
+    deadline = time.time() + 5
+    while not posted and time.time() < deadline:
+        time.sleep(0.005)
+    assert posted, "async component never resolved"
+    while posted:
+        posted.pop(0)()
+    # Resolved: the skeleton is replaced by the real output.
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]
+
+
+def test_async_component_resolves_inline_without_post() -> None:
+    async def Immediate() -> Element:
+        return Text(children=["now"])
+
+    root, container = makeRoot()
+    root.render(View(children=[el(Immediate)]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["now"]
 
 
 def test_shorthand_with_calc_expression() -> None:
@@ -460,3 +473,68 @@ def test_raw_text_only_allowed_in_text_button_and_link() -> None:
     view = container.children[0]
     assert isinstance(view, Node)
     assert [getattr(child, "kind", None) for child in view.children] == ["Button", "Link"]
+
+
+def test_plain_function_is_a_component_without_decorator() -> None:
+    root, container = makeRoot()
+
+    def Greeting(name: str) -> Element:
+        return Text(children=[f"hi {name}"])
+
+    root.render(View(children=[Greeting(name="ruo")]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["hi ruo"]
+
+
+def test_plain_function_component_keeps_hooks() -> None:
+    from ruo.element import el
+
+    root, container = makeRoot()
+
+    def Counter() -> Element:
+        value, _setValue = useState(7)
+        return Text(children=[str(value)])
+
+    # el() defers the call like <Counter/> does, so hooks run in context.
+    root.render(View(children=[el(Counter)]))
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["7"]
+
+
+def test_el_builds_elements_without_calling_components() -> None:
+    from ruo.element import el
+
+    calls: list[str] = []
+
+    def Lazy() -> Element:
+        calls.append("called")
+        return Text(children=["lazy"])
+
+    element = el(Lazy, label="x")
+    assert calls == []
+    assert element.type is Lazy
+    assert element.props == {"label": "x"}
+
+    host = el(View, children=["text"])
+    assert host.type == "View"
+    assert host.children == ("text",)
+
+
+def test_rendering_a_similar_tree_reuses_host_nodes() -> None:
+    root, container = makeRoot()
+    root.render(View(children=[Text(children=["loading"])]))
+    first = container.children[0]
+    root.render(View(children=[Text(children=["ready"])]))
+    second = container.children[0]
+    # Hydration-like update: the host node is matched and reused in place.
+    assert second is first
+    assert toDict(container)["children"][0]["children"][0]["children"] == ["ready"]
+
+
+def test_text_inherits_the_parent_cursor() -> None:
+    root, container = makeRoot()
+    root.render(View(style=Style(cursor="pointer"), children=[Text(children=["x"])]))
+
+    view = container.children[0]
+    assert isinstance(view, Node)
+    text = view.children[0]
+    assert isinstance(text, Node)
+    assert text.props["style"].cursor == "pointer"

@@ -12,12 +12,27 @@ Usage:
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path as FsPath
 from typing import Any
 
 from ruo.element import Component, Element
 from ruo.style import Style
+
+# Motion props forwarded from SVG extras to the host element.
+_MOTION_PROPS = (
+    "animate",
+    "initial",
+    "transition",
+    "motionTransition",
+    "variants",
+    "whileHover",
+    "whileTap",
+    "whileFocus",
+    "whileDrag",
+    "exit",
+)
 
 __all__ = [
     "Circle",
@@ -32,7 +47,15 @@ __all__ = [
     "Rect",
     "Stop",
     "Svg",
+    "SvgCircle",
+    "SvgEllipse",
     "SvgIcon",
+    "SvgLine",
+    "SvgPath",
+    "SvgPolygon",
+    "SvgPolyline",
+    "SvgRect",
+    "SvgText",
     "loadSvg",
 ]
 
@@ -174,6 +197,21 @@ def _mergeImageStyle(style: Any, *, width: int, height: int) -> Style | dict[str
     return base
 
 
+# Motion props forwarded to the rendered Image host (kept in sync with ruo.runtime).
+_MOTION_PROPS = (
+    "animate",
+    "initial",
+    "transition",
+    "motionTransition",
+    "variants",
+    "whileHover",
+    "whileTap",
+    "whileFocus",
+    "whileDrag",
+    "exit",
+)
+
+
 class _SvgRoot(Component):
     def __init__(self) -> None:
         super().__init__(self._render)
@@ -186,9 +224,18 @@ class _SvgRoot(Component):
         fill: str | None = None,
         stroke: str | None = None,
         style: Any = None,
+        className: str | None = None,
+        extraProps: Mapping[str, Any] | None = None,
         children: Any = (),
         **props: Any,
     ) -> Element:
+        extras: dict[str, Any] = dict(extraProps or {})
+        hostProps: dict[str, Any] = {}
+        if className is not None:
+            hostProps["className"] = className
+        for name in (*_MOTION_PROPS, "key"):
+            if name in extras:
+                hostProps[name] = extras.pop(name)
         attrs: dict[str, Any] = {
             "xmlns": "http://www.w3.org/2000/svg",
             "width": width,
@@ -200,6 +247,7 @@ class _SvgRoot(Component):
         if stroke is not None:
             attrs["stroke"] = stroke
         attrs.update(props)
+        attrs.update(extras)
         inner = _renderNode(children)
         markup = f"<svg{_attrs(attrs)}>{inner}</svg>"
         from ruo import Image
@@ -208,6 +256,7 @@ class _SvgRoot(Component):
             "src": markup,
             "style": _mergeImageStyle(style, width=int(width), height=int(height)),
         }
+        imageProps.update(hostProps)
         return Image(**imageProps)
 
 
@@ -229,6 +278,17 @@ Stop = _SvgPrimitive("Stop", "stop")
 Mask = _SvgPrimitive("Mask", "mask")
 Use = _SvgPrimitive("Use", "use")
 Symbol = _SvgPrimitive("Symbol", "symbol")
+SvgText = _SvgPrimitive("Text", "text")
+
+# Explicit aliases: `Path`, `Circle`... also double as icon component names in
+# generated icon modules, so the `Svg`-prefixed names are the safe ones to import.
+SvgPath = Path
+SvgCircle = Circle
+SvgRect = Rect
+SvgLine = Line
+SvgPolyline = Polyline
+SvgPolygon = Polygon
+SvgEllipse = Ellipse
 
 
 def _mergeStyle(style: Any, *, size: int) -> Style | dict[str, Any]:

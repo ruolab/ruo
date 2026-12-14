@@ -6,6 +6,8 @@ complete. Utility names follow shadcn / Tailwind conventions where supported.
 
 from __future__ import annotations
 
+import re
+
 _SPACING: dict[str, float] = {
     "0": 0.0,
     "px": 0.25,
@@ -91,8 +93,23 @@ def _px(value: float) -> str:
     return f"{value:g}px"
 
 
+def _escape(name: str) -> str:
+    """Escape a class name as a CSS identifier (``h-1.5`` -> ``h-1\\.5``)."""
+    output: list[str] = []
+    for index, char in enumerate(name):
+        if char.isalnum() or char in ("-", "_"):
+            if index == 0 and char.isdigit():
+                # A leading digit must be written as a hex escape.
+                output.append(f"\\3{char} ")
+            else:
+                output.append(char)
+        else:
+            output.append("\\" + char)
+    return "".join(output)
+
+
 def _cls(name: str, body: str) -> str:
-    return f".{name} {{ {body} }}"
+    return f".{_escape(name)} {{ {body} }}"
 
 
 def _spacingUtilities() -> list[str]:
@@ -205,6 +222,7 @@ def _colorUtilities() -> list[str]:
                 _cls(f"border-b-{name}", f"border-bottom-color: {value};"),
                 _cls(f"border-l-{name}", f"border-left-color: {value};"),
                 _cls(f"outline-{name}", f"outline-color: {value};"),
+                _cls("outline", "outline: 2px solid;"),
                 _cls(f"scrollbar-thumb-{name}", f"scrollbar-thumb-color: {value};"),
                 _cls(f"scrollbar-track-{name}", f"scrollbar-track-color: {value};"),
             ]
@@ -212,8 +230,72 @@ def _colorUtilities() -> list[str]:
     return rules
 
 
-def tailwindCss() -> str:
-    """Return a renderer-compatible Tailwind utility subset as CSS."""
+_ARBITRARY = re.compile(
+    r"^(?:(?P<variant>[a-z-]+):)?(?P<prefix>[a-z][a-z0-9-]*)-\[(?P<value>.+)\]$"
+)
+_VARIANTS = {
+    "hover": ":hover",
+    "focus": ":focus",
+    "active": ":active",
+    "disabled": ":disabled",
+    "checked": ":checked",
+}
+
+
+def _declarationIndex(rules: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """prefix -> declarations of a simple utility, and its color variant."""
+    index: dict[str, str] = {}
+    colors: dict[str, str] = {}
+    for rule in rules:
+        match = re.match(r"^\.([a-z][a-z0-9-]*)-[\w.]+ \{ (.+) \}$", rule)
+        if match is None:
+            continue
+        prefix, body = match.group(1), match.group(2)
+        index.setdefault(prefix, body)
+        if "color:" in body:
+            colors.setdefault(prefix, body)
+    return index, colors
+
+
+def _arbitraryRules(tokens: list[str], rules: list[str]) -> list[str]:
+    """CSS for arbitrary-value classes such as ``w-[120px]`` or ``bg-[#fff]``.
+
+    The declarations are taken from the generated utility with the same
+    prefix, with the value substituted: ``w-4 { width: 16px }`` gives
+    ``.w-[120px] { width: 120px }``. Color values use the color utility of the
+    prefix (``text-[#f00]`` is a text color, not a font size).
+    """
+    index, colors = _declarationIndex(rules)
+    extra: list[str] = []
+    for token in tokens:
+        match = _ARBITRARY.match(token)
+        if match is None:
+            continue
+        prefix = match.group("prefix")
+        value = match.group("value")
+        variant = match.group("variant")
+        suffix = _VARIANTS.get(variant or "", "")
+        if variant and not suffix:
+            continue
+        isColor = value.startswith(("#", "rgb(", "rgba(", "hsl(", "hsla(", "color(", "var("))
+        template = (colors.get(prefix) if isColor else None) or index.get(prefix)
+        if template is None:
+            continue
+        declarations = " ".join(
+            f"{part.partition(':')[0].strip()}: {value};"
+            for part in template.split(";")
+            if part.partition(":")[0].strip()
+        )
+        extra.append(f".{_escape(token)}{suffix} {{ {declarations} }}")
+    return extra
+
+
+def tailwindCss(arbitrary: list[str] | None = None) -> str:
+    """Return a renderer-compatible Tailwind utility subset as CSS.
+
+    *arbitrary* adds the arbitrary-value classes the app uses
+    (``w-[120px]``), see :func:`_arbitraryRules`.
+    """
     rules: list[str] = [
         _cls("block", "display: block;"),
         _cls("flex", "display: flex;"),
@@ -407,4 +489,5 @@ def tailwindCss() -> str:
     rules.extend(_spacingUtilities())
     rules.extend(_sizingUtilities())
     rules.extend(_colorUtilities())
+    rules.extend(_arbitraryRules(arbitrary or [], rules))
     return "@layer utilities {\n" + "\n".join(rules) + "\n}\n"

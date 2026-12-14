@@ -8,7 +8,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ruo.element import Element, component
+from ruo.element import Element
 from ruo.style import Style
 
 __all__ = [
@@ -202,7 +202,6 @@ def _style(style: Any, width: float | int, height: float | int) -> Any:
     return style
 
 
-@component
 def Canvas(
     commands: Sequence[CanvasCommand] | None = None,
     width: float | int = 300,
@@ -533,7 +532,6 @@ def renderSceneSvg(
     return renderCanvasSvg(commands, width=width, height=height, background=background)
 
 
-@component
 def Scene(
     objects: Sequence[Mapping[str, Any]] | None = None,
     width: float | int = 640,

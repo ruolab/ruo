@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ruo import Element, View, component
+from ruo import Element, View
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
@@ -23,7 +23,6 @@ BADGE_VARIANTS = {
 }
 
 
-@component
 def Badge(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
         <View

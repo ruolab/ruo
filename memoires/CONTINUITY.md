@@ -93,7 +93,7 @@ Si `git pull --ff-only` échoue parce que des changements locaux sont présents,
 - `@apply` simple (utilities du même stylesheet) implémenté. `@tailwind`, `@theme`, `@plugin`, `@utility`, `@variant`, `@custom-variant` ne sont pas implémentés.
 - `minWidth` racine comme `minHeight` : `100dvw` par défaut, `dvw` supporté, valeurs explicites `minWidth`, `minHeight`, `overflowX`, `overflowY` préservées.
 - GSk : caret `Input` clignotant (`_caret`, `_caretIndex`, timer GLib), wrap `Acme Inc` corrigé en largeur naturelle.
-- `cornerShape` (`round`, `squircle`) existe dans `Style` / CSS alias `corner-shape`, mais n'est pas rendu.
+- `cornerShape` (`round`, `squircle`, `square`, `bevel`, `scoop`, `notch`, `superellipse()`) existe dans `Style` / CSS alias `corner-shape` et est rendu Skia + Cairo ; shorthand 1-4 valeurs ; pas GSk / Toga.
 - `examples/showcase/style.css` : vars `:root`, `@layer`, `@media`, `@supports`-compatible syntax non ajouté inutilement, card / header / title / description / content / footer / button + variants / badge / input / label, responsive shrink, `min-height`, `overflow`, `user-select`. Seulement propriétés supportées ; pas claim shadcn complet.
 - `main.py` rend `Dashboard` + `ComponentGallery` dans `.showcase-root`; `app`, `styles`.
 - `styles=stylesheetFromCss(ROOT / "style.css".read_text(...))` conceptuel ; implémentation `styles() -> StyleSheet`.

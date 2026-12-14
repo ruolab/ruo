@@ -23,7 +23,6 @@ BADGE_VARIANTS = {
 }
 
 
-@component
 def Badge(children: Any, variant: str = "default", className: str = "") -> Element:
     return (
         <View

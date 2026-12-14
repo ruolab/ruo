@@ -36,7 +36,6 @@ BUTTON_SIZES = {
 }
 
 
-@component
 def Button(
     children: Any,
     onPress: Callable[[], None] | None = None,

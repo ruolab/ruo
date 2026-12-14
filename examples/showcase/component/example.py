@@ -20,7 +20,6 @@ from .ui import (
 )
 
 
-@component
 def ComponentGallery() -> Element:
     name, setName = useState("")
     clicks, setClicks = useState(0)
@@ -55,10 +54,14 @@ def ComponentGallery() -> Element:
                     </View>
                 </CardContent>
                 <CardFooter>
-                    <Button onPress={lambda: setClicks(clicks + 1)}>
-                        <Text>{f"Cliquer ({clicks})"}</Text>
+                    <Button className=" rounded-xl flex items-center justify-center pt-2 my-3" onPress={lambda: setClicks(clicks + 1)}>
+                        <Text style={ {"color": 'red' }}>+ {clicks}</Text>
+
                     </Button>
-                    <Button variant="outline" onPress={lambda: setName("")}>
+                    <Button className="rounded-xl flex items-center justify-center pt-2 my-3" onPress={lambda: setClicks(clicks - 1)}>
+                        <Text>-</Text>
+                    </Button>
+                    <Button className="rounded-xl" variant="outline" onPress={lambda: setName("")}>
                         <Text>Réinitialiser</Text>
                     </Button>
                 </CardFooter>

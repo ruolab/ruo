@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from ruo import Text, component
+from ruo import Text
 from ruo_router.router import Router, normalizePath
 from ruo_router.routes import Route, Segment
 
 
-@component
 def Screen(params: object, router: object) -> object:
     return Text(children=["screen"])
 

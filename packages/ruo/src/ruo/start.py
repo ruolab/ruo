@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
+import os
+import signal
 import sys
 import time
 import traceback
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+from ruo import element
+from ruo.config import AppConfig, loadConfig
 
 __all__ = [
     "changedFiles",
@@ -59,7 +65,146 @@ def purgeModules(root: Path) -> None:
             del sys.modules[name]
 
 
+# Router per project root, kept across reloads.
+_routers: dict[str, Any] = {}
+
+
+def _appDirectory(root: Path) -> Path:
+    """The router directory: ``src/app`` in new projects, ``app`` otherwise."""
+    for candidate in (root / "src" / "app", root / "app"):
+        if candidate.is_dir():
+            return candidate
+    return root / "app"
+
+
+def _appElement(root: Path, config: AppConfig) -> Any:
+    """The element to run: the config's app, or the router over ``app/``."""
+    if config.app is not None:
+        return config.app
+    from ruo.element import el
+    from ruo_router import Router, RouterView, scanApp
+
+    scanned = scanApp(_appDirectory(root))
+    # One router for the app's lifetime: a reload re-scans the routes but must
+    # keep the navigation stack, or back() has nothing to pop.
+    router = _routers.get(str(root))
+    if router is None:
+        router = Router(scanned.routes, notFound=scanned.notfound, errors=scanned.errors)
+        _routers[str(root)] = router
+    else:
+        router.routes = scanned.routes
+        router.notFound = scanned.notfound
+        router.errors = scanned.errors
+    return el(RouterView, router=router)
+
+
+def _runGsk(root: Path, config: AppConfig, *, reload: bool = True) -> int:
+    try:
+        from ruo_skia.gsk import run
+    except ImportError:
+        print("ruo start: the GSK backend needs ruo-skia", file=sys.stderr)
+        return 1
+    if config.app is None and not _appDirectory(root).is_dir():
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
+        return 1
+    _installHook(root)
+    _stopPreviousInstance(root)
+    try:
+        run(
+            # A callable, so every reload re-scans and re-imports the routes:
+            # the watched modules were purged, an already-built element would
+            # keep the old components.
+            lambda: _appElement(root, config),
+            # One GApplication per project, so starting the demo does not
+            # just re-activate another project's window.
+            appId="dev.ruo.gsk.p" + hashlib.md5(str(root.resolve()).encode()).hexdigest()[:8],
+            title=config.title,
+            size=config.size,
+            watch=root if reload else None,
+            styles=config.styles,
+            initial=config.initial,
+            decorated=config.decorated,
+            icon=(root / config.icon)
+            if config.icon and not Path(config.icon).is_absolute()
+            else config.icon,
+            # r / d re-read ruoconfig.py, so styles and title follow the file.
+            reloadConfig=lambda: loadConfig(root),
+        )
+    finally:
+        _releaseInstanceFile(root)
+    return 0
+
+
+def _instanceFile(root: Path) -> Path:
+    return root / ".ruo" / "dev.pid"
+
+
+def _stopPreviousInstance(root: Path) -> None:
+    """Terminate the previous dev instance of this project.
+
+    Ruo is single-instance: a relaunch would otherwise only re-activate the
+    old window, whose process keeps its memory. Only the PID recorded by a
+    previous ``ruo start`` of this project is signalled.
+    """
+    pidFile = _instanceFile(root)
+    pidFile.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        pid = int(pidFile.read_text().strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid and pid != os.getpid():
+        try:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):
+                time.sleep(0.02)
+                os.kill(pid, 0)
+        except (ProcessLookupError, PermissionError):
+            pass
+    pidFile.write_text(str(os.getpid()))
+
+
+def _releaseInstanceFile(root: Path) -> None:
+    pidFile = _instanceFile(root)
+    try:
+        if pidFile.is_file() and pidFile.read_text().strip() == str(os.getpid()):
+            pidFile.unlink()
+    except OSError:
+        pass
+
+
+def _runWeb(root: Path, config: AppConfig) -> int:
+    try:
+        from ruo_web.server import serve
+    except ImportError:
+        print("ruo start: the web backend needs ruo-web", file=sys.stderr)
+        return 1
+    if config.app is None and not _appDirectory(root).is_dir():
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
+        return 1
+    _installHook(root)
+    port = int(os.environ.get("PORT", "8000"))
+    serve(
+        # A callable so a reload re-scans and re-imports the routes.
+        lambda: _appElement(root, config),
+        styles=config.styles,
+        port=port,
+        size=config.size,
+        watch=root,
+        public=root / "public",
+        onReady=lambda url: print(f"[ruo] web: {url}", file=sys.stderr, flush=True),
+    )
+    return 0
+
+
 def _installHook(root: Path) -> None:
+    """Load JSX files and make the project importable.
+
+    Both the project root and its ``src`` directory are on ``sys.path``, so
+    app code can write ``from components.Card import Card``.
+    """
+    for entry in (root / "src", root):
+        if entry.is_dir() and str(entry) not in sys.path:
+            sys.path.insert(0, str(entry))
     try:
         hook = importlib.import_module("ruo_lang.import_hook")
     except ImportError:
@@ -100,17 +245,17 @@ class _Preview:
 
     def render(self) -> Any:
         purgeModules(self.root)
-        self.router.routes = self.routerModule.scanRoutes(self.root / "app")
-        self.mounted.render(self.routerModule.RouterView(router=self.router))
+        self.router.routes = self.routerModule.scanRoutes(_appDirectory(self.root))
+        self.mounted.render(element.el(self.routerModule.RouterView, router=self.router))
         return self.testModule.toDict(self.container)
 
 
 def _runToga(root: Path) -> int:
     _installHook(root)
     routerModule = _routerModule()
-    router = routerModule.Router(routerModule.scanRoutes(root / "app"))
+    router = routerModule.Router(routerModule.scanRoutes(_appDirectory(root)))
     try:
-        importlib.import_module("ruo_toga").run(routerModule.RouterView(router=router))
+        importlib.import_module("ruo_toga").run(element.el(routerModule.RouterView, router=router))
     except Exception:
         print(traceback.format_exc())
         return 1
@@ -140,16 +285,33 @@ def start(
     *,
     once: bool = False,
     reload: bool = True,
-    interval: float = 0.5,
-    backend: str = "headless",
+    interval: float | None = None,
+    backend: str | None = None,
     out: Callable[[str], None] = print,
 ) -> int:
-    """Render the app once, then again after every file change."""
-    if not (root / "app").is_dir():
-        print(f"no app/ directory in {root}: run `ruo create` first", file=sys.stderr)
-        return 1
+    """Run the app from ``ruoconfig.py``, reloading after every file change."""
+    # Development keeps every bytecode cache under .ruo/ instead of the
+    # __pycache__ directories next to the sources.
+    sys.pycache_prefix = str(Path(root).resolve() / ".ruo" / "pycache")
+    config = loadConfig(root)
+    backend = backend or config.backend
+    if backend in ("auto", "default", ""):
+        # Like Expo: no backend to configure; use the platform at hand.
+        # A one-shot render is never interactive, so it stays headless.
+        hasDisplay = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        backend = "headless" if once else ("gsk" if hasDisplay else "web")
+    reload = reload and config.reload
+    if interval is None:
+        interval = config.interval
+    if backend in {"gsk", "gtk", "window"}:
+        return _runGsk(root, config, reload=reload)
+    if backend == "web":
+        return _runWeb(root, config)
     if backend == "toga":
         return _runToga(root)
+    if not _appDirectory(root).is_dir():
+        print(f"no app/ directory in {root}: run `ruo new` first", file=sys.stderr)
+        return 1
 
     preview = _Preview(root)
     state = snapshot(root)

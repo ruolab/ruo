@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ruo import Element, Link as RuoLink, component
+from ruo import Element, Link as RuoLink
 from utils.cn import cn
 from utils.renderChildren import renderChildren
 
 
-@component
 def Link(
     children: Any,
     href: str = "",
