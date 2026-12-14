@@ -10,6 +10,7 @@ service worker, offline shell, bottom navigation). This package holds the
 tool-independent part:
 
 - `parseRuoUrl`: `ruo://machine:port` -> the web address;
+- `tokenFromUrl`: the one-time pairing token carried by a QR address;
 - `RuoGoSession`: the dev-server session (web and events URLs);
 - `MobileHost`: the contract a native shell implements;
 - `RuoGoApp`: resolves the address and hands it to the host.

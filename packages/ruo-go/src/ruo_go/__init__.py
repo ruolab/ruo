@@ -11,9 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ruo_web.go import RuoGoSession, parseRuoUrl
+from ruo_web.go import RuoGoSession, parseRuoUrl, tokenFromUrl
 
-__all__ = ["MobileHost", "RuoGoApp", "RuoGoSession", "parseRuoUrl"]
+__all__ = ["MobileHost", "RuoGoApp", "RuoGoSession", "parseRuoUrl", "tokenFromUrl"]
 
 
 class MobileHost(Protocol):
