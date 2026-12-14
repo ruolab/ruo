@@ -2706,6 +2706,14 @@ _containerUnitStyles: dict[int, tuple[weakref.ref[Style], bool]] = {}
 
 def _containsContainerUnits(value: Any) -> bool:
     """Whether a prop value uses CSS container query units."""
+    kind = type(value)
+    if kind is str:
+        # Every container unit contains a "q": skip the regex otherwise.
+        return ("q" in value or "Q" in value) and _CONTAINER_UNIT.search(value) is not None
+    if kind is dict:
+        return any(item is not None and _containsContainerUnits(item) for item in value.values())
+    if kind is int or kind is float or kind is bool or value is None or callable(value):
+        return False
     if isinstance(value, str):
         return _CONTAINER_UNIT.search(value) is not None
     if isinstance(value, Style):
