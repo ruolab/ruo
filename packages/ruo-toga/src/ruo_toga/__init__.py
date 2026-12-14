@@ -272,7 +272,26 @@ class TogaBackend:
                 with contextlib.suppress(Exception):
                     setattr(pack, f"padding_{edge.lower()}", int(padding))
         pack.display = "none" if style.display == "none" else "pack"
+        self._applyNativeLayer(widget, style)
         self._applyCss(widget, style)
+
+    def _applyNativeLayer(self, widget: Any, style: Style) -> None:
+        """What Toga's Pack cannot express, set on the UIKit view itself.
+
+        Rounded corners and opacity today; borders, shadows and padding need
+        more mapping (see the README). No-op on GTK, which has its own CSS.
+        """
+        native = getattr(getattr(widget, "_impl", None), "native", None)
+        layer = getattr(native, "layer", None)
+        if layer is None:
+            return
+        radius = self._px(style.borderRadius)
+        if radius is not None:
+            with contextlib.suppress(Exception):
+                layer.cornerRadius = float(radius)
+        if style.opacity is not None:
+            with contextlib.suppress(Exception):
+                native.alpha = float(style.opacity)
 
     def _applyTextStyle(self, label: toga.Label, style: Style) -> None:
         pack = label.style
