@@ -15,6 +15,8 @@ elui = { workspace = true }
 ruo = { workspace = true }
 ruo-go = { workspace = true }
 ruo-native = { workspace = true }
+vitre = { workspace = true }
+lumex = { workspace = true }
 ruo-tailwindcss = { workspace = true }
 ruo-web = { workspace = true }
 ruo-lang = { workspace = true }
