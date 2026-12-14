@@ -35,3 +35,15 @@ def test_connect_opens_the_dev_server() -> None:
 def test_invalid_address_is_rejected() -> None:
     with pytest.raises(ValueError):
         parseRuoUrl("ftp://example.com")
+
+
+def test_ruo_url_becomes_the_web_address() -> None:
+    from ruo_go import RuoGoSession, parseRuoUrl
+
+    assert parseRuoUrl("ruo://192.168.1.72:43537") == "http://192.168.1.72:43537/"
+    assert parseRuoUrl("http://127.0.0.1:8000/") == "http://127.0.0.1:8000/"
+    session = RuoGoSession("ruo://192.168.1.72:43537")
+    assert session.webUrl == "http://192.168.1.72:43537/"
+    assert session.eventsUrl == "http://192.168.1.72:43537/events"
+    with pytest.raises(ValueError):
+        parseRuoUrl("ftp://example.com")

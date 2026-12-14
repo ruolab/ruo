@@ -255,9 +255,9 @@ def test_web_with_go_serves_the_pairing_endpoint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import ruo_web.server
-    from ruo_web.go import PairingStore
 
     from ruo import View
+    from ruo.go import PairingStore
     from ruo.start import _runWeb
 
     captured: dict[str, Any] = {}

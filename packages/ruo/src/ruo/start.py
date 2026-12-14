@@ -17,6 +17,7 @@ from typing import Any
 
 from ruo import element
 from ruo.config import AppConfig, loadConfig
+from ruo.go import PairingStore
 from ruo.net import localAddress
 
 __all__ = [
@@ -177,7 +178,6 @@ def _releaseInstanceFile(root: Path) -> None:
 
 def _runWeb(root: Path, config: AppConfig, *, go: bool = True) -> int:
     try:
-        from ruo_web.go import PairingStore
         from ruo_web.server import serve
     except ImportError:
         print("ruo start: the web backend needs ruo-web", file=sys.stderr)

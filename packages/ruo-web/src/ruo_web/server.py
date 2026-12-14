@@ -30,13 +30,7 @@ from urllib.parse import parse_qs, urlparse
 from ruo.element import Element
 from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
 from ruo.gestures import GestureDetector
-from ruo.layout import Size
-from ruo.net import localAddress
-from ruo.qr import terminalQr
-from ruo.runtime import Root
-from ruo.style import StyleSheet
-from ruo_web import WebBackend, serialize
-from ruo_web.go import (
+from ruo.go import (
     PairingStore,
     androidDevices,
     androidHint,
@@ -45,6 +39,12 @@ from ruo_web.go import (
     launchAndroid,
     launchIos,
 )
+from ruo.layout import Size
+from ruo.net import localAddress
+from ruo.qr import terminalQr
+from ruo.runtime import Root
+from ruo.style import StyleSheet
+from ruo_web import WebBackend, serialize
 
 __all__ = ["WebApp", "serve"]
 

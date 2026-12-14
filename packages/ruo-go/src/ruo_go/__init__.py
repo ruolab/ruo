@@ -3,17 +3,68 @@
 The tool-independent part of the client: address parsing, the session and the
 contract a native shell (Android/iOS) implements. The PWA served by
 ``ruo-web`` is the shell that runs today; the native host embeds Python and a
-web view (see README).
+web view (see README). The dev-server side (pairing, launchers, devices) is
+``ruo.go``.
 """
 
 from __future__ import annotations
 
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ruo_web.go import RuoGoSession, parseRuoUrl, tokenFromUrl
+from ruo.go import tokenFromUrl
 
-__all__ = ["MobileHost", "RuoGoApp", "RuoGoSession", "parseRuoUrl", "tokenFromUrl"]
+__all__ = [
+    "MobileHost",
+    "RuoGoApp",
+    "RuoGoSession",
+    "parseRuoUrl",
+    "tokenFromUrl",
+]
+
+
+def parseRuoUrl(url: str) -> str:
+    """The http URL of a ``ruo://<machine>:<port>`` dev address.
+
+    Also accepts an http(s) URL unchanged, so ``w`` and ``a``/``i`` output can
+    be pasted as is.
+
+    >>> parseRuoUrl("ruo://192.168.1.72:43537")
+    'http://192.168.1.72:43537/'
+    """
+    text = url.strip()
+    if not text:
+        raise ValueError("empty Ruo URL")
+    parsed = urllib.parse.urlparse(text)
+    if parsed.scheme in ("http", "https"):
+        return text
+    if parsed.scheme != "ruo":
+        raise ValueError(f"not a Ruo URL: {url}")
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Ruo URL without a host: {url}")
+    port = parsed.port
+    netloc = f"{host}:{port}" if port is not None else host
+    path = parsed.path or "/"
+    return urllib.parse.urlunparse(("http", netloc, path, "", parsed.query, ""))
+
+
+@dataclass(frozen=True)
+class RuoGoSession:
+    """What the mobile client keeps while connected to a dev server."""
+
+    address: str
+
+    @property
+    def webUrl(self) -> str:
+        """The URL the client loads."""
+        return parseRuoUrl(self.address)
+
+    @property
+    def eventsUrl(self) -> str:
+        """The live-update stream of the app."""
+        return urllib.parse.urljoin(self.webUrl, "events")
 
 
 class MobileHost(Protocol):

@@ -38,6 +38,15 @@ from ruo.events import (
     hoverEvents,
 )
 from ruo.gestures import GestureDetector
+from ruo.go import (
+    PairingStore,
+    androidDevices,
+    androidHint,
+    iosDevices,
+    iosHint,
+    launchAndroid,
+    launchIos,
+)
 from ruo.inspector import DevBar, DevTools, ErrorOverlay, Reloading
 from ruo.layout import Frame, Size
 from ruo.net import localAddress as _lanAddress
@@ -2743,35 +2752,19 @@ def run(
         elif key in ("a", "i"):
             target = "android" if key == "a" else "ios"
             state["target"] = target
-            url = pairingUrl()
-            hint = ""
-            devices: list[Any] = []
-            launch: Callable[[str, str | None], bool] | None = None
-            try:
-                from ruo_web.go import (
-                    androidDevices,
-                    androidHint,
-                    iosDevices,
-                    iosHint,
-                    launchAndroid,
-                    launchIos,
-                )
-            except ImportError:
-                pass
-            else:
-                devices = androidDevices() if target == "android" else iosDevices()
-                hint = androidHint() if target == "android" else iosHint()
-                launch = launchAndroid if target == "android" else launchIos
-                names = ", ".join(device.name for device in devices) or "none found"
-                log(f"{target}: {names}")
+            devices = androidDevices() if target == "android" else iosDevices()
+            hint = androidHint() if target == "android" else iosHint()
+            launch = launchAndroid if target == "android" else launchIos
+            names = ", ".join(device.name for device in devices) or "none found"
+            log(f"{target}: {names}")
             first = next((device.target for device in devices if device.target), None)
-            if launch is not None and url and launch(url, first):
+            url = pairingUrl()
+            if url and launch(url, first):
                 log(f"opened Ruo Go on {target}")
             else:
                 # No native client reachable: explain how to get one, then
                 # show the QR code to scan.
-                if hint:
-                    log(hint)
+                log(hint)
                 banner()
             return
         elif key == "q":
@@ -2791,13 +2784,8 @@ def run(
             return
         pairing = None
         if state.get("go", True):
-            try:
-                from ruo_web.go import PairingStore
-
-                pairing = PairingStore()
-                state["pairing"] = pairing
-            except ImportError:
-                pass
+            pairing = PairingStore()
+            state["pairing"] = pairing
         if pairing is None and host == "0.0.0.0":
             # No Ruo Go: the browser runs on this machine, keep it on loopback.
             host = "127.0.0.1"
