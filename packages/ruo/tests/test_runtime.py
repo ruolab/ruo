@@ -572,3 +572,40 @@ def test_unchanged_host_props_skip_the_host_update() -> None:
     assert updates == []
     root.render(tree("#fff"))  # type: ignore[arg-type]
     assert updates == ["inner"]
+
+
+def test_unchanged_frames_are_not_sent_again() -> None:
+    from ruo.element import el
+    from ruo.layout import Size
+    from ruo.runtime import Root
+    from ruo.style import Style
+    from ruo_test import HeadlessBackend
+
+    backend = HeadlessBackend()
+    sent: list[str] = []
+    original = backend.setFrame
+
+    def spy(node: Any, frame: Any) -> None:
+        sent.append(str(node.props.get("id")))
+        original(node, frame)
+
+    backend.setFrame = spy  # type: ignore[method-assign]
+    root = Root(backend, backend.createRoot(), size=Size(100, 100))
+
+    def tree(height: int) -> Any:
+        return el(
+            "View",
+            id="outer",
+            children=[
+                el("View", id="top", style=Style(height=height)),
+                el("View", id="fixed", style=Style(height=10)),
+            ],
+        )
+
+    root.render(tree(10))
+    assert set(sent) == {"outer", "top", "fixed"}
+    sent.clear()
+    root.render(tree(10))
+    assert sent == []
+    root.render(tree(30))
+    assert "top" in sent and "fixed" in sent

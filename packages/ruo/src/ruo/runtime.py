@@ -1332,6 +1332,8 @@ class Root:
         self._dirtyComponents: dict[int, ComponentInstance] = {}
         self._batchDepth = 0
         self._layoutSignature: tuple[Any, ...] | None = None
+        #: id(host node) -> (node, frame) last sent with ``setFrame``.
+        self._sentFrames: dict[int, tuple[Any, Frame]] = {}
         self._measureCache: dict[tuple[Any, ...], Size] = {}
         self._boxByInstance: dict[int, Box] = {}
         self._rootBox: Box | None = None
@@ -1642,13 +1644,30 @@ class Root:
         self._layoutSignature = signature
         contentWidth = 0.0
         contentHeight = 0.0
-        for box in _iterBoxes(rootBox):
+        previousFrames = self._sentFrames
+        sentFrames: dict[int, tuple[Any, Frame]] = {}
+        setFrame = self.host.setFrame
+        stack = [rootBox]
+        while stack:
+            box = stack.pop()
+            stack.extend(reversed(box.children))
+            frame = box.frame
+            if frame is None:
+                continue
             node = nodes.get(id(box))
-            if node is not None and box.frame is not None:
-                self.host.setFrame(node, box.frame)
-            if box.frame is not None:
-                contentWidth = max(contentWidth, box.frame.x + box.frame.width)
-                contentHeight = max(contentHeight, box.frame.y + box.frame.height)
+            if node is not None:
+                # Only nodes that moved or resized reach the backend.
+                sent = previousFrames.get(id(node))
+                if sent is None or sent[0] is not node or sent[1] != frame:
+                    setFrame(node, frame)
+                sentFrames[id(node)] = (node, frame)
+            right = frame.x + frame.width
+            bottom = frame.y + frame.height
+            if right > contentWidth:
+                contentWidth = right
+            if bottom > contentHeight:
+                contentHeight = bottom
+        self._sentFrames = sentFrames
         self.contentSize = Size(contentWidth, contentHeight)
         self._animateLayoutChanges()
 
