@@ -36,7 +36,13 @@ from ruo.qr import terminalQr
 from ruo.runtime import Root
 from ruo.style import StyleSheet
 from ruo_web import WebBackend, serialize
-from ruo_web.go import PairingStore, launchAndroid, launchIos
+from ruo_web.go import (
+    PairingStore,
+    androidHint,
+    iosHint,
+    launchAndroid,
+    launchIos,
+)
 
 __all__ = ["WebApp", "serve"]
 
@@ -1146,9 +1152,12 @@ def _installCommands(
         elif key in ("i", "a"):
             target = "android" if key == "a" else "ios"
             launch = launchAndroid if target == "android" else launchIos
+            hint = androidHint() if target == "android" else iosHint()
             url = pairing.address(goBase() + "/go") if pairing is not None else ""
             if not url or not launch(url):
-                # No native client reachable: show the QR code to scan.
+                # No native client reachable: explain how to get one, then
+                # show the QR code to scan.
+                print(f"  {hint}", file=sys.stderr, flush=True)
                 banner()
             else:
                 print(f"  opened Ruo Go on {target}", file=sys.stderr, flush=True)

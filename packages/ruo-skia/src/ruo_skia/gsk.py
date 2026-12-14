@@ -2744,18 +2744,22 @@ def run(
             target = "android" if key == "a" else "ios"
             state["target"] = target
             url = pairingUrl()
+            hint = ""
             launch: Callable[[str], bool] | None = None
-            if url:
-                try:
-                    from ruo_web.go import launchAndroid, launchIos
-                except ImportError:
-                    pass
-                else:
-                    launch = launchAndroid if target == "android" else launchIos
-            if launch is not None and launch(url):
+            try:
+                from ruo_web.go import androidHint, iosHint, launchAndroid, launchIos
+            except ImportError:
+                pass
+            else:
+                hint = androidHint() if target == "android" else iosHint()
+                launch = launchAndroid if target == "android" else launchIos
+            if launch is not None and url and launch(url):
                 log(f"opened Ruo Go on {target}")
             else:
-                # No native client reachable: show the QR code to scan.
+                # No native client reachable: explain how to get one, then
+                # show the QR code to scan.
+                if hint:
+                    log(hint)
                 banner()
             return
         elif key == "q":

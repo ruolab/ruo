@@ -26,6 +26,8 @@ __all__ = [
     "PairingStore",
     "PairingToken",
     "RuoGoSession",
+    "androidHint",
+    "iosHint",
     "launchAndroid",
     "launchIos",
     "parseRuoUrl",
@@ -196,3 +198,39 @@ def launchAndroid(url: str) -> bool:
     return _runLauncher(
         [adb, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url]
     )
+
+
+_XTOOL_URL = "https://github.com/xtool-org/xtool"
+
+
+def iosHint(platform: str | None = None) -> str:
+    """How to get Ruo Go running on iOS from this system."""
+    name = sys.platform if platform is None else platform
+    if name == "darwin":
+        return "install Xcode and boot an iOS simulator, then press i again"
+    if name.startswith("linux"):
+        if shutil.which("xtool"):
+            return (
+                "xtool is installed: connect an iPhone (Developer Mode), run "
+                "`xtool auth login` once, then `xtool dev` in packages/ruo-go/ios"
+            )
+        return (
+            "install xtool to build the iOS shell on Linux "
+            f"({_XTOOL_URL}#installation), with the Darwin SDK and a Swift toolchain"
+        )
+    if name.startswith(("win", "cygwin", "msys")):
+        return (
+            "iOS builds need macOS or Linux with xtool: use a Mac, a Linux machine "
+            f"({_XTOOL_URL}), or the web client"
+        )
+    return "no iOS client on this system: scan the QR code with Ruo Go"
+
+
+def androidHint(platform: str | None = None) -> str:
+    """How to get Ruo Go running on Android from this system."""
+    name = sys.platform if platform is None else platform
+    if shutil.which("adb"):
+        return "connect an Android device or start an emulator, then press a again"
+    if name.startswith(("win", "linux", "darwin")):
+        return "install Android platform-tools for adb, or Android Studio"
+    return "no Android client on this system: scan the QR code with Ruo Go"

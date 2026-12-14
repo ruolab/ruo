@@ -660,3 +660,42 @@ def test_native_launcher_reports_a_failed_command(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr("ruo_web.go.subprocess.run", broken)
     assert not launchAndroid("ruo://machine:8000/go")
+
+
+def test_ios_hint_points_to_xtool_installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo_web.go import iosHint
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: None)
+    hint = iosHint("linux")
+    assert "xtool" in hint
+    assert "github.com/xtool-org/xtool" in hint
+
+
+def test_ios_hint_uses_an_installed_xtool(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo_web.go import iosHint
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: "/usr/local/bin/xtool")
+    hint = iosHint("linux")
+    assert "xtool dev" in hint
+    assert "xtool auth login" in hint
+
+
+def test_ios_hint_on_macos_points_to_xcode() -> None:
+    from ruo_web.go import iosHint
+
+    assert "Xcode" in iosHint("darwin")
+
+
+def test_ios_hint_on_windows_points_to_a_mac() -> None:
+    from ruo_web.go import iosHint
+
+    hint = iosHint("win32").lower()
+    assert "mac" in hint
+    assert "web" in hint
+
+
+def test_android_hint_points_to_platform_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ruo_web.go import androidHint
+
+    monkeypatch.setattr("ruo_web.go.shutil.which", lambda name: None)
+    assert "adb" in androidHint("win32")
