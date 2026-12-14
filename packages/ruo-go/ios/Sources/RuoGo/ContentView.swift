@@ -33,6 +33,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            migratePairingAddresses()
             if let launchAddress {
                 open(launchAddress)
             }
@@ -51,18 +52,46 @@ struct ContentView: View {
     }
 
     private var recent: [RecentProject] {
-        guard let data = recentData.data(using: .utf8) else { return [] }
-        let projects = (try? JSONDecoder().decode([RecentProject].self, from: data)) ?? []
         // Stale entries from an older build would be dead rows.
-        return projects.filter { ruoWebURL(from: $0.address) != nil }
+        decodedRecent().filter { ruoWebURL(from: $0.address) != nil }
+    }
+
+    private func decodedRecent() -> [RecentProject] {
+        guard let data = recentData.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([RecentProject].self, from: data)) ?? []
     }
 
     private func open(_ address: String) {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = ruoWebURL(from: text) else { return }
-        self.address = text
+        // The pairing token is one-time: this load redeems it, but keeping it
+        // would make the entry fail with a 401 on reopen.
+        let durable = withoutToken(text)
+        self.address = durable
         target = url
-        remember(text)
+        remember(durable)
+    }
+
+    /// Older builds stored the one-time pairing URL in the address and the
+    /// recent list; strip the spent token so those entries work again.
+    private func migratePairingAddresses() {
+        address = withoutToken(address)
+        let projects = decodedRecent()
+        var seen = Set<String>()
+        let cleaned = projects
+            .map { RecentProject(address: withoutToken($0.address), openedAt: $0.openedAt) }
+            .filter { seen.insert($0.address).inserted }
+        if cleaned.map(\.address) != projects.map(\.address) {
+            save(Array(cleaned.prefix(8)))
+        }
+    }
+
+    /// *text* without its one-time pairing token: the durable address.
+    private func withoutToken(_ text: String) -> String {
+        guard var components = URLComponents(string: text) else { return text }
+        let items = components.queryItems?.filter { $0.name != "token" }
+        components.queryItems = (items?.isEmpty ?? true) ? nil : items
+        return components.string ?? text
     }
 
     private func remember(_ address: String) {
