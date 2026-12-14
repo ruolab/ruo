@@ -172,3 +172,38 @@ def test_empty_colors_are_ignored() -> None:
     node = backend.createInstance("View", {"style": Style(backgroundColor="", color="")})
     # Toga's defaults, not the empty strings that used to crash the mount.
     assert node.style.background_color is None
+
+
+def test_removed_styles_return_to_the_defaults() -> None:
+    backend = TogaBackend()
+    styled = Style(backgroundColor="#112233", gap=4, margin=8, flexGrow=1, alignItems="center")
+    node = backend.createInstance("View", {"style": styled})
+    assert node.style.margin_top == 8
+
+    # The class went away (state change, navigation, hot reload): no residue.
+    backend.updateInstance(node, {"style": Style()}, {"style": styled})
+    assert node.style.background_color is None
+    assert node.style.margin_top == 0
+    assert node.style.gap == 0
+    assert node.style.flex == 0
+    assert node.style.align_items is None
+    assert node.style.direction == "column"
+
+
+def test_text_style_resets_and_maps_logical_alignment() -> None:
+    backend = TogaBackend()
+    styled = Style(color="#ff0000", fontSize=20, textAlign="start")
+    node = backend.createInstance("Text", {"style": styled})
+    label = node.children[0]
+    assert label.style.text_align == "left"
+    assert label.style.font_size == 20
+
+    backend.updateInstance(node, {"style": Style(textAlign="end")}, {"style": styled})
+    assert label.style.text_align == "right"
+    assert label.style.color is None
+
+
+def test_invalid_values_reset_instead_of_crashing() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("Text", {"style": Style(fontFamily="")})
+    assert node.children[0].style.font_family == ["system"]

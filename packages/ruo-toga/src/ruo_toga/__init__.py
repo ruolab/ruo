@@ -39,6 +39,15 @@ _JUSTIFY = {
     "flex-end": "end",
     "end": "end",
 }
+# Pack only knows physical alignments: logical ones map left-to-right.
+_TEXT_ALIGN = {
+    "left": "left",
+    "start": "left",
+    "center": "center",
+    "right": "right",
+    "end": "right",
+    "justify": "justify",
+}
 _EDGES = ("Top", "Right", "Bottom", "Left")
 
 
@@ -197,116 +206,80 @@ class TogaBackend:
             child.parent = textBox.box
 
     def _applyStyle(self, widget: Any, style: Style) -> None:
+        """Map *style* onto the widget's Pack.
+
+        Every managed property is written on each update: one the style no
+        longer sets goes back to Toga's default, so a class removed by a
+        state change, a navigation or a hot reload does not linger.
+        """
         pack = getattr(widget, "style", None)
         if not isinstance(pack, Pack):
             return
-        color = self._color(style.backgroundColor)
-        if color is not None:
-            pack.background_color = color
+        _setPack(pack, "background_color", self._color(style.backgroundColor))
         direction = _DIRECTIONS.get(style.flexDirection or "")
-        if direction is not None:
-            pack.direction = direction
-        elif isinstance(widget, toga.Box):
-            pack.direction = "column"
-        align_raw = (style.alignItems or "stretch").strip().lower()
-        align = {
-            "stretch": None,  # Toga/Pack default
-            "start": "start",
-            "flex-start": "start",
-            "center": "center",
-            "end": "end",
-            "flex-end": "end",
-        }.get(align_raw)
-        if align is not None:
-            pack.align_items = align
-        justify_raw = (style.justifyContent or "flex-start").strip().lower()
-        justify = {
-            "start": "start",
-            "flex-start": "start",
-            "center": "center",
-            "end": "end",
-            "flex-end": "end",
-            "space-between": None,
-            "space-around": None,
-            "space-evenly": None,
-        }.get(justify_raw)
-        if justify is not None:
-            pack.justify_content = justify
+        if direction is None and isinstance(widget, toga.Box):
+            direction = "column"
+        _setPack(pack, "direction", direction)
+        _setPack(pack, "align_items", _ALIGNMENTS.get((style.alignItems or "").strip().lower()))
+        _setPack(
+            pack, "justify_content", _JUSTIFY.get((style.justifyContent or "").strip().lower())
+        )
         gap = self._px(style.gap)
-        if gap is not None and hasattr(pack, "gap"):
-            pack.gap = int(gap)
+        if hasattr(pack, "gap"):
+            _setPack(pack, "gap", int(gap) if gap is not None else None)
         width = self._px(style.width)
-        if width is not None:
-            pack.width = int(width)
+        _setPack(pack, "width", int(width) if width is not None else None)
         height = self._px(style.height)
-        if height is not None:
-            pack.height = int(height)
+        _setPack(pack, "height", int(height) if height is not None else None)
         flex = style.flexGrow
         if style.flex is not None:
             if isinstance(style.flex, (int, float)):
                 flex = float(style.flex)
             elif isinstance(style.flex, str) and style.flex.strip().lower() == "auto":
                 flex = 1.0
-        if flex is not None:
-            pack.flex = float(flex)
+        _setPack(pack, "flex", float(flex) if flex is not None else None)
         for edge in _EDGES:
-            margin = self._px(getattr(style, f"margin{edge}"))
-            if margin is None:
-                if edge in ("Left", "Right"):
-                    margin = self._px(style.marginHorizontal)
-                else:
-                    margin = self._px(style.marginVertical)
-            if margin is None:
-                margin = self._px(style.margin)
-            if margin is not None:
-                setattr(pack, f"margin_{edge.lower()}", int(margin))
-            padding = self._px(getattr(style, f"padding{edge}"))
-            if padding is None:
-                if edge in ("Left", "Right"):
-                    padding = self._px(style.paddingHorizontal)
-                else:
-                    padding = self._px(style.paddingVertical)
-            if padding is None:
-                padding = self._px(style.padding)
-            if padding is not None:
-                with contextlib.suppress(Exception):
-                    setattr(pack, f"padding_{edge.lower()}", int(padding))
-        pack.display = "none" if style.display == "none" else "pack"
+            axis = "Horizontal" if edge in ("Left", "Right") else "Vertical"
+            for prop in ("margin", "padding"):
+                value = self._px(getattr(style, f"{prop}{edge}"))
+                if value is None:
+                    value = self._px(getattr(style, f"{prop}{axis}"))
+                if value is None:
+                    value = self._px(getattr(style, prop))
+                _setPack(pack, f"{prop}_{edge.lower()}", int(value) if value is not None else None)
+        _setPack(pack, "display", "none" if style.display == "none" else "pack")
         self._applyNativeLayer(widget, style)
         self._applyCss(widget, style)
 
     def _applyNativeLayer(self, widget: Any, style: Style) -> None:
         """What Toga's Pack cannot express, set on the UIKit view itself.
 
-        Rounded corners and opacity today; borders, shadows and padding need
-        more mapping (see the README). No-op on GTK, which has its own CSS.
+        Rounded corners and opacity today (reset when unset); borders,
+        shadows and padding need more mapping (see the README). No-op on
+        GTK, which has its own CSS.
         """
         native = getattr(getattr(widget, "_impl", None), "native", None)
         layer = getattr(native, "layer", None)
-        if layer is None:
+        if native is None or layer is None:
             return
         radius = self._px(style.borderRadius)
-        if radius is not None:
-            with contextlib.suppress(Exception):
-                layer.cornerRadius = float(radius)
-        if style.opacity is not None:
-            with contextlib.suppress(Exception):
-                native.alpha = float(style.opacity)
+        with contextlib.suppress(Exception):
+            layer.cornerRadius = float(radius) if radius is not None else 0.0
+        opacity = style.opacity
+        alpha = 1.0
+        if isinstance(opacity, (int, float)) and not isinstance(opacity, bool):
+            alpha = max(0.0, min(float(opacity), 1.0))
+        with contextlib.suppress(Exception):
+            native.alpha = alpha
 
     def _applyTextStyle(self, label: toga.Label, style: Style) -> None:
         pack = label.style
-        color = self._color(style.color)
-        if color is not None:
-            pack.color = color
-        if style.fontSize is not None:
-            pack.font_size = int(style.fontSize)
-        weight = _fontWeight(style.fontWeight)
-        if weight is not None:
-            pack.font_weight = weight
-        if style.fontFamily is not None:
-            pack.font_family = style.fontFamily
-        if style.textAlign is not None:
-            pack.text_align = style.textAlign
+        _setPack(pack, "color", self._color(style.color))
+        _setPack(pack, "font_size", int(style.fontSize) if style.fontSize is not None else None)
+        _setPack(pack, "font_weight", _fontWeight(style.fontWeight))
+        _setPack(pack, "font_family", (style.fontFamily or "").strip() or None)
+        align = (style.textAlign or "").strip().lower()
+        _setPack(pack, "text_align", _TEXT_ALIGN.get(align))
         native = getattr(getattr(label, "_impl", None), "native", None)
         if native is not None and hasattr(native, "set_selectable"):
             with contextlib.suppress(Exception):
@@ -494,6 +467,22 @@ class TogaBackend:
                 return True
 
             self._gestures[key] = native.connect("button-press-event", _gtk3_press)
+
+
+def _setPack(pack: Pack, name: str, value: Any) -> None:
+    """Set a Pack property, or restore Toga's default when *value* is None.
+
+    A value Toga rejects resets the property too: one bad class never
+    aborts the whole render.
+    """
+    if value is not None:
+        try:
+            setattr(pack, name, value)
+            return
+        except (ValueError, TypeError, AttributeError):
+            pass
+    with contextlib.suppress(AttributeError, KeyError, ValueError):
+        delattr(pack, name)
 
 
 def _fontWeight(value: int | str | None) -> str | None:
