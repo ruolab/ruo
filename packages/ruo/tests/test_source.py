@@ -121,3 +121,12 @@ def test_canvas_image_source_protocols_are_not_rewritten() -> None:
     for url in ("https://example.com/a", "http://example.com/a", "data:image/png;base64,x"):
         svg = renderCanvasSvg([{"kind": "image", "href": url, "width": 1, "height": 1}])
         assert url in svg or url.replace("&", "&amp;") in svg
+
+
+def test_windows_drive_paths_have_no_scheme() -> None:
+    from ruo.source import sourceScheme
+
+    assert sourceScheme("D:\\a\\image.png") == ""
+    assert sourceScheme("C:/a/image.png") == ""
+    assert sourceScheme("data:text/plain,hi") == "data"
+    assert sourceScheme("https://x.test/a.png") == "https"
