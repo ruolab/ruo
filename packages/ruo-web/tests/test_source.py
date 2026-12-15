@@ -51,3 +51,27 @@ def test_native_log_appends_to_the_project(tmp_path: Path) -> None:
 
     assert log == tmp_path / ".ruo" / "native.log"
     assert log.read_text() == "first\nsecond\n"
+
+
+def test_reload_key_changes_the_served_source_tag(tmp_path: Path) -> None:
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    (tmp_path / "main.py").write_text("x = 1")
+    webApp = server.WebApp(lambda: None)  # type: ignore[arg-type,return-value]
+    webApp.sourceRoot = tmp_path
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._makeHandler(webApp, None))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/source.zip"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            first = response.headers["ETag"]
+        webApp.reloads += 1  # what the r key does
+        with urllib.request.urlopen(url, timeout=5) as response:
+            assert response.headers["ETag"] != first
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)

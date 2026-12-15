@@ -101,6 +101,8 @@ class WebApp:
         self.public: Path | None = None
         # The project tree Ruo Go's native runtime syncs (/source.zip).
         self.sourceRoot: Path | None = None
+        # Bumped by the r key: Ruo Go sees a new source tag and reloads too.
+        self.reloads = 0
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
         self.lock = threading.Lock()
         # Renders happen from HTTP handlers and the reload thread: serialize
@@ -903,6 +905,8 @@ def _makeHandler(
                 # needs the sources, not the rendered DOM.
                 root = webApp.sourceRoot
                 tag = _sourceTag(root) if root is not None else None
+                if tag is not None and webApp.reloads:
+                    tag = f"{tag}-{webApp.reloads}"
                 if root is None or tag is None:
                     self.send_error(404)
                     return
@@ -1306,6 +1310,7 @@ def _installCommands(
                 openTarget(target, devices, int(key) - 1)
                 return
         if key == "r":
+            webApp.reloads += 1
             started = time.perf_counter()
             if webApp.rebuild():
                 elapsed = (time.perf_counter() - started) * 1000
