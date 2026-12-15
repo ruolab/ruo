@@ -1,0 +1,133 @@
+--- a/meson.build
++++ b/meson.build
+@@ -468,7 +468,7 @@
+ endif
+ 
+ if host_machine.system() == 'darwin' and not get_option('quartz').disabled()
+-  quartz_deps = dependency('appleframeworks', modules : ['CoreFoundation', 'ApplicationServices'], required: get_option('quartz'))
++  quartz_deps = dependency('appleframeworks', modules : host_machine.subsystem() == 'ios' ? ['CoreFoundation', 'CoreGraphics', 'CoreText'] : ['CoreFoundation', 'ApplicationServices'], required: get_option('quartz'))
+ 
+   if quartz_deps.found()
+     deps += [quartz_deps]
+@@ -488,7 +488,7 @@
+         'deps': quartz_deps,
+       }]
+     compiler = meson.get_compiler('c')
+-    if compiler.has_function('CTFontDrawGlyphs', prefix: '#include <ApplicationServices/ApplicationServices.h>',
++    if compiler.has_function('CTFontDrawGlyphs', prefix: '#include <CoreText/CoreText.h>',
+                              dependencies: quartz_deps)
+       built_features += [
+            {
+--- a/src/cairo-quartz-font.c
++++ b/src/cairo-quartz-font.c
+@@ -65,7 +65,9 @@
+ 
+ /* These are private functions */
+ static bool (*CGContextGetAllowsFontSmoothingPtr) (CGContextRef) = NULL;
++#if !TARGET_OS_IPHONE
+ static ATSFontRef (*FMGetATSFontRefFromFontPtr) (FMFont iFont) = NULL;
++#endif
+ 
+ static cairo_bool_t _cairo_quartz_font_symbol_lookup_done = FALSE;
+ /* Cairo's transformations assume a unit-scaled font. */
+@@ -92,7 +94,9 @@
+     CGContextGetAllowsFontSmoothingPtr =
+ 	dlsym (RTLD_DEFAULT, "CGContextGetAllowsFontSmoothing");
+ 
++#if !TARGET_OS_IPHONE
+     FMGetATSFontRefFromFontPtr = dlsym(RTLD_DEFAULT, "FMGetATSFontRefFromFont");
++#endif
+ 
+     _cairo_quartz_font_symbol_lookup_done = TRUE;
+ }
+@@ -820,6 +824,7 @@
+  *
+  * Since: 1.6
+  **/
++#if !TARGET_OS_IPHONE
+ cairo_font_face_t *
+ cairo_quartz_font_face_create_for_atsu_font_id (ATSUFontID font_id)
+ {
+@@ -849,3 +854,4 @@
+ {
+     return cairo_quartz_font_face_create_for_atsu_font_id (font_id);
+ }
++#endif
+--- a/src/cairo-quartz.h
++++ b/src/cairo-quartz.h
+@@ -40,7 +40,13 @@
+ 
+ #if CAIRO_HAS_QUARTZ_SURFACE
+ 
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include <CoreGraphics/CoreGraphics.h>
++#include <CoreText/CoreText.h>
++#else
+ #include <ApplicationServices/ApplicationServices.h>
++#endif
+ 
+ CAIRO_BEGIN_DECLS
+ 
+@@ -66,8 +72,10 @@
+ cairo_public cairo_font_face_t *
+ cairo_quartz_font_face_create_for_cgfont (CGFontRef font);
+ 
++#if !TARGET_OS_IPHONE
+ cairo_public cairo_font_face_t *
+ cairo_quartz_font_face_create_for_atsu_font_id (ATSUFontID font_id);
++#endif
+ 
+ #endif /* CAIRO_HAS_QUARTZ_FONT */
+ 
+--- a/src/cairo-quartz-image.h
++++ b/src/cairo-quartz-image.h
+@@ -40,7 +40,12 @@
+ 
+ #if CAIRO_HAS_QUARTZ_IMAGE_SURFACE
+ 
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include <CoreGraphics/CoreGraphics.h>
++#else
+ #include <Carbon/Carbon.h>
++#endif
+ 
+ CAIRO_BEGIN_DECLS
+ 
+--- a/src/cairo-quartz-image-surface.c
++++ b/src/cairo-quartz-image-surface.c
+@@ -307,7 +307,11 @@
+ 	colorspace = _cairo_quartz_create_color_space (context);
+     }
+     else {
++#if TARGET_OS_IPHONE
++	colorspace = CGColorSpaceCreateDeviceRGB ();
++#else
+ 	colorspace = CGDisplayCopyColorSpace (CGMainDisplayID ());
++#endif
+     }
+ 
+     bitinfo |= format == CAIRO_FORMAT_ARGB32 ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst;
+--- a/src/cairo-quartz-surface.c
++++ b/src/cairo-quartz-surface.c
+@@ -50,6 +50,9 @@
+ #include "cairo-recording-surface-private.h"
+ 
+ #include <dlfcn.h>
++#if TARGET_OS_IPHONE
++#include <ImageIO/ImageIO.h>
++#endif
+ 
+ #ifndef RTLD_DEFAULT
+ #define RTLD_DEFAULT ((void *) 0)
+@@ -201,7 +204,9 @@
+             return color_space;
+     }
+     if (!color_space)
++#if !TARGET_OS_IPHONE
+         color_space =  CGDisplayCopyColorSpace (CGMainDisplayID ());
++#endif
+ 
+     if (!color_space)
+         color_space = CGColorSpaceCreateDeviceRGB ();
