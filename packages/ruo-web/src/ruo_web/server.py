@@ -329,6 +329,9 @@ _HTML = """<!doctype html>
 <title>Ruo</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg">
+<!-- Layer order first: the engine defaults lose to Tailwind's utilities
+     (flex-row, ...), whatever order the stylesheets load in. -->
+<style>@layer ruo-base, theme, base, components, utilities;</style>
 <link rel="stylesheet" href="/app.css">
 <style>
   /* @font-face */

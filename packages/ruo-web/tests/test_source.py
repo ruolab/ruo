@@ -98,3 +98,9 @@ def test_post_refuses_an_oversized_body(tmp_path: Path) -> None:
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def test_layer_order_lets_utilities_beat_the_engine_defaults() -> None:
+    html = server._HTML
+    order = html.index("@layer ruo-base, theme, base, components, utilities;")
+    assert order < html.index('href="/app.css"')
