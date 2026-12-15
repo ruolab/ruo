@@ -1279,7 +1279,7 @@ def _renderSuspenseChildren(instance: ComponentInstance, output: Any, root: Root
         instance.mounted,
         elements,
         root,
-        matchParent=instance.matchNode,
+        matchParent=_componentMatchParent(instance),
     )
     _syncSuspenseDisplay(instance, root)
 
@@ -3037,6 +3037,18 @@ def _componentId(componentType: Any) -> str:
     return f"{module}.{name}"
 
 
+def _componentMatchParent(instance: ComponentInstance) -> MatchNode | None:
+    """Where a component's output sits for CSS matching.
+
+    Components are transparent to selectors, like in the DOM: their host
+    output matches against the component's own parent, so ``:root``, its
+    custom properties and ``a > b`` work through any number of components,
+    providers and layouts.
+    """
+    node = instance.matchNode
+    return node.parent if node is not None else None
+
+
 def _codeChanged(old: Any, new: Any) -> bool:
     """Whether a reloaded component's code differs from the mounted one.
 
@@ -3438,7 +3450,7 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
                         instance.mounted,
                         normalizeChildren(fallback),
                         instance.root,
-                        matchParent=instance.matchNode,
+                        matchParent=_componentMatchParent(instance),
                     )
             _resolveComponent(instance, output)
             return
@@ -3449,7 +3461,7 @@ def _applyComponentOutput(instance: ComponentInstance, output: Any) -> None:
             instance.mounted,
             children,
             instance.root,
-            matchParent=instance.matchNode,
+            matchParent=_componentMatchParent(instance),
         )
     finally:
         _currentOwner = previousOwner
