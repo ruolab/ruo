@@ -75,3 +75,26 @@ def test_reload_key_changes_the_served_source_tag(tmp_path: Path) -> None:
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def test_post_refuses_an_oversized_body(tmp_path: Path) -> None:
+    import http.client
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    webApp = server.WebApp(lambda: None)  # type: ignore[arg-type,return-value]
+    webApp.sourceRoot = tmp_path
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._makeHandler(webApp, None))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+        connection.putrequest("POST", "/native-log")
+        connection.putheader("Content-Length", str(server._POST_LIMIT + 1))
+        connection.endheaders()
+        assert connection.getresponse().status == 413
+        connection.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)

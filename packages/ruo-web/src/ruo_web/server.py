@@ -975,7 +975,14 @@ def _makeHandler(
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            # Any device on the network can post: bound what is read.
+            if not 0 <= length <= _POST_LIMIT:
+                self._json({"error": "invalid length"}, 413)
+                return
             raw = self.rfile.read(length) or b"{}"
             if path == "/native-log":
                 # Ruo Go posts its native runtime errors here: the phone has
@@ -1177,6 +1184,9 @@ def _sourceFiles(root: Path) -> Iterator[Path]:
             path = Path(directory) / name
             if path.is_file():
                 yield path
+
+
+_POST_LIMIT = 1_000_000
 
 
 def _sourceTag(root: Path) -> str | None:
