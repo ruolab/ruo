@@ -1619,8 +1619,11 @@ class Root:
             rootOverflowY = "auto"
         # The root scrolls only when the app's root element allows it:
         # overflow: hidden keeps the body strictly contained.
+        # A definite viewport height, like the web shell's html/body
+        # { height: 100% }: the root element's height: 100% fills the screen.
         rootStyle = Style(
             width=self.size.width,
+            height=self.size.height or None,
             minWidth="100dvw",
             minHeight="100dvh",
             overflowX=rootOverflowX,

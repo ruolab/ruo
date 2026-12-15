@@ -54,3 +54,15 @@ def test_child_combinator_crosses_a_component() -> None:
     title = app.children[0].children[0]
     assert title.props["style"].color == "red"
 
+
+def test_root_element_height_percent_fills_the_viewport() -> None:
+    from ruo import Style
+
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(390, 844))
+    root.render(View(style=Style(height="100%"), children=[View(style=Style(height=10))]))
+    assert container.children[0].frame.height == 844
+    # Taller content still scrolls.
+    root.render(View(children=[View(style=Style(height=2000))]))
+    assert root.contentSize.height == 2000
