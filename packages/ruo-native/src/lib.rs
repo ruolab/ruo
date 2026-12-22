@@ -139,15 +139,30 @@ enum FlexSpec {
 
 struct St {
     display_none: bool,
+    block: bool,
+    grid: bool,
+    grid_template: Option<String>,
+    column_count: Option<i64>,
+    column_width: Len,
+    vertical: bool,
+    vertical_reverse: bool,
+    out_of_flow: Option<String>,
+    sticky: bool,
+    inset: Len,
     dir: Dir,
     justify: Option<String>,
     align_items: Option<String>,
     align_self: Option<String>,
+    align_content: Option<String>,
+    float_side: Option<String>,
+    clear: Option<String>,
+    direction: Option<String>,
     flex: FlexSpec,
     grow: Option<f64>,
     shrink: Option<f64>,
     basis: Len,
     order: i64,
+    wrap: Option<String>,
     gap: Len,
     row_gap: Len,
     column_gap: Len,
@@ -155,6 +170,10 @@ struct St {
     margin: EdgeSpec,
     border_width: Len,
     border: [Len; 4],
+    left: Len,
+    right: Len,
+    top: Len,
+    bottom: Len,
     width: Len,
     height: Len,
     min_width: Len,
@@ -206,28 +225,17 @@ struct Context<'py> {
 
 /// Style fields the Python engine reads but this port does not implement.
 const UNSUPPORTED_FIELDS: &[&str] = &[
-    "alignContent",
     "anchorName",
-    "bottom",
-    "clear",
-    "columnCount",
-    "columnWidth",
-    "direction",
-    "float",
     "gridAutoFlow",
     "gridColumn",
     "gridRow",
-    "gridTemplateColumns",
     "gridTemplateRows",
     "justifyItems",
     "justifySelf",
-    "left",
     "placeContent",
     "placeItems",
     "positionTryOrder",
     "positionTryStyles",
-    "right",
-    "top",
     "verticalAlign",
 ];
 
@@ -329,6 +337,10 @@ fn length(ctx: &Context<'_>, value: &Bound<'_, PyAny>) -> Load<Len> {
         if let Some(rest) = lower.strip_suffix("em") {
             return Ok(Len::Px(parse(rest)? * 16.0));
         }
+        if let Some(rest) = lower.strip_suffix('%') {
+            // A percentage as a string, like the Python engine's Percent.
+            return Ok(Len::Pct(parse(rest)?));
+        }
         return Err(miss("length:other-unit"));
     }
     Err(miss("length:type"))
@@ -367,30 +379,48 @@ fn parse_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<St> {
         }
     }
     let display = optional_string(&field(style, "display")?)?;
+    let mut is_grid = false;
     let display_none = match display.as_deref() {
         None | Some("flex") => false,
         Some("none") => true,
-        Some("grid" | "inline-grid") => return Err(miss("display:grid")),
-        Some("block" | "inline-block" | "inline") => return Err(miss("display:block")),
+        Some("grid" | "inline-grid") => {
+            is_grid = true;
+            false
+        }
+        Some("block") => false,
+        Some("inline-block" | "inline") => return Err(miss("display:inline")),
         Some("contents") => return Err(miss("display:contents")),
         _ => return Err(miss("display:other")),
     };
-    match optional_string(&field(style, "position")?)?.as_deref() {
-        None | Some("static") | Some("relative") => {}
-        Some("absolute") => return Err(miss("position:absolute")),
-        Some("fixed") => return Err(miss("position:fixed")),
-        Some("sticky") => return Err(miss("position:sticky")),
+    let position = optional_string(&field(style, "position")?)?;
+    let out_of_flow = match position.as_deref() {
+        None | Some("static") | Some("relative") | Some("sticky") => None,
+        Some("absolute") => Some("absolute".to_string()),
+        Some("fixed") => Some("fixed".to_string()),
         _ => return Err(miss("position:other")),
-    }
-    match optional_string(&field(style, "flexWrap")?)?.as_deref() {
+    };
+    let sticky = position.as_deref() == Some("sticky");
+    let wrap = optional_string(&field(style, "flexWrap")?)?;
+    match wrap.as_deref() {
         None | Some("nowrap") => {}
+        Some("wrap") | Some("wrap-reverse") => {}
         _ => return Err(miss("flexWrap")),
     }
-    match optional_string(&field(style, "writingMode")?)?.as_deref() {
-        None => {}
-        Some(mode) if mode.trim().eq_ignore_ascii_case("horizontal-tb") => {}
+    let writing_mode = optional_string(&field(style, "writingMode")?)?;
+    let vertical = match writing_mode.as_deref().map(str::trim) {
+        None | Some("") | Some("horizontal-tb") => false,
+        Some(mode)
+            if mode.starts_with("vertical")
+                || mode.starts_with("sideways") =>
+        {
+            true
+        }
         _ => return Err(miss("writingMode")),
-    }
+    };
+    let vertical_reverse = vertical
+        && writing_mode
+            .as_deref()
+            .is_some_and(|mode| mode.trim().ends_with("rl"));
     let dir = match optional_string(&field(style, "flexDirection")?)?.as_deref() {
         None | Some("column") => Dir::Column,
         Some("column-reverse") => Dir::ColumnReverse,
@@ -439,15 +469,59 @@ fn parse_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<St> {
     let box_sizing = optional_string(&field(style, "boxSizing")?)?;
     Ok(St {
         display_none,
+        block: display.as_deref() == Some("block"),
+        grid: is_grid,
+        vertical,
+        vertical_reverse,
+        out_of_flow,
+        sticky,
+        inset: length(ctx, &field(style, "inset")?)?,
+        column_count: match field(style, "columnCount")? {
+            value if value.is_none() => None,
+            value => Some(value.extract::<i64>().map_err(|_| Unsupported)?),
+        },
+        column_width: length(ctx, &field(style, "columnWidth")?)?,
+        grid_template: {
+            let template = optional_string(&field(style, "gridTemplateColumns")?)?;
+            if is_grid {
+                // repeat(), minmax(), auto... are not ported: fall back now,
+                // never lay out a grid with the wrong tracks.
+                if let Some(value) = template.as_deref()
+                    && grid_tracks(value, 100.0, 0.0).is_err()
+                {
+                    return Err(miss("gridTemplate"));
+                }
+            }
+            template
+        },
         dir,
         justify: optional_string(&field(style, "justifyContent")?)?,
         align_items: optional_string(&field(style, "alignItems")?)?,
         align_self: optional_string(&field(style, "alignSelf")?)?,
+        align_content: optional_string(&field(style, "alignContent")?)?,
+        float_side: match optional_string(&field(style, "float")?)?.as_deref() {
+            None | Some("none") => None,
+            Some("left") => Some("left".to_string()),
+            Some("right") => Some("right".to_string()),
+            _ => return Err(miss("float")),
+        },
+        clear: match optional_string(&field(style, "clear")?)?.as_deref() {
+            None | Some("none") => None,
+            Some("left") => Some("left".to_string()),
+            Some("right") => Some("right".to_string()),
+            Some("both") => Some("both".to_string()),
+            _ => return Err(miss("clear")),
+        },
+        direction: optional_string(&field(style, "direction")?)?,
         flex,
         grow: opt_number("flexGrow")?,
         shrink: opt_number("flexShrink")?,
         basis,
         order,
+        wrap: match wrap.as_deref() {
+            Some("wrap") | Some("wrap-reverse") => wrap,
+            _ => None,
+        },
         gap: length(ctx, &field(style, "gap")?)?,
         row_gap: length(ctx, &field(style, "rowGap")?)?,
         column_gap: length(ctx, &field(style, "columnGap")?)?,
@@ -460,6 +534,10 @@ fn parse_style(ctx: &Context<'_>, style: &Bound<'_, PyAny>) -> Load<St> {
             length(ctx, &field(style, "borderBottomWidth")?)?,
             length(ctx, &field(style, "borderLeftWidth")?)?,
         ],
+        left: length(ctx, &field(style, "left")?)?,
+        right: length(ctx, &field(style, "right")?)?,
+        top: length(ctx, &field(style, "top")?)?,
+        bottom: length(ctx, &field(style, "bottom")?)?,
         width: length(ctx, &field(style, "width")?)?,
         height: match length(ctx, &field(style, "height")?)? {
             Len::MinContent | Len::MaxContent | Len::FitContent => {
@@ -550,6 +628,7 @@ struct Engine<'py> {
     viewport: (f64, f64),
     intrinsic: HashMap<(usize, u64), f64>,
     min_content: HashMap<(usize, u64), f64>,
+    min_content_height_cache: HashMap<(usize, u64), f64>,
 }
 
 impl<'py> Engine<'py> {
@@ -626,6 +705,24 @@ impl<'py> Engine<'py> {
         let mut children = Vec::with_capacity(children_value.len());
         for child in &children_value {
             children.push(self.load(child, styles)?);
+        }
+        if self.nodes[index].style.block {
+            for &child in &children {
+                let child_node = &self.nodes[child];
+                // Inline flow (text, Text nodes) is not ported: keep the
+                // Python engine for those block containers.
+                if child_node.text.is_some() {
+                    return Err(miss("display:block:text"));
+                }
+                if child_node
+                    .object
+                    .getattr("kind")
+                    .and_then(|kind| kind.extract::<String>())
+                    .is_ok_and(|kind| kind == "Text")
+                {
+                    return Err(miss("display:block:text"));
+                }
+            }
         }
         self.nodes[index].children = children;
         Ok(index)
@@ -940,6 +1037,44 @@ impl<'py> Engine<'py> {
         })
     }
 
+    /// The shortest a box can be without overflowing its content.
+    fn min_content_height(&mut self, node: usize, available: f64) -> PyResult<f64> {
+        let key = (node, available.to_bits());
+        if let Some(found) = self.min_content_height_cache.get(&key) {
+            return Ok(*found);
+        }
+        let value = self.compute_min_content_height(node, available)?;
+        self.min_content_height_cache.insert(key, value);
+        Ok(value)
+    }
+
+    fn compute_min_content_height(&mut self, node: usize, available: f64) -> PyResult<f64> {
+        if self.is_text_leaf(node) {
+            return Ok(self.measure(node, None)?.1);
+        }
+        let mut heights: Vec<f64> = Vec::new();
+        for child in self.nodes[node].children.clone() {
+            let cs = self.nodes[child].style.clone();
+            if cs.display_none {
+                continue;
+            }
+            let explicit = self.len(cs.height, available);
+            let minimum = self.min_content_height(child, available)?;
+            let m = self.edges(&cs.margin, available);
+            let used = match explicit {
+                None => minimum,
+                Some(e) => e.min(minimum),
+            };
+            heights.push(used + m[0] + m[2]);
+        }
+        let style = self.nodes[node].style.clone();
+        Ok(if matches!(style.dir, Dir::Column | Dir::ColumnReverse) {
+            heights.iter().sum()
+        } else {
+            heights.iter().cloned().fold(0.0f64, f64::max)
+        })
+    }
+
     fn align_name(value: Option<&str>) -> String {
         let Some(value) = value else {
             return "stretch".to_string();
@@ -1002,6 +1137,32 @@ impl<'py> Engine<'py> {
         self.nodes[node].origin = (x, y);
         self.nodes[node].constraints = Some(constraints);
         let size = self.compute_box(node, x, y, forced_w, forced_h, avail_w, avail_h, stretch)?;
+        // CSS relative offset: shifts the box visually without moving its
+        // siblings (the Python engine's _applyRelativeOffset). Out-of-flow and
+        // sticky boxes resolve their insets elsewhere.
+        let style = self.nodes[node].style.clone();
+        let in_flow = style.out_of_flow.is_none() && !style.sticky;
+        let dx = if !in_flow {
+            0.0
+        } else if let Some(value) = self.len(style.left, avail_w) {
+            value
+        } else if let Some(value) = self.len(style.right, avail_w) {
+            -value
+        } else {
+            0.0
+        };
+        let dy = if !in_flow {
+            0.0
+        } else if let Some(value) = self.len(style.top, avail_h) {
+            value
+        } else if let Some(value) = self.len(style.bottom, avail_h) {
+            -value
+        } else {
+            0.0
+        };
+        if dx != 0.0 || dy != 0.0 {
+            self.translate(node, dx, dy, false);
+        }
         self.nodes[node].last_size = Some(size);
         Ok(size)
     }
@@ -1102,7 +1263,15 @@ impl<'py> Engine<'py> {
             height = Some(self.clamp(h, &style, avail_h, false));
         }
         let content_w = (width.map_or(avail_w, |w| w - extra_w)).max(0.0);
-        let content_h = height.map(|h| (h - extra_h).max(0.0));
+        let mut content_h = height.map(|h| (h - extra_h).max(0.0));
+        if content_h.is_none()
+            && let Some(minimum) = self.len(style.min_height, avail_h)
+        {
+            // An auto height bounded by min-height is definite for the
+            // children: the browser lets flex items grow and stretch into it
+            // (the root's min-height: 100dvh is the common case).
+            content_h = Some((minimum - extra_h).max(0.0));
+        }
 
         if self.is_text_leaf(node) {
             let measured = self.measure(node, Some(content_w))?;
@@ -1125,7 +1294,62 @@ impl<'py> Engine<'py> {
         let w = width.unwrap_or_else(|| self.clamp(used_w + extra_w, &style, avail_w, true));
         let h = height.unwrap_or_else(|| self.clamp(used_h + extra_h, &style, avail_h, false));
         self.nodes[node].frame = Some([x, y, w, h]);
+        self.out_of_flow(node, [x, y, w, h], border)?;
         Ok((w, h))
+    }
+
+    /// ``_Engine._outOfFlow``: position absolute/fixed children.
+    fn out_of_flow(&mut self, node: usize, frame: [f64; 4], border: [f64; 4]) -> PyResult<()> {
+        for child in self.nodes[node].children.clone() {
+            let style = self.nodes[child].style.clone();
+            let Some(kind) = style.out_of_flow.clone() else {
+                continue;
+            };
+            if style.display_none {
+                continue;
+            }
+            let (cx, cy, cw, ch) = if kind == "fixed" {
+                (0.0, 0.0, self.viewport.0, self.viewport.1)
+            } else {
+                (
+                    frame[0] + border[3],
+                    frame[1] + border[0],
+                    (frame[2] - border[3] - border[1]).max(0.0),
+                    (frame[3] - border[0] - border[2]).max(0.0),
+                )
+            };
+            let left = self.len(style.left.or(style.inset), cw);
+            let right = self.len(style.right.or(style.inset), cw);
+            let top = self.len(style.top.or(style.inset), ch);
+            let bottom = self.len(style.bottom.or(style.inset), ch);
+            let mut width = self.len(style.width, cw);
+            let mut height = self.len(style.height, ch);
+            if width.is_none()
+                && let (Some(left_v), Some(right_v)) = (left, right)
+            {
+                width = Some((cw - left_v - right_v).max(0.0));
+            }
+            if height.is_none()
+                && let (Some(top_v), Some(bottom_v)) = (top, bottom)
+            {
+                height = Some((ch - top_v - bottom_v).max(0.0));
+            }
+            let m = self.edges(&style.margin, cw);
+            let mut child_x = cx + left.unwrap_or(0.0) + m[3];
+            let mut child_y = cy + top.unwrap_or(0.0) + m[0];
+            if left.is_none()
+                && let (Some(right_v), Some(width_v)) = (right, width)
+            {
+                child_x = cx + cw - right_v - width_v - m[1];
+            }
+            if top.is_none()
+                && let (Some(bottom_v), Some(height_v)) = (bottom, height)
+            {
+                child_y = cy + ch - bottom_v - height_v - m[2];
+            }
+            self.place(child, child_x, child_y, width, height, cw, ch, false)?;
+        }
+        Ok(())
     }
 
     fn flow(
@@ -1141,7 +1365,10 @@ impl<'py> Engine<'py> {
             .children
             .iter()
             .copied()
-            .filter(|&child| !self.nodes[child].style.display_none)
+            .filter(|&child| {
+                !self.nodes[child].style.display_none
+                    && self.nodes[child].style.out_of_flow.is_none()
+            })
             .collect();
         items.sort_by_key(|&child| self.nodes[child].style.order);
         let row_gap = self
@@ -1150,16 +1377,585 @@ impl<'py> Engine<'py> {
         let col_gap = self
             .len(style.column_gap.or(style.gap), content_w)
             .unwrap_or(0.0);
-        if matches!(style.dir, Dir::Row | Dir::RowReverse) {
-            return self.row(node, &items, x, y, content_w, content_h, col_gap);
+        if style.block && (style.column_count.is_some() || style.column_width != Len::None) {
+            return self.multi_column(node, &items, x, y, content_w, content_h, col_gap);
+        }
+        if style.block
+            && items.iter().any(|&child| {
+                matches!(
+                    self.nodes[child].style.float_side.as_deref(),
+                    Some("left") | Some("right")
+                )
+            })
+        {
+            return self.column_with_floats(node, &items, x, y, content_w, content_h, row_gap);
+        }
+        if style.grid {
+            return self.grid(node, &items, x, y, content_w, content_h);
+        }
+        // In vertical writing modes the block axis is horizontal: a block
+        // container flows in a row, mirrored for right-to-left modes.
+        let reverse = style.vertical && style.vertical_reverse;
+        let dir = if style.vertical && style.block {
+            Dir::Row
+        } else {
+            style.dir
+        };
+        if matches!(dir, Dir::Row | Dir::RowReverse) {
+            if style
+                .wrap
+                .as_deref()
+                .is_some_and(|value| value.starts_with("wrap"))
+            {
+                return self.row_wrap(node, &items, x, y, content_w, content_h, col_gap, row_gap);
+            }
+            return self.row(node, &items, x, y, content_w, content_h, col_gap, reverse);
+        }
+        if style
+            .wrap
+            .as_deref()
+            .is_some_and(|value| value.starts_with("wrap"))
+            && let Some(ch) = content_h
+        {
+            return self.column_wrap(node, &items, x, y, content_w, ch, row_gap, col_gap);
         }
         self.column(node, &items, x, y, content_w, content_h, row_gap)
+    }
+
+    /// ``_Engine._multiColumn``: CSS multi-column layout, items balanced.
+    #[allow(clippy::too_many_arguments)]
+    fn multi_column(
+        &mut self,
+        node: usize,
+        items: &[usize],
+        x: f64,
+        y: f64,
+        content_w: f64,
+        content_h: Option<f64>,
+        gap: f64,
+    ) -> PyResult<(f64, f64)> {
+        let style = self.nodes[node].style.clone();
+        let mut count = style.column_count.unwrap_or(0);
+        let column_width = self.len(style.column_width, content_w);
+        if count <= 0
+            && let Some(cw) = column_width
+        {
+            count = (((content_w + gap) / (cw + gap)) as i64).max(1);
+        }
+        let count = count.max(1) as usize;
+        if count == 1 {
+            return self.column(node, items, x, y, content_w, content_h, 0.0);
+        }
+        let width = ((content_w - gap * (count - 1) as f64) / count as f64).max(0.0);
+
+        let mut heights: Vec<f64> = Vec::with_capacity(items.len());
+        for &child in items {
+            let measured = self.column(node, &[child], 0.0, 0.0, width, None, 0.0)?.1;
+            heights.push(measured);
+        }
+        let total: f64 = heights.iter().sum();
+        let target = total / count as f64;
+        let mut columns: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        let mut used = 0.0f64;
+        for (index, height) in heights.iter().enumerate() {
+            current.push(index);
+            used += height;
+            if used >= target && columns.len() < count - 1 {
+                columns.push(std::mem::take(&mut current));
+                used = 0.0;
+            }
+        }
+        if !current.is_empty() {
+            columns.push(current);
+        }
+
+        let mut tallest = 0.0f64;
+        for (column_index, indexes) in columns.iter().enumerate() {
+            let column_x = x + column_index as f64 * (width + gap);
+            let mut cursor = y;
+            for &item_index in indexes {
+                let child = items[item_index];
+                let size = self.place(
+                    child,
+                    column_x,
+                    cursor,
+                    Some(width),
+                    None,
+                    width,
+                    content_h.unwrap_or(0.0),
+                    false,
+                )?;
+                cursor += size.1;
+            }
+            tallest = tallest.max(cursor - y);
+        }
+        Ok((content_w, tallest))
+    }
+
+    /// ``_Engine._columnWithFloats``: block flow with left/right floats.
+    #[allow(clippy::too_many_arguments)]
+    fn column_with_floats(
+        &mut self,
+        _node: usize,
+        items: &[usize],
+        x: f64,
+        y: f64,
+        content_w: f64,
+        content_h: Option<f64>,
+        main_gap: f64,
+    ) -> PyResult<(f64, f64)> {
+        // (side, [x, y, width, height]) of every float placed so far.
+        let mut floats: Vec<(String, [f64; 4])> = Vec::new();
+        let mut cursor = y;
+        let mut max_right = 0.0f64;
+
+        for &child in items {
+            let style = self.nodes[child].style.clone();
+            let m = self.edges(&style.margin, content_w);
+            let side = style.float_side.clone();
+            if matches!(side.as_deref(), Some("left") | Some("right")) {
+                let side = side.unwrap_or_default();
+                let mut width = match self.resolve_box_size(style.width, child, content_w)? {
+                    Some(value) => value,
+                    None => self.intrinsic_width(child, content_w)?,
+                };
+                width = width.min(content_w - m[3] - m[1]).max(0.0);
+                let mut top = cursor;
+                let same_side_bottom = floats
+                    .iter()
+                    .filter(|(float_side, frame)| *float_side == side && frame[1] + frame[3] > top)
+                    .map(|(_, frame)| frame[1] + frame[3])
+                    .reduce(f64::max);
+                if let Some(bottom) = same_side_bottom {
+                    top = top.max(bottom);
+                }
+                let left_offset: f64 = floats
+                    .iter()
+                    .filter(|(float_side, frame)| float_side == "left" && frame[1] + frame[3] > top)
+                    .map(|(_, frame)| frame[2])
+                    .sum();
+                let right_offset: f64 = floats
+                    .iter()
+                    .filter(|(float_side, frame)| float_side == "right" && frame[1] + frame[3] > top)
+                    .map(|(_, frame)| frame[2])
+                    .sum();
+                let float_x = if side == "left" {
+                    x + left_offset + m[3]
+                } else {
+                    x + content_w - width - right_offset - m[1]
+                };
+                let size = self.place(
+                    child,
+                    float_x,
+                    top + m[0],
+                    Some(width),
+                    None,
+                    content_w,
+                    content_h.unwrap_or(0.0),
+                    false,
+                )?;
+                floats.push((side, [float_x, top + m[0], size.0, size.1 + m[2]]));
+                max_right = max_right.max(float_x + size.0 + m[1]);
+                continue;
+            }
+
+            let clear = style.clear.as_deref();
+            if matches!(clear, Some("left") | Some("both")) {
+                let bottom = floats
+                    .iter()
+                    .filter(|(float_side, _)| float_side == "left")
+                    .map(|(_, frame)| frame[1] + frame[3])
+                    .reduce(f64::max);
+                if let Some(bottom) = bottom {
+                    cursor = cursor.max(bottom);
+                }
+            }
+            if matches!(clear, Some("right") | Some("both")) {
+                let bottom = floats
+                    .iter()
+                    .filter(|(float_side, _)| float_side == "right")
+                    .map(|(_, frame)| frame[1] + frame[3])
+                    .reduce(f64::max);
+                if let Some(bottom) = bottom {
+                    cursor = cursor.max(bottom);
+                }
+            }
+
+            let mut left_width = 0.0f64;
+            let mut right_width = 0.0f64;
+            for (float_side, frame) in &floats {
+                if frame[1] <= cursor && cursor < frame[1] + frame[3] {
+                    if float_side == "left" {
+                        left_width += frame[2];
+                    } else {
+                        right_width += frame[2];
+                    }
+                }
+            }
+            let available = (content_w - left_width - right_width).max(0.0);
+            let explicit = self.resolve_box_size(style.width, child, content_w)?;
+            let width = match explicit {
+                Some(value) => value.min((available - m[3] - m[1]).max(0.0)),
+                None => (available - m[3] - m[1]).max(0.0),
+            };
+            let size = self.place(
+                child,
+                x + left_width + m[3],
+                cursor + m[0],
+                Some(width),
+                None,
+                content_w,
+                content_h.unwrap_or(0.0),
+                false,
+            )?;
+            cursor += m[0] + size.1 + m[2] + main_gap;
+            max_right = max_right.max(left_width + m[3] + size.0 + m[1]);
+        }
+
+        let float_bottom = floats
+            .iter()
+            .map(|(_, frame)| frame[1] + frame[3])
+            .fold(y, f64::max);
+        let total_height = (cursor - main_gap).max(float_bottom) - y;
+        Ok((max_right, total_height))
+    }
+
+    /// ``_Engine._grid`` for 1x1 auto-placed items with simple column tracks.
+    fn grid(
+        &mut self,
+        node: usize,
+        items: &[usize],
+        x: f64,
+        y: f64,
+        content_w: f64,
+        content_h: Option<f64>,
+    ) -> PyResult<(f64, f64)> {
+        let style = self.nodes[node].style.clone();
+        let col_gap = self
+            .len(style.column_gap.or(style.gap), content_w)
+            .unwrap_or(0.0);
+        let mut row_gap = self.len(style.row_gap.or(style.gap), content_w).unwrap_or(0.0);
+        let tracks = grid_tracks(
+            style.grid_template.as_deref().unwrap_or(""),
+            content_w,
+            col_gap,
+        )
+        .unwrap_or_else(|_| vec![content_w]);
+        let columns = tracks.len().max(1);
+        let rows = items.len().div_ceil(columns).max(1);
+        let align = Self::align_name(style.align_items.as_deref());
+        // justifyItems is not ported (rejected at load): stretch is the default.
+        let justify = "stretch".to_string();
+
+        struct Cell {
+            child: usize,
+            row: usize,
+            column: usize,
+            width: f64,
+            height: f64,
+            margin: [f64; 4],
+        }
+        let mut records: Vec<Cell> = Vec::with_capacity(items.len());
+        let mut row_heights: Vec<f64> = vec![0.0; rows];
+        for (index, &child) in items.iter().enumerate() {
+            let row = index / columns;
+            let column = index % columns;
+            let cell_w = tracks[column];
+            let cs = self.nodes[child].style.clone();
+            let margin = self.edges(&cs.margin, cell_w);
+            let explicit = self.resolve_box_size(cs.width, child, cell_w)?;
+            let width = match explicit {
+                None => (cell_w - margin[3] - margin[1]).max(0.0),
+                Some(value) => value.min((cell_w - margin[3] - margin[1]).max(0.0)),
+            };
+            let height = self
+                .place(child, 0.0, 0.0, Some(width), None, cell_w, content_h.unwrap_or(0.0), false)?
+                .1;
+            row_heights[row] = row_heights[row].max(height + margin[0] + margin[2]);
+            records.push(Cell {
+                child,
+                row,
+                column,
+                width,
+                height,
+                margin,
+            });
+        }
+
+        let total_h: f64 =
+            row_heights.iter().sum::<f64>() + row_gap * rows.saturating_sub(1) as f64;
+        let mut offset_y = 0.0f64;
+        if let Some(ch) = content_h {
+            if style.align_content.is_none() && ch > total_h && !row_heights.is_empty() {
+                // CSS default align-content: normal behaves as stretch for grid.
+                let share = (ch - total_h) / row_heights.len() as f64;
+                for height in row_heights.iter_mut() {
+                    *height += share;
+                }
+            }
+            let total: f64 =
+                row_heights.iter().sum::<f64>() + row_gap * rows.saturating_sub(1) as f64;
+            let (offset, extra) = Self::justify(
+                style.align_content.as_deref().unwrap_or("start"),
+                ch - total,
+                row_heights.len(),
+            );
+            offset_y = offset;
+            row_gap += extra;
+        }
+        let total_w: f64 = tracks.iter().sum::<f64>() + col_gap * columns.saturating_sub(1) as f64;
+        let (offset_x, extra_col) = Self::justify(
+            style.justify.as_deref().unwrap_or("start"),
+            content_w - total_w,
+            columns,
+        );
+        let col_gap = col_gap + extra_col;
+
+        let mut track_x: Vec<f64> = Vec::with_capacity(tracks.len());
+        let mut cursor_x = x + offset_x;
+        for track in &tracks {
+            track_x.push(cursor_x);
+            cursor_x += track + col_gap;
+        }
+        let mut row_y: Vec<f64> = Vec::with_capacity(row_heights.len());
+        let mut cursor_y = y + offset_y;
+        for row_h in &row_heights {
+            row_y.push(cursor_y);
+            cursor_y += row_h + row_gap;
+        }
+
+        for record in records {
+            let child = record.child;
+            let cs = self.nodes[child].style.clone();
+            let cell_w = tracks[record.column];
+            let cell_x = track_x[record.column];
+            let cell_y = row_y[record.row];
+            let row_h = row_heights[record.row];
+            let item_align =
+                Self::align_name(Some(cs.align_self.as_deref().unwrap_or(align.as_str())));
+            let _ = justify;
+            let child_x = cell_x + record.margin[3];
+            if item_align == "stretch" && cs.height == Len::None {
+                let final_h = (row_h - record.margin[0] - record.margin[2]).max(0.0);
+                if final_h == record.height {
+                    self.place_measured(child, child_x, cell_y + record.margin[0], Some(final_h));
+                } else {
+                    self.place(
+                        child,
+                        child_x,
+                        cell_y + record.margin[0],
+                        Some(record.width),
+                        Some(final_h),
+                        cell_w,
+                        content_h.unwrap_or(0.0),
+                        false,
+                    )?;
+                }
+            } else if item_align == "center" {
+                let child_y = cell_y
+                    + record.margin[0]
+                    + (row_h - record.margin[0] - record.margin[2] - record.height) / 2.0;
+                self.place_measured(child, child_x, child_y, Some(record.height));
+            } else if item_align == "flex-end" {
+                let child_y = cell_y + row_h - record.margin[2] - record.height;
+                self.place_measured(child, child_x, child_y, Some(record.height));
+            } else {
+                self.place_measured(child, child_x, cell_y + record.margin[0], Some(record.height));
+            }
+        }
+        Ok((
+            content_w,
+            content_h.unwrap_or(
+                row_heights.iter().sum::<f64>() + row_gap * row_heights.len().saturating_sub(1) as f64,
+            ),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn column_wrap(
+        &mut self,
+        node: usize,
+        items: &[usize],
+        x: f64,
+        y: f64,
+        content_w: f64,
+        content_h: f64,
+        main_gap: f64,
+        cross_gap: f64,
+    ) -> PyResult<(f64, f64)> {
+        let mut widths: Vec<f64> = Vec::with_capacity(items.len());
+        let mut heights: Vec<f64> = Vec::with_capacity(items.len());
+        for &child in items {
+            let style = self.nodes[child].style.clone();
+            let m = self.edges(&style.margin, content_w);
+            let mut width = self.resolve_box_size(style.width, child, content_w)?;
+            if width.is_none() {
+                width = Some(self.intrinsic_width(child, content_w)?);
+            }
+            let width = self
+                .clamp(width.unwrap_or(0.0), &style, content_w, true)
+                .max(0.0);
+            let measured = self
+                .place(child, 0.0, 0.0, Some(width), None, content_w, content_h, false)?
+                .1;
+            widths.push(width + m[3] + m[1]);
+            heights.push(measured + m[0] + m[2]);
+        }
+        let mut columns: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        let mut used = 0.0f64;
+        for (index, &outer) in heights.iter().enumerate() {
+            let extra = if current.is_empty() { 0.0 } else { main_gap };
+            if !current.is_empty() && used + extra + outer > content_h {
+                columns.push(std::mem::take(&mut current));
+                used = 0.0;
+            }
+            current.push(index);
+            used += extra + outer;
+        }
+        if !current.is_empty() {
+            columns.push(current);
+        }
+        if self.nodes[node].style.wrap.as_deref() == Some("wrap-reverse") {
+            columns.reverse();
+        }
+
+        let mut column_widths: Vec<f64> = columns
+            .iter()
+            .map(|column| {
+                column
+                    .iter()
+                    .map(|&index| widths[index])
+                    .fold(0.0f64, f64::max)
+            })
+            .collect();
+        let mut cross_gap = cross_gap;
+        let mut total_w = column_widths.iter().sum::<f64>()
+            + cross_gap * columns.len().saturating_sub(1) as f64;
+        let style = self.nodes[node].style.clone();
+        if style.align_content.is_none() && content_w > total_w && !column_widths.is_empty() {
+            // CSS default align-content: normal behaves as stretch: the extra
+            // cross space is shared by the columns.
+            let share = (content_w - total_w) / column_widths.len() as f64;
+            for column_w in column_widths.iter_mut() {
+                *column_w += share;
+            }
+            total_w = content_w;
+        }
+        let (offset_x, extra) = Self::justify(
+            style.align_content.as_deref().unwrap_or("start"),
+            content_w - total_w,
+            column_widths.len(),
+        );
+        cross_gap += extra;
+        let mut cursor = x + offset_x;
+        for (column, column_w) in columns.iter().zip(column_widths.iter()) {
+            let column_items: Vec<usize> = column.iter().map(|&index| items[index]).collect();
+            self.column(
+                node,
+                &column_items,
+                cursor,
+                y,
+                *column_w,
+                Some(content_h),
+                main_gap,
+            )?;
+            cursor += column_w + cross_gap;
+        }
+        Ok((content_w, content_h))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row_wrap(
+        &mut self,
+        node: usize,
+        items: &[usize],
+        x: f64,
+        y: f64,
+        content_w: f64,
+        content_h: Option<f64>,
+        main_gap: f64,
+        cross_gap: f64,
+    ) -> PyResult<(f64, f64)> {
+        let mut margins: Vec<[f64; 4]> = Vec::with_capacity(items.len());
+        let mut bases: Vec<f64> = Vec::with_capacity(items.len());
+        for &child in items {
+            let style = self.nodes[child].style.clone();
+            margins.push(self.edges(&style.margin, content_w));
+            bases.push(self.flex_base(child, content_w)?);
+        }
+        let mut lines: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        let mut used = 0.0f64;
+        for index in 0..items.len() {
+            let outer = bases[index] + margins[index][1] + margins[index][3];
+            let extra = if current.is_empty() { 0.0 } else { main_gap };
+            if !current.is_empty() && used + extra + outer > content_w {
+                lines.push(std::mem::take(&mut current));
+                used = 0.0;
+            }
+            current.push(index);
+            used += extra + outer;
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+        if self.nodes[node].style.wrap.as_deref() == Some("wrap-reverse") {
+            lines.reverse();
+        }
+
+        let mut heights: Vec<f64> = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let line_items: Vec<usize> = line.iter().map(|&index| items[index]).collect();
+            let (_, line_h) =
+                self.row(node, &line_items, 0.0, 0.0, content_w, None, main_gap, false)?;
+            heights.push(line_h);
+        }
+
+        let mut cross_gap = cross_gap;
+        let mut total_h = heights.iter().sum::<f64>() + cross_gap * lines.len().saturating_sub(1) as f64;
+        let mut offset_y = 0.0f64;
+        if let Some(ch) = content_h {
+            let style = self.nodes[node].style.clone();
+            if style.align_content.is_none() && ch > total_h && !heights.is_empty() {
+                // CSS default align-content: normal behaves as stretch: the
+                // extra cross space is shared by the lines.
+                let share = (ch - total_h) / heights.len() as f64;
+                for height in heights.iter_mut() {
+                    *height += share;
+                }
+                total_h = ch;
+            }
+            let (offset, extra) = Self::justify(
+                style.align_content.as_deref().unwrap_or("start"),
+                ch - total_h,
+                heights.len(),
+            );
+            offset_y = offset;
+            cross_gap += extra;
+        }
+        let mut cursor = y + offset_y;
+        for (line, line_h) in lines.iter().zip(heights.iter()) {
+            let line_items: Vec<usize> = line.iter().map(|&index| items[index]).collect();
+            self.row(node, &line_items, x, cursor, content_w, Some(*line_h), main_gap, false)?;
+            cursor += line_h + cross_gap;
+        }
+        Ok((content_w, content_h.unwrap_or(total_h)))
     }
 
     fn flex_base(&mut self, child: usize, available: f64) -> PyResult<f64> {
         let style = self.nodes[child].style.clone();
         let (_, _, basis) = self.flex(&style);
         let mut base = self.resolve_box_size(style.width, child, available)?;
+        if base.is_none()
+            && let Some(aspect) = style.aspect
+        {
+            // A known height and an aspect ratio give the width (CSS).
+            if let Some(height) = self.resolve_box_size(style.height, child, available)? {
+                base = Some(height * aspect);
+            }
+        }
         let basis_len = self.len(basis, available);
         if base.is_none() {
             base = basis_len;
@@ -1228,11 +2024,22 @@ impl<'py> Engine<'py> {
         let vertical_margins: f64 = margins.iter().map(|m| m[0] + m[2]).sum();
         let mut total = heights.iter().sum::<f64>() + vertical_margins + gaps;
         let flexes: Vec<(f64, f64, Len)> = styles.iter().map(|s| self.flex(s)).collect();
-        let floors: Vec<f64> = styles
-            .iter()
-            .zip(&heights)
-            .map(|(s, &h)| if s.overflow_visible { h } else { 0.0 })
-            .collect();
+        let mut floors: Vec<f64> = Vec::with_capacity(items.len());
+        for (index, &child) in items.iter().enumerate() {
+            let style = &styles[index];
+            let measured = heights[index];
+            let floor = if !style.overflow_visible {
+                0.0
+            } else if let Some(minimum) = self.len(style.min_height, content_h.unwrap_or(0.0)) {
+                minimum
+            } else if self.is_text_leaf(child) {
+                measured
+            } else {
+                self.min_content_height(child, content_h.unwrap_or(0.0))?
+                    .min(measured)
+            };
+            floors.push(floor);
+        }
         let mut finals = heights.clone();
         if let Some(ch) = content_h {
             let free = ch - total;
@@ -1299,15 +2106,24 @@ impl<'py> Engine<'py> {
             }
             let (left_auto, right_auto) = self.auto_margin_sides(&styles[index], true);
             let w = widths[index];
+            let mut alignment = aligns[index].clone();
+            if style.direction.as_deref() == Some("rtl") {
+                // RTL: the cross-start edge is on the right.
+                alignment = match alignment.as_str() {
+                    "flex-start" | "start" | "stretch" => "flex-end".to_string(),
+                    "flex-end" | "end" => "flex-start".to_string(),
+                    other => other.to_string(),
+                };
+            }
             let child_x = if left_auto && right_auto {
                 x + (content_w - w) / 2.0
             } else if left_auto {
                 x + content_w - w - margin_r
             } else if right_auto {
                 x + margin_l
-            } else if aligns[index] == "center" {
+            } else if alignment == "center" {
                 x + margin_l + (content_w - w - margin_l - margin_r) / 2.0
-            } else if aligns[index] == "flex-end" {
+            } else if alignment == "flex-end" {
                 x + content_w - w - margin_r
             } else {
                 x + margin_l
@@ -1353,9 +2169,15 @@ impl<'py> Engine<'py> {
         content_w: f64,
         content_h: Option<f64>,
         main_gap: f64,
+        reverse: bool,
     ) -> PyResult<(f64, f64)> {
         let style = self.nodes[node].style.clone();
-        let align = Self::align_name(style.align_items.as_deref());
+        let align = if style.block {
+            // Block containers stretch their children (the Python rule).
+            "stretch".to_string()
+        } else {
+            Self::align_name(style.align_items.as_deref())
+        };
         let styles: Vec<Rc<St>> = items.iter().map(|&c| self.nodes[c].style.clone()).collect();
         let margins: Vec<[f64; 4]> = styles
             .iter()
@@ -1452,13 +2274,20 @@ impl<'py> Engine<'py> {
         } else {
             heights.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
         };
+        // The line's cross size: the definite container height when there is
+        // one (CSS aligns within the line, not within the tallest item).
+        let line_h = content_h.unwrap_or(max_h);
         for (index, &(child, child_x, child_w, margin_t, margin_b)) in placed.iter().enumerate() {
             let height = heights[index];
             let child_align = styles[index]
                 .align_self
                 .clone()
                 .unwrap_or_else(|| align.clone());
-            if child_align == "stretch" && content_h.is_some() {
+            // CSS stretches only an auto cross size: an explicit height wins.
+            let auto_height = self
+                .resolve_box_size(styles[index].height, child, content_h.unwrap_or(0.0))?
+                .is_none();
+            if child_align == "stretch" && content_h.is_some() && auto_height {
                 let ch = content_h.unwrap_or(0.0);
                 let final_h = (ch - margin_t - margin_b).max(0.0);
                 if final_h == height {
@@ -1479,19 +2308,22 @@ impl<'py> Engine<'py> {
                 self.place_measured(
                     child,
                     child_x,
-                    y + margin_t + (max_h - height) / 2.0,
+                    y + margin_t + (line_h - height) / 2.0,
                     Some(height),
                 );
             } else if child_align == "flex-end" {
                 self.place_measured(
                     child,
                     child_x,
-                    y + margin_t + (max_h - height),
+                    y + margin_t + (line_h - height),
                     Some(height),
                 );
             }
         }
-        if style.dir == Dir::RowReverse {
+        if reverse
+            || style.dir == Dir::RowReverse
+            || style.direction.as_deref() == Some("rtl")
+        {
             for &child in items {
                 if let Some(frame) = self.nodes[child].frame {
                     let delta = 2.0 * x + content_w - 2.0 * frame[0] - frame[2];
@@ -1503,6 +2335,44 @@ impl<'py> Engine<'py> {
         }
         Ok((content_w, content_h.unwrap_or(max_h)))
     }
+}
+
+/// Column track sizes; `Unsupported` for templates the port does not cover.
+fn grid_tracks(template: &str, available: f64, gap: f64) -> Load<Vec<f64>> {
+    let mut specs: Vec<(bool, f64)> = Vec::new(); // (is_fraction, value)
+    for token in template.split_whitespace() {
+        let lower = token.trim().to_lowercase();
+        if let Some(rest) = lower.strip_suffix("fr") {
+            specs.push((true, rest.parse::<f64>().map_err(|_| Unsupported)?));
+        } else if let Some(rest) = lower.strip_suffix('%') {
+            let value = rest.parse::<f64>().map_err(|_| Unsupported)?;
+            specs.push((false, available * value / 100.0));
+        } else if let Some(rest) = lower.strip_suffix("px") {
+            specs.push((false, rest.parse::<f64>().map_err(|_| Unsupported)?));
+        } else if let Ok(value) = lower.parse::<f64>() {
+            specs.push((false, value));
+        } else {
+            return Err(Unsupported);
+        }
+    }
+    if specs.is_empty() {
+        return Ok(vec![available]);
+    }
+    let fixed: f64 = specs.iter().filter(|spec| !spec.0).map(|spec| spec.1).sum();
+    let fractions: f64 = specs.iter().filter(|spec| spec.0).map(|spec| spec.1).sum();
+    let remaining = (available - fixed - gap * (specs.len() as f64 - 1.0)).max(0.0);
+    Ok(specs
+        .iter()
+        .map(|&(is_fraction, value)| {
+            if !is_fraction {
+                value
+            } else if fractions > 0.0 {
+                remaining * value / fractions
+            } else {
+                0.0
+            }
+        })
+        .collect())
 }
 
 fn context<'py>(ctx: &Bound<'py, PyTuple>) -> PyResult<Context<'py>> {
@@ -1540,6 +2410,7 @@ fn engine<'py>(
         viewport,
         intrinsic: HashMap::new(),
         min_content: HashMap::new(),
+        min_content_height_cache: HashMap::new(),
     };
     let mut styles = HashMap::new();
     if engine.load(root, &mut styles).is_err() {
@@ -1629,6 +2500,16 @@ impl<'py> Engine<'py> {
         children: Vec<usize>,
     ) -> Load<usize> {
         let style = cached_style(&self.ctx, &style_object)?;
+        // Inline formatting context (a block container whose children are
+        // all inline-level): not ported - fall back to the Python engine.
+        if style.block
+            && !children.is_empty()
+            && children.iter().all(|&child| {
+                self.nodes[child].text.is_some() && self.nodes[child].children.is_empty()
+            })
+        {
+            return Err(miss("inline flow"));
+        }
         self.nodes.push(Node {
             object,
             style_object,
@@ -1794,6 +2675,7 @@ fn layout_instances<'py>(
         viewport: (width, height),
         intrinsic: HashMap::new(),
         min_content: HashMap::new(),
+        min_content_height_cache: HashMap::new(),
     };
     let mut tops = Vec::new();
     let none = py.None().into_bound(py);
@@ -1888,4 +2770,48 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stats, m)?)?;
     m.add_function(wrap_pyfunction!(fallback_reasons, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn len_or_prefers_the_specific_value() {
+        assert_eq!(Len::None.or(Len::Px(4.0)), Len::Px(4.0));
+        assert_eq!(Len::Pct(50.0).or(Len::Px(4.0)), Len::Pct(50.0));
+        assert_eq!(Len::None.or(Len::None), Len::None);
+    }
+
+    #[test]
+    fn align_name_normalizes_the_css_keywords() {
+        assert_eq!(Engine::align_name(None), "stretch");
+        assert_eq!(Engine::align_name(Some("start")), "flex-start");
+        assert_eq!(Engine::align_name(Some("self-start")), "flex-start");
+        assert_eq!(Engine::align_name(Some("end")), "flex-end");
+        assert_eq!(Engine::align_name(Some("self-end")), "flex-end");
+        assert_eq!(Engine::align_name(Some("normal")), "stretch");
+        assert_eq!(Engine::align_name(Some(" Center ")), "center");
+    }
+
+    #[test]
+    fn justify_returns_offset_and_spacing() {
+        // No free space, or no items: no offset and no extra gap.
+        assert_eq!(Engine::justify("center", 0.0, 2), (0.0, 0.0));
+        assert_eq!(Engine::justify("center", -10.0, 2), (0.0, 0.0));
+        assert_eq!(Engine::justify("center", 10.0, 0), (0.0, 0.0));
+        // Single-item distribution modes have nothing to distribute.
+        assert_eq!(Engine::justify("space-between", 10.0, 1), (0.0, 0.0));
+        // Regular modes.
+        assert_eq!(Engine::justify("center", 10.0, 2), (5.0, 0.0));
+        assert_eq!(Engine::justify("flex-end", 10.0, 2), (10.0, 0.0));
+        assert_eq!(Engine::justify("end", 10.0, 2), (10.0, 0.0));
+        assert_eq!(Engine::justify("right", 10.0, 2), (10.0, 0.0));
+        assert_eq!(Engine::justify("space-between", 10.0, 3), (0.0, 5.0));
+        assert_eq!(Engine::justify("space-around", 12.0, 2), (3.0, 6.0));
+        assert_eq!(Engine::justify("space-evenly", 12.0, 2), (4.0, 4.0));
+        // Unknown modes fall back to flex-start.
+        assert_eq!(Engine::justify("mystery", 10.0, 2), (0.0, 0.0));
+        assert_eq!(Engine::justify("flex-start", 10.0, 2), (0.0, 0.0));
+    }
 }
