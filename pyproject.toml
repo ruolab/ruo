@@ -54,9 +54,14 @@ python_version = "3.12"
 strict = true
 files = ["packages", "tests", "scripts"]
 pretty = true
+# Exclude vendored third-party frameworks (e.g. the embedded iOS Python
+# runtime inside ruo-go) whose typing.py/types.py shadow the standard library.
+exclude = [
+    "packages/ruo-go/ios/.*",
+]
 
 [[tool.mypy.overrides]]
-module = ["toga", "toga.*", "skia", "gi", "gi.*", "cairo", "segno"]
+module = ["toga", "toga.*", "skia", "gi", "gi.*", "cairo", "segno", "rubicon", "rubicon.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -66,4 +71,25 @@ norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules"
 addopts = "-ra --strict-markers --basetemp=tmp/pytest"
 markers = [
     "toga: requires the Toga backend and a display",
+    "perf: performance benchmarks with CI thresholds",
+    "e2e: end-to-end browser test (requires Playwright's chromium)",
 ]
+
+[tool.coverage.run]
+# Workspace packages only: the vendored iOS Python runtime is not project code.
+source = [
+    "ruo",
+    "ruo_web",
+    "ruo_lang",
+    "ruo_router",
+    "ruo_test",
+    "ruo_toga",
+    "ruo_skia",
+    "ruo_ui",
+    "elui",
+]
+
+[tool.coverage.report]
+# Measured at 60 %: a 2-point margin absorbs environment-dependent skips
+# (gi/cairo, Toga display) while still blocking a real regression.
+fail_under = 58

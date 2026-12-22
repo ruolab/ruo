@@ -36,7 +36,7 @@ jobs:
       - run: uv sync --locked --all-packages --group dev
       - run: uv run mypy packages tests scripts
 
-  test:
+  test-headless:
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +57,270 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked --all-packages --group dev
-      - run: uv run pytest
+      - name: Run headless + web backend tests
+        run: uv run pytest
+      - name: Report test counts
+        if: always()
+        run: |
+          uv run pytest --collect-only -q 2>/dev/null | tail -1 || true
+
+  test-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Run web backend tests explicitly
+        run: uv run pytest packages/ruo-web/tests -v
+
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Run performance benchmarks (CI thresholds)
+        run: uv run pytest packages/ruo/tests/test_performance.py -m perf -v
+
+  core-no-backend-import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Verify the ruo core never imports a backend
+        run: |
+          if grep -rnE 'import (toga|ruo_toga|gi|cairo|skia|rubicon)' packages/ruo/src/ruo/; then
+            echo "ERROR: ruo core imports a backend — this violates the architecture invariant."
+            exit 1
+          fi
+          echo "OK: ruo core has no backend imports."
+
+  store-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Validate iOS project structure
+        run: bash scripts/validate_ios.sh
+      - name: Validate Android project structure
+        run: bash scripts/validate_android.sh
+
+  desktop-toga:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Install GTK3, PyGObject and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev gir1.2-gtk-3.0 python3-gi python3-gi-cairo \
+            python3-cairo xvfb
+      - name: Create a GTK-capable venv
+        # System python + --system-site-packages: gi/cairo come from apt,
+        # which is the combination validated locally.
+        run: uv venv tmp/gtk-venv --python /usr/bin/python3 --system-site-packages
+      - name: Install the workspace packages and Toga
+        run: |
+          VIRTUAL_ENV=tmp/gtk-venv uv pip install \
+            -e packages/ruo -e packages/ruo-test -e packages/ruo-toga toga pytest
+      - name: Run the Toga/GTK tests under Xvfb
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo-toga -m toga -v
+      - name: Run the cross-backend parity test (Toga side)
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo/tests/test_backend_parity.py -v
+      - name: Run the memory-stability stress test
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo/tests/test_memory_stability.py -v
+
+  desktop-skia:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Install GTK4, cairo, librsvg and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-4-dev gir1.2-gtk-4.0 gir1.2-rsvg-2.0 \
+            python3-gi python3-gi-cairo python3-cairo xvfb
+      - name: Create a GTK-capable venv
+        run: uv venv tmp/gtk-venv --python /usr/bin/python3 --system-site-packages
+      - name: Install the workspace packages and Skia
+        run: |
+          VIRTUAL_ENV=tmp/gtk-venv uv pip install \
+            -e packages/ruo -e packages/ruo-test -e packages/ruo-skia \
+            -e packages/ruo-lang -e packages/ruo-router skia-python pytest
+      - name: Run the Skia/GTK4 tests under Xvfb
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo-skia -q
+      - name: Run the cross-backend parity test (Skia side)
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo/tests/test_backend_parity.py -v
+      - name: Run the memory-stability stress test
+        run: xvfb-run -a tmp/gtk-venv/bin/python -m pytest packages/ruo/tests/test_memory_stability.py -v
+      - name: Build and run the demo bundle (the shippable artifact)
+        run: |
+          rm -rf tmp/demo-app
+          tmp/gtk-venv/bin/python -c "from pathlib import Path; from ruo.create import createApp; from ruo.build import buildApp; buildApp(createApp(Path('tmp/demo-app')))"
+          set +e
+          timeout 12 xvfb-run -a tmp/demo-app/dist/demo-app.pyz > tmp/bundle-run.log 2>&1
+          code=$?
+          set -e
+          # 124: still running when the timeout hit, i.e. the app started.
+          if [ "$code" -ne 124 ] && [ "$code" -ne 0 ]; then
+            echo "the bundle exited with $code"; cat tmp/bundle-run.log; exit 1
+          fi
+          if grep -q "Traceback" tmp/bundle-run.log; then
+            cat tmp/bundle-run.log; exit 1
+          fi
+          echo "the bundle started and ran until the timeout"
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Measure coverage (threshold in pyproject.toml)
+        run: uv run pytest --cov --cov-report=term
+
+  e2e-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Install Playwright chromium
+        run: uv run playwright install --with-deps chromium
+      - name: Run browser end-to-end tests
+        run: uv run pytest packages/ruo-web/tests/test_e2e.py -m e2e -v
+
+  ios-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Fetch the embedded Python framework
+        run: bash packages/ruo-go/ios/scripts/fetch-python.sh
+      - name: Compile the iOS shell (simulator, no signing)
+        working-directory: packages/ruo-go/ios
+        run: |
+          xcodebuild -scheme RuoGo \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compile the Android debug APK
+        working-directory: packages/ruo-go/android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+  android-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build the debug APK
+        working-directory: packages/ruo-go/android
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-packages --group dev
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the Ruo dev server
+        run: |
+          mkdir -p tmp
+          cd examples/demo
+          nohup ../../.venv/bin/ruo start --backend web --no-go > ../../tmp/web.log 2>&1 &
+          echo $! > ../../tmp/web.pid
+          timeout 30 sh -c 'until curl -sf http://127.0.0.1:8000/ > /dev/null; do sleep 1; done'
+      - name: Install and launch the app on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            apk=$(find packages/ruo-go/android/build/outputs/apk/debug -name '*.apk' | head -1)
+            echo "installing $apk"
+            adb install -r "$apk"
+            # Open the app through its ruo:// URL scheme, pointing at the
+            # dev server reachable from the emulator at 10.0.2.2.
+            adb shell am start -a android.intent.action.VIEW -d "ruo://10.0.2.2:8000"
+            sleep 15
+            adb shell dumpsys window | grep -E "mCurrentFocus" || true
+            # The activity must be running and the process must not have crashed.
+            adb shell dumpsys window | grep -q "dev.ruo.go" || {
+              echo "the app is not in focus"; adb logcat -d | tail -100; exit 1; }
+            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+              adb logcat -d | tail -100; exit 1
+            fi
+            echo "the Android app launched and stayed up"
+      - name: Stop the Ruo dev server
+        if: always()
+        run: kill "$(cat tmp/web.pid)" 2>/dev/null || true
 
   build:
     runs-on: ubuntu-latest
