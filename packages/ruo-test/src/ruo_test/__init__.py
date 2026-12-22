@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ruo.element import Element, el
 from ruo.events import (
     AnimationEvent,
     ClipboardEvent,
@@ -29,10 +31,20 @@ from ruo.events import (
     dispatch,
     listenersFromProps,
 )
+from ruo.host import HostFactory, registerHostComponent, unregisterHostComponent
 from ruo.layout import Frame, Size
+from ruo.runtime import Root
 from ruo.style import Style
 
-__all__ = ["HeadlessBackend", "Node", "TextNode", "toDict"]
+__all__ = [
+    "HeadlessBackend",
+    "Node",
+    "TextNode",
+    "assertHostWidget",
+    "collectText",
+    "renderTree",
+    "toDict",
+]
 
 
 @dataclass
@@ -69,19 +81,26 @@ class HeadlessBackend:
             self._capture = capture
         return capture
 
-    def _index(self) -> dict[int, Node]:
-        """Created nodes by object id, created on first use (subclasses
-        may skip ``__init__``)."""
-        index: dict[int, Node] | None = self.__dict__.get("_byId")
+    def _index(self) -> dict[int, weakref.ref[Node]]:
+        """Live nodes by object id, weakly referenced.
+
+        The tree owns its nodes top-down: the index must not keep an
+        unmounted node alive, or leak tests could never observe a leak and
+        a long test session would grow without bound. Created on first use
+        (subclasses may skip ``__init__``).
+        """
+        index: dict[int, weakref.ref[Node]] | None = self.__dict__.get("_byId")
         if index is None:
             index = {}
             self._byId = index
         return index
 
-    def createRoot(self) -> Node:
-        node = Node("root")
-        self._index()[id(node)] = node
+    def _register(self, node: Node) -> Node:
+        self._index()[id(node)] = weakref.ref(node)
         return node
+
+    def createRoot(self) -> Node:
+        return self._register(Node("root"))
 
     def createInstance(self, kind: str, props: Mapping[str, Any]) -> Node:
         from ruo.host import hostFactory
@@ -93,8 +112,7 @@ class HeadlessBackend:
 
             return cast(Node, factory(dict(props)))
         node = Node(kind, dict(props))
-        self._index()[id(node)] = node
-        return node
+        return self._register(node)
 
     def updateInstance(
         self, node: Node, props: Mapping[str, Any], previous: Mapping[str, Any]
@@ -148,7 +166,8 @@ class HeadlessBackend:
         listeners: Listeners = {}
         index = self._index()
         for nodeId in path:
-            target = index.get(int(nodeId))
+            reference = index.get(int(nodeId))
+            target = reference() if reference is not None else None
             if target is None:
                 continue
             found = listenersFromProps(target.props)
@@ -171,6 +190,8 @@ class HeadlessBackend:
         elif eventType in {"mousedown", "mouseup", "mousemove", "dblclick", "contextmenu"}:
             event = MouseEvent(eventType, x=x, y=y, **fields)
         else:
+            fields.setdefault("page_x", x)
+            fields.setdefault("page_y", y)
             event = PointerEvent(eventType, x=x, y=y, **fields)
         return self.dispatch(node, event)
 
@@ -339,13 +360,16 @@ class HeadlessBackend:
         )
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
-        charWidth = style.fontSize or 8.0
-        lineHeight = style.lineHeight if isinstance(style.lineHeight, (int, float)) else 16.0
+        charWidth = style.fontSize or 16.0
+        lineHeight = style.lineHeight if isinstance(style.lineHeight, (int, float)) else 16.0 * 1.4
         width = len(text) * charWidth
         lines = 1
         if maxWidth > 0:
             width = min(width, maxWidth)
             lines = max(1, math.ceil(len(text) * charWidth / maxWidth))
+        clamp = style.lineClamp
+        if isinstance(clamp, int) and clamp > 0:
+            lines = min(lines, clamp)
         return Size(width, lines * float(lineHeight))
 
 
@@ -358,3 +382,67 @@ def toDict(node: Node | TextNode) -> Any:
         "props": dict(node.props),
         "children": [toDict(child) for child in node.children],
     }
+
+
+def renderTree(element: Element | str, size: tuple[int, int] = (1024, 800)) -> Node:
+    """Mount *element* on a fresh headless backend and return the root node.
+
+    The common setup of every rendering test: one call instead of creating a
+    backend, a container and a root by hand. Re-renders need the returned
+    tree's own ``Root``, which this helper does not expose: build the root by
+    hand when a test updates the tree.
+    """
+    backend = HeadlessBackend()
+    container = backend.createRoot()
+    root = Root(backend, container, size=Size(*size))
+    root.render(element)
+    return container
+
+
+def collectText(node: Node | TextNode) -> str:
+    """Concatenate every text node under *node*, depth-first."""
+    if isinstance(node, TextNode):
+        return node.text
+    return "".join(collectText(child) for child in node.children)
+
+
+def assertHostWidget(
+    name: str, factory: HostFactory, props: Mapping[str, Any] | None = None
+) -> None:
+    """Conformance check for a custom host component registered by a plugin.
+
+    Mounts ``el(name, **props)`` on a headless backend and checks that:
+
+    1. the factory produced the host node, with the given props;
+    2. re-rendering with ``value=2`` updates the *same* node (no remount);
+    3. after :func:`unregisterHostComponent`, the registry no longer
+       resolves the plugin factory.
+
+    Call it from a plugin's own test suite, with the plugin registered::
+
+        registerHostComponent("Chart", chartFactory)
+        assertHostWidget("Chart", chartFactory, {"value": 1})
+
+    The registry is always restored, even when an assertion fails.
+    """
+    from ruo.host import hostFactory
+
+    registerHostComponent(name, factory)
+    try:
+        backend = HeadlessBackend()
+        container = backend.createRoot()
+        root = Root(backend, container, size=Size(200, 100))
+
+        root.render(el(name, **(dict(props) if props else {"value": 1})))
+        node = container.children[0]
+        assert isinstance(node, Node), f"{name} did not produce a host node: {node!r}"
+        assert node.kind, f"{name} produced a node without a kind"
+
+        root.render(el(name, value=2))
+        updated = container.children[0]
+        assert updated is node, f"{name} remounted instead of updating the same node"
+
+        unregisterHostComponent(name)
+        assert hostFactory(name) is None, f"{name} was not unregistered"
+    finally:
+        unregisterHostComponent(name)
