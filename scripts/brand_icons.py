@@ -40,7 +40,7 @@ def render(source: Path, target: Path, size: int) -> None:
             check=True,
         )
         return
-    import cairosvg
+    import cairosvg  # type: ignore[import-not-found]
 
     cairosvg.svg2png(url=str(source), write_to=str(target), output_width=size, output_height=size)
 
