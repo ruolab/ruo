@@ -1,0 +1,4 @@
+ITEMS = (
+    ("Home", "/"),
+    ("About", "/about"),
+)

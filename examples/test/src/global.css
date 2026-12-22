@@ -1,0 +1,101 @@
+/* Tailwind utilities, expanded by Ruo itself: no build step. */
+@import "tailwindcss";
+
+/* Theme tokens: the same file handles light and dark. */
+:root {
+    --background: #2346d1;
+    --foreground: #11181C;
+    --muted: #687076;
+    --card: #F8F8F8;
+    --border: #E6E8EB;
+    --accent: #4630EB;
+    --accent-foreground: #FFFFFF;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #000000;
+        --foreground: #ECEDEE;
+        --muted: #9BA1A6;
+        --card: #1A1A1A;
+        --border: #2A2A2A;
+    }
+}
+
+.app {
+    background-color: var(--background);
+    color: var(--foreground);
+    width: 100%;
+    height: 100%;
+}
+
+/* Desktop: a shadcn-style sidebar, soft surfaces and one quiet active item. */
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 248px;
+    padding: 12px;
+    border-right: 1px solid var(--border);
+    background-color: rgb(255, 0, 123);
+}
+
+.nav-item {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.nav-item-active {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-weight: 500;
+    box-shadow: 0 1px 2px #00000014;
+}
+
+/* Mobile: the Expo tab bar, icon-ish indicator over the label. */
+.bottom-nav {
+    display: none;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    padding: 6px 0 10px;
+    border-top: 1px solid var(--border);
+    background-color: red;
+}
+
+.bottom-item {
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 6px 18px;
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.bottom-item-active {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.bottom-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 7px;
+    background-color: var(--border);
+}
+
+.bottom-dot-active {
+    background-color: var(--accent);
+}
+
+@media (max-width: 767px) {
+    .sidebar { display: none; }
+    .bottom-nav { display: flex; }
+}

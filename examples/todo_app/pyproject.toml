@@ -1,0 +1,26 @@
+[project]
+name = "ruo-todo-app"
+version = "0.1.0"
+description = "A production-like task manager built with Ruo"
+requires-python = ">=3.12"
+dependencies = [
+    "ruo>=0.1.0",
+    "ruo-lang>=0.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.9",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["src/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
