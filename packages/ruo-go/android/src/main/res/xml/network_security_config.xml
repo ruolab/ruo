@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Development shell: the Ruo dev server runs on plain http over the LAN.
+     A domain list cannot express a subnet, so cleartext is allowed here and
+     documented as dev-only; a release build should ship https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

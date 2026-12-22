@@ -85,26 +85,23 @@ enum PythonRuntime {
             from rubicon.objc.eventloop import iOSLifecycle
             from toga.style import Pack
 
-            from ruo import Root
-            from ruo.layout import Size
-            from ruo_toga import TogaBackend
+            from ruo_skia.uikit import UIKitHost
             from ruo_toga.sync import mainThreadPost, projectApp
 
             # main.py/app.py exporting app, else the src/app file routes.
             build = projectApp(Path(PROJECT))
 
-            backend = TogaBackend()
             windows = {}
 
             def close():
                 windows["toga"].hidden = True
                 windows["previous"].makeKeyAndVisible()
 
+            # Toga only provides the window: Ruo's CSS renderer paints the
+            # app into a UIKit view that fills it (ruo_skia.uikit).
             def startup(app, **kwargs):
                 container = toga.Box(style=Pack(direction="column", flex=1))
-                root = Root(backend, container, size=Size(390, 844))
-                root.render(build())
-                state["root"] = root
+                state["container"] = container
                 return container
 
             app = toga.App(formal_name="Ruo", app_id="org.ruolab.ruo", startup=startup)
@@ -116,8 +113,10 @@ enum PythonRuntime {
                 loop = app._impl.loop
                 loop.run_forever_cooperatively(lifecycle=iOSLifecycle())
                 state["loop"] = loop
-            # Timers, async components and springs run on the UI thread.
-            state["root"].post = mainThreadPost(loop)
+            # Frames, timers, async components and springs run on the UI thread.
+            state["host"] = UIKitHost(
+                state["container"]._impl.native, build, mainThreadPost(loop)
+            )
 
             UIApplication = ObjCClass("UIApplication")
             previous = UIApplication.sharedApplication.keyWindow
@@ -149,11 +148,12 @@ enum PythonRuntime {
                     with open(LOG, "a") as file:
                         file.write(text[:100_000] + "\\n")
 
+            state["host"].onError = report
             sync = SourceSync(SOURCE, Path(PROJECT), tag=TAG)
             state["sync"] = sync
             sync.start(
-                state["root"].post,
-                lambda: state["root"].render(build()),
+                state["host"].session.root.post,
+                lambda: state["host"].reload(),
                 report,
             )
         except BaseException:
