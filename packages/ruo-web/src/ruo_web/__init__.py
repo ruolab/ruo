@@ -166,6 +166,14 @@ def _styleToCss(style: Style) -> dict[str, Any]:
         if name == "display" and value == "flex":
             css["display"] = "flex"
             continue
+        if name == "lineClamp":
+            # The browser's line clamp is the -webkit-box idiom, not the
+            # standard `line-clamp` property.
+            css["-webkit-line-clamp"] = str(value)
+            css["display"] = "-webkit-box"
+            css["-webkit-box-orient"] = "vertical"
+            css["overflow"] = "hidden"
+            continue
         if name in {"overflowX", "overflowY"}:
             css[f"overflow-{name[-1].lower()}"] = value
             continue
@@ -237,9 +245,15 @@ def _serializeNode(node: WebNode | WebText) -> dict[str, Any]:
     semantics = semanticsOf(node.kind, node.props, node.children)
     if semantics is not None:
         data["aria"] = webAria(semantics)
+    clipboard = node.props.get("clipboard")
+    if isinstance(clipboard, str) and clipboard:
+        # The app's selection, so a copy event can fill the system clipboard.
+        data["clipboard"] = clipboard
     if node.kind in ("Input", "TextInput"):
         data["value"] = str(node.props.get("value") or "")
         data["placeholder"] = str(node.props.get("placeholder") or "")
+        if node.props.get("autoFocus"):
+            data["autoFocus"] = True
         if callable(node.props.get("onChange")):
             data["change"] = True
     for name in ("src", "href"):
@@ -323,8 +337,14 @@ class WebBackend:
         node.frame = frame
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
-        # The browser measures text itself with real fonts; the server only
-        # needs a rough estimate for layout-driven decisions.
+        # Real metrics read from the font the browser was served when
+        # fontconfig has it: the browser shapes with that same file.
+        from ruo_web.metrics import measureText as fontMeasure
+
+        measured = fontMeasure(text, style, maxWidth)
+        if measured is not None:
+            return measured
+        # Without a font: a rough estimate for layout-driven decisions.
         size = style.fontSize if isinstance(style.fontSize, (int, float)) else 14
         charWidth = float(size) * 0.56
         width = len(text) * charWidth
@@ -503,6 +523,8 @@ class WebBackend:
                 kind,
                 x=x,
                 y=y,
+                page_x=_number(payload.get("pageX")),
+                page_y=_number(payload.get("pageY")),
                 button=button,
                 buttons=buttons,
                 pointer_id=pointerId,

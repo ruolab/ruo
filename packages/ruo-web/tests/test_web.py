@@ -102,6 +102,25 @@ def test_pointer_mouse_and_wheel_payloads_dispatch_locally() -> None:
     ]
 
 
+def test_pointer_payload_carries_page_coordinates() -> None:
+    from ruo_web.server import WebApp
+
+    seen: list[tuple[float, float, float, float]] = []
+    webApp = WebApp(
+        View(
+            onPointerMove=lambda event: seen.append((event.x, event.y, event.page_x, event.page_y))
+        )
+    )
+    webApp.render()
+    node = _find(webApp.currentTree(), lambda item: "events" in item)
+    assert node
+    base = {"id": node["id"], "path": [node["id"]]}
+
+    webApp.handleEvent({**base, "type": "pointermove", "x": 5, "y": 7, "pageX": 105, "pageY": 207})
+
+    assert seen == [(5, 7, 105, 207)]
+
+
 def test_touch_gesture_props_dispatch_tap_and_pan() -> None:
     from ruo_web.server import WebApp
 
@@ -180,7 +199,7 @@ def test_server_streams_the_tree_and_handles_events() -> None:
 
     with urllib.request.urlopen(url, timeout=2) as response:
         page = response.read().decode()
-    assert "EventSource" in page and "renderNode" in page
+    assert "EventSource" in page and "patchNode" in page
 
     events = urllib.request.urlopen(url + "events", timeout=5)
     tree = _readEvent(events)
@@ -201,6 +220,66 @@ def test_server_streams_the_tree_and_handles_events() -> None:
     assert presses == ["hit"]
     assert "count 1" in _texts(updated)
     events.close()
+
+
+def test_browser_environment_resolves_media_rules() -> None:
+    """The environment reported by the browser drives @media resolution."""
+    from ruo_web.server import WebApp
+
+    from ruo.css import stylesheetFromCss
+
+    sheet = stylesheetFromCss("@media (prefers-color-scheme: dark) { .card { width: 120px; } }")
+    webApp = WebApp(el(View, children=[el(View, className="card")]), sheet, (400, 300))
+    webApp.render()
+
+    def cardStyle() -> Style:
+        from ruo_web import WebNode
+
+        root = webApp.container.children[0]
+        assert isinstance(root, WebNode)
+        node = root.children[0]
+        assert isinstance(node, WebNode)
+        style = node.props["style"]
+        assert isinstance(style, Style)
+        return style
+
+    assert cardStyle().width != "120px"  # light by default
+    webApp.adoptBrowserEnvironment({"dark": ["1"], "w": ["400"], "h": ["300"]})
+    assert cardStyle().width == "120px"  # dark reported: the rule applies
+    webApp.adoptBrowserEnvironment({"dark": ["0"]})
+    assert cardStyle().width != "120px"
+
+
+def test_supports_rules_resolve_like_the_browser() -> None:
+    """@supports rules the browser accepts also apply in the engine."""
+    from ruo_web import WebNode
+    from ruo_web.server import WebApp
+
+    from ruo.css import stylesheetFromCss
+
+    sheet = stylesheetFromCss("@supports (display: grid) { .card { width: 130px; } }")
+    webApp = WebApp(el(View, children=[el(View, className="card")]), sheet, (400, 300))
+    webApp.render()
+
+    root = webApp.container.children[0]
+    assert isinstance(root, WebNode)
+    node = root.children[0]
+    assert isinstance(node, WebNode)
+    # Chromium supports display: grid, so the engine must too.
+    assert node.props["style"].width == "130px"
+
+
+def test_gpos_kerning_is_read_from_the_served_font() -> None:
+    """The metrics reader applies the font's pair kerning, like the shaper."""
+    from ruo_web.metrics import _advances
+
+    loaded = _advances(Style())
+    if loaded is None:
+        pytest.skip("no font available")
+    _units, _advancesMap, glyphs, kerning = loaded
+    for pair in ("AV", "To", "Wa"):
+        first, second = (glyphs[ord(char)] for char in pair)
+        assert kerning.between(first, second) < 0, f"no kerning for {pair!r}"
 
 
 def test_served_page_embeds_the_native_font() -> None:

@@ -13,6 +13,7 @@ re-renders, and the new tree is streamed to every connected browser.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from ruo.css import Environment
 from ruo.devices import Device, androidDevices, iosDevices, launchHint, launchTarget
 from ruo.element import Element
 from ruo.events import Event, MouseEvent, PointerEvent, TouchEvent, hoverEvents
@@ -180,14 +182,16 @@ class WebApp:
     def currentTree(self) -> dict[str, Any]:
         tree = serialize(self.container)
         # Mirror the engine's root rule: the app root fills its parent and
-        # never falls below the viewport (100dvh is the fallback when the
-        # parent has no definite height).
+        # never falls below the viewport, unless it sets its own size on that
+        # axis (100dvh is the fallback when the parent has no definite height).
         for child in tree.get("children", []):
             css = child.setdefault("css", {})
-            css.setdefault("width", "100%")
-            css.setdefault("min-width", "100vw")
-            css.setdefault("height", "100%")
-            css.setdefault("min-height", "100dvh")
+            if "width" not in css:
+                css.setdefault("width", "100%")
+                css.setdefault("min-width", "100vw")
+            if "height" not in css:
+                css.setdefault("height", "100%")
+                css.setdefault("min-height", "100dvh")
             break
         return tree
 
@@ -208,6 +212,33 @@ class WebApp:
             self.subscribers.append(channel)
         channel.put(self.currentTree())
         return channel
+
+    def adoptBrowserEnvironment(self, query: dict[str, list[str]]) -> None:
+        """Adopt the media environment the DOM client reports.
+
+        The client sends what it observes (color scheme, reduced motion,
+        hover, pointer) plus its viewport, so @media rules and viewport
+        units resolve here exactly as they do in the browser.
+        """
+
+        def flag(name: str, default: bool) -> bool:
+            values = query.get(name)
+            return default if not values else values[0] == "1"
+
+        environment = Environment(
+            colorScheme="dark" if flag("dark", False) else "light",
+            reducedMotion=flag("reduce", False),
+            hover=flag("hover", True),
+            pointer="fine" if flag("fine", True) else "coarse",
+        )
+        width = query.get("w")
+        height = query.get("h")
+        with self.renderLock:
+            self.root.setEnvironment(environment)
+            if width and height:
+                with contextlib.suppress(ValueError):
+                    self.root.setSize(Size(int(width[0]), int(height[0])))
+            self.render()
 
     def unsubscribe(self, channel: queue.Queue[dict[str, Any]]) -> None:
         with self.lock:
@@ -385,19 +416,55 @@ function sendEvent(id, type, extra) {
   });
 }
 
-function renderNode(node) {
-  if (node.text !== undefined) {
-    return document.createTextNode(node.text);
-  }
-  let el;
+function tagFor(node) {
   switch (node.kind) {
-    case "Text": el = document.createElement("span"); break;
+    case "Text": return "span";
     case "Input":
-    case "TextInput": el = document.createElement("input"); break;
-    case "Button": el = document.createElement("button"); break;
-    case "Link": el = document.createElement("a"); break;
-    case "Image":
-      el = document.createElement("span");
+    case "TextInput": return "input";
+    case "Button": return "button";
+    case "Link": return "a";
+    case "Image": return "span";
+    default: return "div";
+  }
+}
+
+function applyNode(el, node) {
+  if (node.css) el.setAttribute("style", css(node.css));
+  el.dataset.ruoKind = node.kind.toLowerCase();
+  if (node.kind === "Text") el.dataset.ruoText = "";
+  if (node.role) el.dataset.ruoRole = node.role; else delete el.dataset.ruoRole;
+  for (const [name, value] of Object.entries(node.aria || {})) el.setAttribute(name, value);
+  el.className = node.className || "";
+  if (node.clipboard !== undefined) el.dataset.ruoClipboard = node.clipboard;
+  else delete el.dataset.ruoClipboard;
+  // One delegated listener per event type handles the whole document.
+  if (node.press) el.dataset.ruoPress = ""; else delete el.dataset.ruoPress;
+  if (node.press || node.events) el.dataset.ruoId = node.id; else delete el.dataset.ruoId;
+  if (node.events) el.dataset.ruoEvents = node.events.join(" "); else delete el.dataset.ruoEvents;
+  if (node.kind === "Input" || node.kind === "TextInput") {
+    const value = node.value || "";
+    // Never clobber what the user is typing: the focused field owns its value.
+    if (el.value !== value && document.activeElement !== el) el.value = value;
+    el.placeholder = node.placeholder || "";
+    // Focus once, when the field first mounts with autoFocus.
+    if (node.autoFocus && !el._ruoAutofocused) {
+      el._ruoAutofocused = true;
+      el.focus();
+    }
+    if (node.change) {
+      el._ruoChangeId = node.id;
+      if (!el._ruoChangeBound) {
+        el._ruoChangeBound = true;
+        el.addEventListener("input", () =>
+          sendEvent(el._ruoChangeId, "change", { value: el.value }));
+      }
+    }
+  }
+  if (node.kind === "Image") {
+    // Content is static per source: rebuild only when the source changed.
+    if (el.dataset.ruoSrc !== (node.src || "")) {
+      el.dataset.ruoSrc = node.src || "";
+      el.replaceChildren();
       if (node.src && node.src.trim().startsWith("<svg")) {
         el.innerHTML = node.src;
       } else if (node.src) {
@@ -405,30 +472,43 @@ function renderNode(node) {
         img.src = node.src;
         el.appendChild(img);
       }
-      break;
-    default: el = document.createElement("div");
-  }
-  if (node.css) el.setAttribute("style", css(node.css));
-  el.dataset.ruoKind = node.kind.toLowerCase();
-  if (node.kind === "Text") el.dataset.ruoText = "";
-  if (node.role) el.dataset.ruoRole = node.role;
-  for (const [name, value] of Object.entries(node.aria || {})) el.setAttribute(name, value);
-  if (node.className) el.className = node.className;
-  if (node.press || node.events) {
-    // One delegated listener per event type handles the whole document.
-    if (node.press) el.dataset.ruoPress = "";
-    el.dataset.ruoId = node.id;
-    if (node.events) el.dataset.ruoEvents = node.events.join(" ");
-  }
-  if (node.kind === "Input" || node.kind === "TextInput") {
-    el.value = node.value || "";
-    el.placeholder = node.placeholder || "";
-    if (node.change) {
-      el.addEventListener("input", () => sendEvent(node.id, "change", { value: el.value }));
     }
   }
-  for (const child of node.children || []) el.appendChild(renderNode(child));
+}
+
+function patchNode(node, existing) {
+  if (node.text !== undefined) {
+    if (existing && existing.nodeType === Node.TEXT_NODE) {
+      if (existing.textContent !== node.text) existing.textContent = node.text;
+      return existing;
+    }
+    return document.createTextNode(node.text);
+  }
+  let el = existing;
+  const tag = tagFor(node);
+  if (!el || el.nodeType !== Node.ELEMENT_NODE || el.tagName.toLowerCase() !== tag) {
+    el = document.createElement(tag);
+  }
+  applyNode(el, node);
+  // An Image owns its content (see applyNode): do not reconcile it away.
+  if (node.kind !== "Image") patchChildren(el, node.children || []);
   return el;
+}
+
+function patchChildren(parent, children) {
+  // Positional reconciliation: the server sends the whole tree in order, so
+  // a stable position keeps its DOM node (and its focus, scroll, selection).
+  const existing = Array.from(parent.childNodes);
+  for (let index = 0; index < children.length; index++) {
+    const next = patchNode(children[index], existing[index]);
+    if (next !== existing[index]) {
+      if (existing[index]) parent.replaceChild(next, existing[index]);
+      else parent.appendChild(next);
+    }
+  }
+  for (let index = children.length; index < existing.length; index++) {
+    existing[index].remove();
+  }
 }
 
 document.body.addEventListener("click", (event) => {
@@ -496,6 +576,8 @@ function sendPointerEvent(type, event) {
     path,
     x: event.clientX - rect.left,
     y: event.clientY - rect.top,
+    pageX: event.pageX,
+    pageY: event.pageY,
     button: event.button,
     buttons: event.buttons,
     pointerId: event.pointerId,
@@ -649,6 +731,11 @@ for (const type of ["copy", "cut", "paste"]) {
     const data = type === "paste"
       ? (clipboard ? clipboard.getData("text/plain") : "")
       : (selection ? selection.toString() : "");
+    // A Ruo selection is not a DOM selection: the app publishes its text on
+    // the node so copy and cut can reach the system clipboard.
+    if (type !== "paste" && clipboard && target.dataset.ruoClipboard !== undefined) {
+      clipboard.setData("text/plain", target.dataset.ruoClipboard);
+    }
     sendEvent(Number(target.dataset.ruoId), type, {
       path: ruoPath(target),
       data,
@@ -721,7 +808,13 @@ for (const type of ["transitionrun", "transitionstart", "transitionend", "transi
 
 function applyToBody(node, baseCss) {
   // The app root is <body> itself (body.app), not a child div.
-  const merged = { ...(baseCss || {}), ...(node.css || {}) };
+  const base = { ...(baseCss || {}) };
+  // The viewport minimum only fills a missing dimension, like the engine:
+  // an explicit width/height on the app root wins, or the body would be
+  // 100vw wide in the browser and 300px in the native engines.
+  if (node.css && node.css.width !== undefined) delete base["min-width"];
+  if (node.css && node.css.height !== undefined) delete base["min-height"];
+  const merged = { ...base, ...(node.css || {}) };
   document.body.setAttribute("style", css(merged));
   if (node.role) document.body.dataset.ruoRole = node.role;
   document.body.className = node.className || "";
@@ -735,19 +828,18 @@ function applyToBody(node, baseCss) {
 function renderTree(tree) {
   // Root -> body; its first child is the app root, also mapped onto body.
   const nodes = tree.kind === "Root" ? tree.children : [tree];
-  document.body.replaceChildren();
   document.body.className = "";
   delete document.body.dataset.ruoPress;
   delete document.body.dataset.ruoId;
   delete document.body.dataset.ruoEvents;
   if (!nodes.length) {
     document.body.setAttribute("style", css(tree.css || {}));
+    patchChildren(document.body, []);
     return;
   }
   const first = nodes[0];
   applyToBody(first, tree.kind === "Root" ? tree.css : null);
-  for (const child of first.children || []) document.body.appendChild(renderNode(child));
-  for (const extra of nodes.slice(1)) document.body.appendChild(renderNode(extra));
+  patchChildren(document.body, [...(first.children || []), ...nodes.slice(1)]);
 }
 
 const CACHED_TREE = "ruo-tree";
@@ -766,8 +858,22 @@ try {
   if (saved) renderTree(JSON.parse(saved));
 } catch (error) {}
 
+function environmentQuery() {
+  // What the browser observes, so @media rules and viewport units resolve
+  // server-side exactly as they do here.
+  const matches = (query) => (window.matchMedia(query).matches ? 1 : 0);
+  return (
+    "?dark=" + matches("(prefers-color-scheme: dark)") +
+    "&reduce=" + matches("(prefers-reduced-motion: reduce)") +
+    "&hover=" + matches("(hover: hover)") +
+    "&fine=" + matches("(pointer: fine)") +
+    "&w=" + Math.round(window.innerWidth) +
+    "&h=" + Math.round(window.innerHeight)
+  );
+}
+
 function connect() {
-  const events = new EventSource("/events");
+  const events = new EventSource("/events" + environmentQuery());
   events.onmessage = (message) => {
     cacheTree(message.data);
     renderTree(JSON.parse(message.data));
@@ -875,6 +981,9 @@ def _makeHandler(
                 self.end_headers()
                 return
             if path == "/events":
+                query = parse_qs(urlparse(self.path).query)
+                if any(name in query for name in ("dark", "reduce", "hover", "fine", "w", "h")):
+                    webApp.adoptBrowserEnvironment(query)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
@@ -1019,6 +1128,21 @@ def _makeHandler(
     return Handler
 
 
+class _QuietServer(httpServer.ThreadingHTTPServer):
+    """Threading HTTP server that stays quiet when a client disconnects.
+
+    A browser that closes a tab or navigates away aborts its pending
+    requests; the resulting BrokenPipeError/ConnectionResetError is normal
+    and must not print a traceback in the dev terminal.
+    """
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        error = sys.exception()
+        if isinstance(error, (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(
     app: Element | Callable[[], Element],
     *,
@@ -1043,7 +1167,7 @@ def serve(
     # Ruo Go's native runtime syncs the project from here (/source.zip).
     webApp.sourceRoot = Path(watch) if watch is not None else None
     webApp.render()
-    httpd = httpServer.ThreadingHTTPServer((host, port), _makeHandler(webApp, pairing))
+    httpd = _QuietServer((host, port), _makeHandler(webApp, pairing))
     url = f"http://{host}:{httpd.server_address[1]}/"
     stop = threading.Event()
     restoreKeys = _installCommands(webApp, httpd, pairing) if commands else (lambda: None)
