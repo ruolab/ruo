@@ -1,5 +1,6 @@
 """Run the ELUI gallery with the Skia renderer."""
 
+import sys
 from pathlib import Path
 
 from ruo import View
@@ -7,10 +8,13 @@ from ruo.element import el
 from ruo.css import stylesheetFromCss
 from ruo_lang.import_hook import install
 from ruo_skia.gsk import run
-from tokens import arbitraryClasses
-from utils.tailwind import tailwindCss
 
 ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from tokens import arbitraryClasses  # noqa: E402
+from utils.tailwind import tailwindCss  # noqa: E402
+
 install([ROOT])
 
 
