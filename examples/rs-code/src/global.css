@@ -1,0 +1,44 @@
+/* Base styles for rs-code.
+   Colors come from theme.py (inline styles); this file only sets what every
+   backend shares: the app frame, pointer cursors and hover feedback. */
+
+.app {
+    width: 100%;
+    height: 100%;
+    font-size: 13px;
+}
+
+.row {
+    cursor: pointer;
+}
+
+/* The theme class on the root picks the hover tint. */
+.app.dark .row:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+.app.light .row:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+.app.dark .row:active {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.app.light .row:active {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+
+/* Chrome-like thin scrollbars on the web. */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: #4E4E4E;
+}
+
+::-webkit-scrollbar-track {
+    background-color: transparent;
+}
