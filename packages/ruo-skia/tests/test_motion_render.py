@@ -322,7 +322,7 @@ def test_named_scroll_timeline_is_wired_from_the_stylesheet() -> None:
         View(
             id="scroller",
             style=Style(width=100, height=100, overflowY="scroll"),
-            children=[View(className="animated", style=Style(width=100, height=300))],
+            children=[View(className="animated", style=Style(width=100, height=300, flexShrink=0))],
         )
     )
     scroller = containerNode.children[0]

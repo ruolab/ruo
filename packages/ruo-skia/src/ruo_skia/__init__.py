@@ -27,6 +27,7 @@ from ruo.events import (
     DragEvent,
     FocusEvent,
     KeyboardEvent,
+    PointerEvent,
     ScrollEvent,
     TransitionEvent,
 )
@@ -267,7 +268,8 @@ def _fontSize(style: Style) -> float:
         text = value.strip().lower()
         with contextlib.suppress(ValueError):
             return float(text[:-2] if text.endswith("px") else text)
-    return 14.0
+    # CSS initial font-size (medium = 16px), what the browser uses.
+    return 16.0
 
 
 def _component(token: str, scale: float = 1.0) -> float:
@@ -745,6 +747,7 @@ class SkiaBackend:
         self._fontFaces: dict[str, list[tuple[str, tuple[tuple[int, int], ...]]]] = {}
         self._hoveredNode: Any = None
         self._pressedNode: Any = None
+        self._pointerTarget: Any = None
         self._focusedNode: Any = None
         self._viewTransition: dict[str, Any] | None = None
         # Animation/transition events awaiting dispatch by the GTK pump.
@@ -920,8 +923,30 @@ class SkiaBackend:
     def measureBaseline(self, text: str, style: Style, maxWidth: float) -> tuple[float, float]:
         """(ascent, descent) of the text, in CSS pixels."""
         del text, maxWidth
-        metrics = self._font(style).getMetrics()
-        return -metrics.fAscent, metrics.fDescent
+        if skia is not None:
+            metrics = self._font(style).getMetrics()
+            return -metrics.fAscent, metrics.fDescent
+        ctx = self._measureContext()
+        if ctx is not None:
+            self._selectCairoFont(ctx, style)
+            ascent, descent = ctx.font_extents()[:2]
+            return ascent, descent
+        size = _fontSize(style)
+        return size * 0.8, size * 0.2
+
+    def _selectCairoFont(self, ctx: Any, style: Style) -> int:
+        """Configure a Cairo context with the font of *style*; return its weight."""
+        import cairo
+
+        weight = (
+            cairo.FONT_WEIGHT_BOLD
+            if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
+            else cairo.FONT_WEIGHT_NORMAL
+        )
+        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
+        ctx.set_font_size(_fontSize(style))
+        ctx.set_font_options(self._cairoFontOptions(cairo))
+        return weight
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
         if self.textMeasurer is not None:
@@ -939,7 +964,11 @@ class SkiaBackend:
             font = self._font(style)
             lines = _textLines(text, maxWidth, font.measureText, style)
             width = max((font.measureText(line) for line in lines), default=0.0)
-            return Size(width, max(len(lines), 1) * lineHeight)
+            clamp = style.lineClamp
+            visible = max(len(lines), 1)
+            if isinstance(clamp, int) and clamp > 0:
+                visible = min(visible, clamp)
+            return Size(width, visible * lineHeight)
         return self.measureTextCairo(text, style, maxWidth)
 
     def measureTextCairo(self, text: str, style: Style, maxWidth: float) -> Size:
@@ -951,21 +980,18 @@ class SkiaBackend:
         )
         ctx = self._measureContext()
         if ctx is not None:
-            import cairo
-
-            weight = (
-                cairo.FONT_WEIGHT_BOLD
-                if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
-                else cairo.FONT_WEIGHT_NORMAL
+            self._selectCairoFont(ctx, style)
+            lines = _textLines(
+                text, maxWidth, lambda value: ctx.text_extents(value).x_advance, style
             )
-            ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
-            ctx.set_font_size(fontSize)
-            ctx.set_font_options(self._cairoFontOptions(cairo))
-            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
-            width = max((ctx.text_extents(line).width for line in lines), default=0.0)
+            width = max((ctx.text_extents(line).x_advance for line in lines), default=0.0)
             if maxWidth > 0:
                 width = min(width, maxWidth)
-            return Size(width, max(len(lines), 1) * lineHeight)
+            clamp = style.lineClamp
+            visible = max(len(lines), 1)
+            if isinstance(clamp, int) and clamp > 0:
+                visible = min(visible, clamp)
+            return Size(width, visible * lineHeight)
         charWidth = fontSize * 0.56
         width = len(text) * charWidth
         lineCount = 1
@@ -4417,17 +4443,8 @@ class SkiaBackend:
         )
         if not text:
             return
-        import cairo
-
         size = _fontSize(style)
-        weight = (
-            cairo.FONT_WEIGHT_BOLD
-            if str(style.fontWeight).lower() in {"bold", "700", "600", "semibold"}
-            else cairo.FONT_WEIGHT_NORMAL
-        )
-        ctx.select_font_face(self._family(style), cairo.FONT_SLANT_NORMAL, weight)
-        ctx.set_font_size(size)
-        ctx.set_font_options(self._cairoFontOptions(cairo))
+        weight = self._selectCairoFont(ctx, style)
         rawLineHeight = style.lineHeight
         lineHeight = float(rawLineHeight) if isinstance(rawLineHeight, (int, float)) else size * 1.4
         r, g, b, a = self._cairoColor(style.color or "#FAFAFA", opacity)
@@ -4458,7 +4475,9 @@ class SkiaBackend:
         )
         lines = self._textCache.get(key)
         if lines is None:
-            lines = _textLines(text, maxWidth, lambda value: ctx.text_extents(value).width, style)
+            lines = _textLines(
+                text, maxWidth, lambda value: ctx.text_extents(value).x_advance, style
+            )
             if len(self._textCache) > 1024:
                 self._textCache.clear()
             self._textCache[key] = lines
@@ -4472,7 +4491,7 @@ class SkiaBackend:
         for index, line in enumerate(lines):
             if not line:
                 continue
-            lineWidth = ctx.text_extents(line).width + spacing * max(len(line) - 1, 0)
+            lineWidth = ctx.text_extents(line).x_advance + spacing * max(len(line) - 1, 0)
             offset = 0.0
             if align == "center":
                 offset = (maxWidth - lineWidth) / 2
@@ -4728,7 +4747,7 @@ class SkiaBackend:
             lines = _textLines(
                 text,
                 innerWidth,
-                lambda entry: ctx.text_extents(entry).width,
+                lambda entry: ctx.text_extents(entry).x_advance,
                 replace(renderStyle, whiteSpace="pre-wrap"),
             )
             firstY = frame.y + 2 + ascent
@@ -4906,6 +4925,19 @@ def _readSourceText(source: str) -> str | None:
 
 
 def _rasterSvgMarkup(markup: str, frame: Frame) -> Any:
+    # Preferred: Skia's own SVG DOM, available wherever skia-python is.
+    if skia is not None and hasattr(skia, "SVGDOM"):
+        try:
+            w = max(1, int(frame.width or 24))
+            h = max(1, int(frame.height or 24))
+            dom = skia.SVGDOM.MakeFromStream(skia.MemoryStream(markup.encode("utf-8")))
+            if dom is not None:
+                surface = skia.Surface(w, h)
+                dom.setContainerSize(skia.Size.Make(w, h))
+                dom.render(surface.getCanvas())
+                return surface.makeImageSnapshot()
+        except Exception:
+            pass
     # Fallback: rasterize via librsvg/cairo when available.
     try:
         import cairo
@@ -9092,15 +9124,39 @@ def run(
                 if items:
                     focusNode(items[0])
 
+        def pointerEvent(
+            eventType: str, x: float, y: float, target: Any, button: int = 0, buttons: int = 0
+        ) -> Any:
+            """Dispatch a DOM-shaped pointer event at window (x, y)."""
+            if target is None:
+                return None
+            return dispatchEvent(
+                PointerEvent(
+                    eventType,
+                    x=x,
+                    y=y,
+                    page_x=x,
+                    page_y=y,
+                    button=button,
+                    buttons=buttons,
+                    pointer_type="mouse",
+                ),
+                target,
+            )
+
         def onClick(_gesture: Any, _n: int, x: float, y: float) -> None:
             node = state["node"]
             if node is None:
                 return
             hits = _hit(node, x + state["scrollX"], y + state["scroll"])
-            # focus text input if clicked
+            if hits:
+                result = pointerEvent("pointerdown", x, y, hits[-1], button=1, buttons=1)
+                if result is not None and result.calls:
+                    backend._pointerTarget = hits[-1]
+            # focus text input or a keyboard surface (tabIndex) if clicked
             focused = None
             for item in reversed(hits):
-                if item.kind == "Input":
+                if item.kind == "Input" or item.props.get("tabIndex") is not None:
                     focused = item
                     break
             focusNode(focused)
@@ -9257,7 +9313,18 @@ def run(
 
         def onMotion(_controller: Any, x: float, y: float) -> None:
             state["pointer"] = (x, y)
+            if backend._pointerTarget is not None:
+                # Pointer capture: a drag keeps receiving moves outside its handle.
+                pointerEvent("pointermove", x, y, backend._pointerTarget, buttons=1)
+                requestRedraw()
             updateHoverAt(x, y)
+
+        def onRelease(_gesture: Any, _n: int, x: float, y: float) -> None:
+            target = backend._pointerTarget
+            if target is not None:
+                backend._pointerTarget = None
+                pointerEvent("pointerup", x, y, target)
+                requestRedraw()
 
         def onScroll(controller: Any, dx: float, dy: float) -> bool:
             unit = Gdk.ScrollUnit.WHEEL
@@ -9452,6 +9519,7 @@ def run(
 
         click = Gtk.GestureClick()
         click.connect("pressed", onClick)
+        click.connect("released", onRelease)
         picture.add_controller(click)
 
         key = Gtk.EventControllerKey()

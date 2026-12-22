@@ -1895,6 +1895,22 @@ _KEY_KP_ENTER = 0xFF8D
 _KEY_ESCAPE = 0xFF1B
 
 
+def _readClipboardText(clipboard: Any, callback: Callable[[str], None]) -> None:
+    """Read the clipboard text asynchronously into *callback*.
+
+    GTK delivers the text later on the main loop; a clipboard without the
+    async reader (or a failing read) leaves the callback uncalled.
+    """
+
+    def done(source: Any, result: Any) -> None:
+        with contextlib.suppress(Exception):
+            callback(source.read_text_finish(result))
+
+    reader = getattr(clipboard, "read_text_async", None)
+    if reader is not None:
+        reader(None, done)
+
+
 def _clipboardText(clipboard: Any) -> Callable[[str], None] | None:
     """A function putting text on *clipboard*, across GTK 4 versions."""
     if clipboard is None:
@@ -3543,6 +3559,12 @@ def run(
                     return True
             selectionNode = state.get("selectionNode")
             shortcutMods = bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
+            display = Gdk.Display.get_default()
+            clipboard = display.get_clipboard() if display is not None else None
+
+            def readClipboard(callback: Callable[[str], None]) -> None:
+                _readClipboardText(clipboard, callback)
+
             clipboardKind = {
                 Gdk.KEY_c: "copy",
                 Gdk.KEY_C: "copy",
@@ -3554,17 +3576,43 @@ def run(
             if shortcutMods and clipboardKind is not None:
                 target = focused if focused is not None else selectionNode
                 if target is not None:
+                    if (
+                        clipboardKind == "paste"
+                        and not (focused is not None and focused.kind == "Input")
+                        and callable(target.props.get("onPaste"))
+                    ):
+                        # The system text arrives asynchronously: read it, then
+                        # dispatch one paste carrying it (the app falls back to
+                        # its own clipboard when the text is empty).
+                        def pasted(text: str, target: Any = target) -> None:
+                            dispatchEvent(ClipboardEvent("paste", data=text), nodePath(target))
+                            view.queue_draw()
+
+                        readClipboard(pasted)
+                        return True
                     result = dispatchEvent(
                         ClipboardEvent(
                             clipboardKind,
-                            # The paste payload arrives asynchronously from
-                            # Gdk.Clipboard; the handler still gets the event.
                             data="" if clipboardKind == "paste" else selectedText(),
                         ),
                         nodePath(target),
                     )
                     if result is not None and result.default_prevented:
                         return True
+                    if (
+                        result is not None
+                        and result.calls
+                        and clipboardKind in ("copy", "cut")
+                        and not (focused is not None and focused.kind == "Input")
+                    ):
+                        # The app handled copy/cut: put its selection on the
+                        # system clipboard, the DOM's own copy would be empty.
+                        copied = selectedText()
+                        display = Gdk.Display.get_default()
+                        if copied and display is not None:
+                            setter = _clipboardText(display.get_clipboard())
+                            if setter is not None:
+                                setter(copied)
             if (
                 bool(mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK))
                 and keyval in (Gdk.KEY_a, Gdk.KEY_A)
@@ -3644,18 +3692,6 @@ def run(
             focused = state.get("focused")
             if focused is None or focused.kind != "Input":
                 return False
-            display = Gdk.Display.get_default()
-            clipboard = display.get_clipboard() if display is not None else None
-
-            def readClipboard(callback: Callable[[str], None]) -> None:
-                def done(source: Any, result: Any) -> None:
-                    with contextlib.suppress(Exception):
-                        callback(source.read_text_finish(result))
-
-                reader = getattr(clipboard, "read_text_async", None)
-                if reader is not None:
-                    reader(None, done)
-
             uni = Gdk.keyval_to_unicode(keyval)
             handled = _editInput(
                 focused,

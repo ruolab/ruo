@@ -85,6 +85,8 @@ def test_ime_commit_reaches_runtime_listeners(gtk: Any) -> None:
     root.render(
         View(
             onInput=lambda event: seen.append((event.type, event.data or "")),
+            onCompositionStart=lambda event: seen.append((event.type, event.data or "")),
+            onCompositionUpdate=lambda event: seen.append((event.type, event.data or "")),
             onCompositionEnd=lambda event: seen.append((event.type, event.data)),
         )
     )
@@ -113,8 +115,13 @@ def test_ime_commit_reaches_runtime_listeners(gtk: Any) -> None:
     ime.commit("日本")
 
     # The real Gtk.IMContextSimple emitted the signals; the runtime delivered
-    # the DOM events to the mounted View.
-    assert seen == [("compositionend", "日本"), ("input", "日本")]
+    # the DOM events to the mounted View, in DOM order.
+    assert seen == [
+        ("compositionstart", ""),
+        ("compositionupdate", "に"),
+        ("compositionend", "日本"),
+        ("input", "日本"),
+    ]
 
 
 def test_real_gesture_zoom_and_rotate_signals(gtk: Any) -> None:

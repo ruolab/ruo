@@ -530,6 +530,7 @@ def test_transform_matrix_round_trip() -> None:
 
 def test_hit_testing_follows_transforms() -> None:
     pytest.importorskip("cairo")
+    pytest.importorskip("skia")
     backend = SkiaBackend()
     root = backend.createInstance("View", {"style": Style(width=200, height=100)})
     child = backend.createInstance(
@@ -1697,6 +1698,37 @@ def test_edit_input_behaves_like_an_html_field() -> None:
     assert node.props["_caretIndex"] == 5
 
 
+def test_clipboard_read_uses_the_available_gtk_api() -> None:
+    from ruo_skia.gsk import _readClipboardText
+
+    class Source:
+        def read_text_finish(self, result: object) -> str:
+            return "pasted text"
+
+    class NewClipboard:
+        def read_text_async(self, cancellable: object, done: object) -> None:
+            done(Source(), None)  # type: ignore[operator]
+
+    seen: list[str] = []
+    _readClipboardText(NewClipboard(), seen.append)
+    assert seen == ["pasted text"]
+    # A clipboard without the async reader leaves the callback uncalled.
+    _readClipboardText(object(), seen.append)
+    assert seen == ["pasted text"]
+
+    # A failing read is swallowed, not raised on the GTK main loop.
+    class BrokenSource(Source):
+        def read_text_finish(self, result: object) -> str:
+            raise RuntimeError("no text")
+
+    class BrokenClipboard:
+        def read_text_async(self, cancellable: object, done: object) -> None:
+            done(BrokenSource(), None)  # type: ignore[operator]
+
+    _readClipboardText(BrokenClipboard(), seen.append)
+    assert seen == ["pasted text"]
+
+
 def test_clipboard_text_uses_the_available_gtk_api() -> None:
     class OldClipboard:
         def __init__(self) -> None:
@@ -2081,3 +2113,34 @@ def test_ime_commit_and_preedit_reach_the_handlers() -> None:
 
     assert preedits == ["e\u0301"]
     assert commits == ["\u00e9"]
+
+
+def test_text_measure_uses_the_css_line_height() -> None:
+    """The default line height is 1.4 x the font size, like the web CSS.
+
+    The web client sets ``line-height: 1.4`` on text; a native backend with a
+    different default would layout the same text at a different height.
+    """
+    backend = SkiaBackend()
+    size = backend.measureText("hello", Style(fontSize=20), 0)
+    assert size.height == pytest.approx(20 * 1.4)
+
+
+def test_text_measure_honors_an_explicit_line_height() -> None:
+    """An explicit lineHeight wins over the 1.4 default."""
+    backend = SkiaBackend()
+    size = backend.measureText("hello", Style(fontSize=20, lineHeight=30), 0)
+    assert size.height == pytest.approx(30)
+
+
+def test_text_measure_wraps_at_the_same_words_as_the_browser() -> None:
+    """Wrapping uses the real shaper, so the line count matches the browser's.
+
+    The browser measured this exact text at 200 px wide in 3 lines (see the
+    web backend's text-metrics e2e test); the native shaper must agree.
+    """
+    pytest.importorskip("skia")
+    backend = SkiaBackend()
+    text = "the quick brown fox jumps over the lazy dog again and again"
+    size = backend.measureText(text, Style(), 200)
+    assert size.height == pytest.approx(3 * 16 * 1.4, abs=1.0)
