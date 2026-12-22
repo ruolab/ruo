@@ -40,6 +40,13 @@ _JUSTIFY = {
     "flex-end": "end",
     "end": "end",
 }
+# Pack only knows start/center/end: these justify modes are emulated with
+# expanding spacers (see _syncSpacers). Values are (at the ends, between).
+_SPACER_WEIGHTS = {
+    "space-between": (0, 1),
+    "space-around": (1, 2),
+    "space-evenly": (1, 1),
+}
 # Pack only knows physical alignments: logical ones map left-to-right.
 _TEXT_ALIGN = {
     "left": "left",
@@ -87,6 +94,16 @@ class TogaBackend:
         # bottom, left).
         self._margins: dict[int, _Edges] = {}
         self._paddings: dict[int, tuple[_Edges, bool]] = {}
+        # Emulated spacing for justify modes Pack cannot express.
+        self._spacers: dict[int, list[Any]] = {}
+        self._justify: dict[int, str | None] = {}
+        # flex-wrap emulation: the real children of a wrapping box grouped
+        # into one toga.Box per line, according to the engine's frames.
+        self._wrapParents: dict[int, Any] = {}
+        self._wrapReal: dict[int, list[Any]] = {}
+        self._wrapLines: dict[int, list[Any]] = {}
+        self._wrapDirection: dict[int, str] = {}
+        self._gridParents: dict[int, Any] = {}
 
     # -- tree ---------------------------------------------------------------
 
@@ -164,6 +181,9 @@ class TogaBackend:
             textBox.children.append(child)
             self._syncText(textBox)
             return
+        if id(parent) in self._wrapParents:
+            self._appendWrapped(parent, child)
+            return
         if child in parent.children:
             self.removeChild(parent, child, forget=False)
         siblings = parent.children
@@ -173,12 +193,24 @@ class TogaBackend:
         if previous is not None:
             self._placeChild(parent, previous)
         self._placeChild(parent, child)
+        if id(parent) in self._justify:
+            self._syncSpacers(parent)
 
     def removeChild(self, parent: Any, child: Any, *, forget: bool = True) -> None:
         textBox = self._textBoxes.get(id(parent))
         if textBox is not None and isinstance(child, _TextNode):
             textBox.children.remove(child)
             self._syncText(textBox)
+            return
+        if id(parent) in self._wrapParents:
+            real = self._wrapReal.get(id(parent), [])
+            if child in real:
+                real.remove(child)
+            for line in self._wrapLines.get(id(parent), []):
+                if child in line.children:
+                    line.remove(child)
+                    break
+            self._regroup(parent)
             return
         if forget:
             self._textBoxes.pop(id(child), None)
@@ -187,6 +219,8 @@ class TogaBackend:
             self._css.pop(id(child), None)
             self._margins.pop(id(child), None)
             self._paddings.pop(id(child), None)
+            self._spacers.pop(id(child), None)
+            self._justify.pop(id(child), None)
         siblings = parent.children
         edge = bool(siblings) and (siblings[0] is child or siblings[-1] is child)
         parent.remove(child)
@@ -206,10 +240,14 @@ class TogaBackend:
             self._syncText(textBox)
 
     def setFrame(self, node: Any, frame: Frame) -> None:
-        """Toga owns placement: frames are ignored until the Skia renderer."""
+        """Toga owns placement: frames only drive the flex-wrap grouping."""
+        node._ruoFrame = frame
+        owner = getattr(node, "_ruoWrapOwner", None)
+        if owner is not None:
+            self._regroup(owner)
 
     def measureText(self, text: str, style: Style, maxWidth: float) -> Size:
-        fontSize = style.fontSize or 14.0
+        fontSize = style.fontSize or 16.0
         charWidth = fontSize * 0.55
         rawLineHeight = style.lineHeight
         lineHeight = (
@@ -220,6 +258,9 @@ class TogaBackend:
         if maxWidth > 0 and width > maxWidth:
             lines = math.ceil(width / maxWidth)
             width = maxWidth
+        clamp = style.lineClamp
+        if isinstance(clamp, int) and clamp > 0:
+            lines = min(lines, clamp)
         return Size(width, lines * lineHeight)
 
     # -- internals ----------------------------------------------------------
@@ -248,6 +289,29 @@ class TogaBackend:
         _setPack(
             pack, "justify_content", _JUSTIFY.get((style.justifyContent or "").strip().lower())
         )
+        self._justify[id(widget)] = (style.justifyContent or "").strip().lower() or None
+        self._syncSpacers(widget)
+        wrap = (style.flexWrap or "").strip().lower()
+        if isinstance(widget, toga.Box):
+            grid = (style.display or "").strip().lower() in ("grid", "inline-grid")
+            if grid:
+                # Grid reuses the wrap machinery: the engine's frames give
+                # the rows and each cell's size (set in _regroup).
+                self._wrapParents[id(widget)] = widget
+                self._wrapReal.setdefault(id(widget), [])
+                self._wrapDirection[id(widget)] = "row"
+                self._gridParents[id(widget)] = widget
+                _setPack(pack, "direction", "column")
+            elif wrap in ("wrap", "wrap-reverse"):
+                self._wrapParents[id(widget)] = widget
+                self._wrapReal.setdefault(id(widget), [])
+                original = direction or "column"
+                self._wrapDirection[id(widget)] = original
+                # The children are lines now: the box stacks them on the
+                # other axis and each line keeps the original direction.
+                _setPack(pack, "direction", "column" if original == "row" else "row")
+            elif id(widget) in self._wrapParents:
+                self._unwrap(widget)
         gap = self._px(style.gap)
         if hasattr(pack, "gap"):
             _setPack(pack, "gap", int(gap) if gap is not None else None)
@@ -290,6 +354,140 @@ class TogaBackend:
                 value = self._px(getattr(style, prop))
             values.append(max(int(value), 0) if value is not None else 0)
         return (values[0], values[1], values[2], values[3])
+
+    def _syncSpacers(self, widget: Any) -> None:
+        """Emulate space-between/around/evenly with expanding spacers.
+
+        Pack only knows start/center/end, but GTK gives the leftover space
+        equally to the children that expand, so the gap weight is the spacer
+        count: 0/1 between children is space-between, 1/2 is space-around
+        (half gaps at the ends) and 1/1 is space-evenly.
+        """
+        if not isinstance(widget, toga.Box):
+            return
+        previous = self._spacers.pop(id(widget), [])
+        for spacer in previous:
+            if spacer in widget.children:
+                widget.remove(spacer)
+        weights = _SPACER_WEIGHTS.get(self._justify.get(id(widget)) or "")
+        if weights is None:
+            if previous:
+                for child in widget.children:
+                    self._placeChild(widget, child)
+            return
+        start, between = weights
+        children = list(widget.children)
+        if len(children) < 2:
+            return
+        positions: list[int] = [0] * start
+        for index in range(len(children) - 1):
+            positions.extend([index + 1] * between)
+        positions.extend([len(children)] * start)
+
+        spacers: list[Any] = []
+        # Reverse order: inserting at a higher index never shifts the lower ones.
+        for position in reversed(positions):
+            spacer = toga.Box()
+            native = getattr(getattr(spacer, "_impl", None), "native", None)
+            if native is not None:
+                with contextlib.suppress(Exception):
+                    native.set_hexpand(True)
+            widget.insert(position, spacer)
+            spacers.append(spacer)
+        self._spacers[id(widget)] = spacers
+        # The end spacers now carry the box's padding.
+        for child in widget.children:
+            self._placeChild(widget, child)
+
+    def _lineBox(self, parent: Any) -> Any:
+        """An empty line container keeping the parent's original direction."""
+        direction = self._wrapDirection.get(id(parent), "row")
+        return toga.Box(style=Pack(direction=direction))
+
+    def _appendWrapped(self, parent: Any, child: Any) -> None:
+        """Add *child* to a wrapping box; it is grouped into a line."""
+        real = self._wrapReal.setdefault(id(parent), [])
+        if child in real:
+            real.remove(child)
+        real.append(child)
+        lines = self._wrapLines.setdefault(id(parent), [])
+        if not lines:
+            line = self._lineBox(parent)
+            lines.append(line)
+            parent.add(line)
+        child._ruoWrapOwner = parent
+        self._regroup(parent)
+
+    def _regroup(self, parent: Any) -> None:
+        """Group the children into lines from their frames, top to bottom."""
+        real = self._wrapReal.get(id(parent), [])
+        lines = self._wrapLines.setdefault(id(parent), [])
+        if not real:
+            for line in lines:
+                if line in parent.children:
+                    parent.remove(line)
+            lines.clear()
+            return
+
+        def position(child: Any) -> tuple[float, float, int]:
+            frame = getattr(child, "_ruoFrame", None)
+            if frame is None:
+                return (float("inf"), 0.0, real.index(child))
+            return (round(frame.y, 1), frame.x, real.index(child))
+
+        ordered = sorted(real, key=position)
+        groups: list[list[Any]] = []
+        currentLine: float | None = None
+        for child in ordered:
+            top = position(child)[0]
+            if top != currentLine:
+                groups.append([])
+                currentLine = top
+            groups[-1].append(child)
+
+        while len(lines) < len(groups):
+            line = self._lineBox(parent)
+            lines.append(line)
+            parent.add(line)
+        while len(lines) > len(groups):
+            line = lines.pop()
+            if line in parent.children:
+                parent.remove(line)
+
+        for line, members in zip(lines, groups, strict=False):
+            for member in members:
+                if member in line.children:
+                    line.remove(member)
+            for member in members:
+                for other in lines:
+                    if other is not line and member in other.children:
+                        other.remove(member)
+                line.add(member)
+                member._ruoWrapOwner = parent
+                if id(parent) in self._gridParents:
+                    # The engine's frames are the grid geometry: give each
+                    # cell its computed size so the columns align.
+                    frame = getattr(member, "_ruoFrame", None)
+                    pack = getattr(member, "style", None)
+                    if frame is not None and isinstance(pack, Pack):
+                        _setPack(pack, "width", max(int(frame.width), 0))
+                        _setPack(pack, "height", max(int(frame.height), 0))
+
+    def _unwrap(self, widget: Any) -> None:
+        """Put the children back directly under *widget* (no longer wrapping)."""
+        key = id(widget)
+        self._wrapParents.pop(key, None)
+        self._wrapDirection.pop(key, None)
+        self._gridParents.pop(key, None)
+        real = self._wrapReal.pop(key, [])
+        for line in self._wrapLines.pop(key, []):
+            for child in list(line.children):
+                line.remove(child)
+            if line in widget.children:
+                widget.remove(line)
+        for child in real:
+            child._ruoWrapOwner = None
+            widget.add(child)
 
     def _placeChild(self, parent: Any, child: Any) -> None:
         """Set *child*'s margins: its own plus *parent*'s padding.
@@ -378,6 +576,13 @@ class TogaBackend:
         radius = self._px(style.borderRadius)
         if radius is not None:
             rules.append(f"border-radius: {int(radius)}px;")
+        clip = style.clipPath
+        if isinstance(clip, str):
+            shape = clip.strip().lower()
+            if radius is None and shape.startswith(("circle(", "ellipse(")):
+                # GTK rejects clip-path; a 50% radius is the closest it gets
+                # to a circular clip (an ellipse on a non-square box).
+                rules.append("border-radius: 50%;")
         borderColor = self._cssColor(style.borderColor) or "rgba(255, 255, 255, 0.1)"
         width = self._px(style.borderWidth)
         if width is not None:
@@ -401,6 +606,25 @@ class TogaBackend:
         bg = self._cssColor(style.backgroundColor)
         if bg is not None:
             rules.append(f"background-color: {bg};")
+        # What GTK's CSS can express on top of Pack (probed against GTK4):
+        # shadows, gradients, transforms and filters. clip-path is rejected
+        # by the GTK parser, so it stays web-only for now.
+        shadow = style.boxShadow
+        if isinstance(shadow, str) and shadow.strip():
+            rules.append(f"box-shadow: {shadow};")
+        background = style.backgroundImage
+        if isinstance(background, str) and background.strip() and "url(" not in background.lower():
+            # url() would make GTK fetch a resource: only gradients go native.
+            rules.append(f"background-image: {background};")
+        transform = style.transform
+        if isinstance(transform, str) and transform.strip():
+            rules.append(f"transform: {transform};")
+        filterValue = style.filter
+        if isinstance(filterValue, str) and filterValue.strip():
+            rules.append(f"filter: {filterValue};")
+        textShadow = style.textShadow
+        if isinstance(textShadow, str) and textShadow.strip():
+            rules.append(f"text-shadow: {textShadow};")
         fg = self._cssColor(style.color)
         if fg is not None:
             rules.append(f"color: {fg};")

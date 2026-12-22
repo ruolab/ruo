@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
 
@@ -247,3 +248,192 @@ def test_text_padding_insets_its_label() -> None:
     backend = TogaBackend()
     node = backend.createInstance("Text", {"style": Style(paddingHorizontal=6)})
     assert _margins(node.children[0]) == (0, 6, 0, 6)
+
+
+def test_compound_style_maps_to_the_native_pack() -> None:
+    """Every mapped style property reaches the native Pack consistently."""
+    backend = TogaBackend()
+    node = backend.createInstance(
+        "View",
+        {
+            "style": Style(
+                backgroundColor="#112233",
+                gap=4,
+                flexDirection="row",
+                alignItems="center",
+                justifyContent="center",
+                width=120,
+                height=40,
+            )
+        },
+    )
+
+    assert node.style.gap == 4
+    assert node.style.direction == "row"
+    assert node.style.align_items == "center"
+    assert node.style.justify_content == "center"
+    assert node.style.width == 120
+    assert node.style.height == 40
+    assert "17 34 51" in str(node.style.background_color)
+
+
+def test_unsupported_justify_content_degrades_to_the_pack_default() -> None:
+    """Pack only knows start/center/end: other CSS values fall back to start."""
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(justifyContent="space-between")})
+    assert node.style.justify_content == "start"
+
+
+def test_space_between_is_emulated_with_expanding_spacers() -> None:
+    """Pack cannot express space-between: expanding spacers between children do."""
+    backend = TogaBackend()
+    node = backend.createInstance(
+        "View", {"style": Style(justifyContent="space-between", height=100)}
+    )
+    for _ in range(3):
+        backend.appendChild(node, backend.createInstance("View", {}))
+
+    spacers = backend._spacers.get(id(node), [])
+    assert len(spacers) == 2, "one spacer between each pair of children"
+    for spacer in spacers:
+        assert spacer in node.children
+        native = getattr(getattr(spacer, "_impl", None), "native", None)
+        assert native is not None and native.get_hexpand()
+
+    # The spacers are removed when the justification changes.
+    backend.updateInstance(
+        node,
+        {"style": Style(justifyContent="center")},
+        {"style": Style(justifyContent="space-between")},
+    )
+    assert not backend._spacers.get(id(node))
+    assert all(spacer not in node.children for spacer in spacers)
+
+
+@pytest.mark.parametrize(
+    ("justify", "expected"),
+    [
+        # n=3 children; weights are (at the ends, between).
+        ("space-between", 2),  # 0/1: one between each pair
+        ("space-around", 6),  # 1/2: half gaps at the ends
+        ("space-evenly", 4),  # 1/1: equal gaps everywhere
+    ],
+)
+def test_space_distribution_is_emulated_with_spacers(justify: Any, expected: int) -> None:
+    """The spacer count encodes the gap weights GTK distributes equally."""
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(justifyContent=justify, height=100)})
+    for _ in range(3):
+        backend.appendChild(node, backend.createInstance("View", {}))
+
+    spacers = backend._spacers.get(id(node), [])
+    assert len(spacers) == expected, f"{justify}: {len(spacers)} spacers"
+
+
+def test_css_rules_cover_the_visual_properties_gtk_supports() -> None:
+    """Shadows, gradients, transforms and filters go to GTK's CSS."""
+    backend = TogaBackend()
+    rules = backend._cssRules(
+        Style(
+            boxShadow="0 2px 4px #00000033",
+            backgroundImage="linear-gradient(#FF0000, #0000FF)",
+            transform="translate(10px, 5px)",
+            filter="blur(2px)",
+            textShadow="1px 1px 2px #000000",
+        )
+    )
+    text = " ".join(rules)
+    assert "box-shadow: 0 2px 4px #00000033;" in text
+    assert "background-image: linear-gradient(#FF0000, #0000FF);" in text
+    assert "transform: translate(10px, 5px);" in text
+    assert "filter: blur(2px);" in text
+    assert "text-shadow: 1px 1px 2px #000000;" in text
+
+
+def test_css_rules_skip_url_backgrounds() -> None:
+    """url() backgrounds would make GTK fetch a resource: web-only."""
+    backend = TogaBackend()
+    rules = backend._cssRules(Style(backgroundImage="url(https://example.com/a.png)"))
+    assert "background-image" not in " ".join(rules)
+
+
+def test_flex_wrap_groups_children_into_lines() -> None:
+    """flex-wrap is emulated by grouping children into one Box per line."""
+    from ruo import Root
+    from ruo.layout import Size
+
+    backend = TogaBackend()
+    container = backend.createInstance("View", {})
+    root = Root(backend, container, size=Size(200, 300))
+    root.render(
+        View(
+            style=Style(width=200, flexDirection="row", flexWrap="wrap", gap=8),
+            children=[View(style=Style(width=90, height=30)) for _ in range(4)],
+        )
+    )
+
+    wrapping = container.children[0]
+    lines = backend._wrapLines.get(id(wrapping), [])
+    assert len(lines) == 2, f"expected 2 lines, got {len(lines)}"
+    assert all(len(line.children) == 2 for line in lines)
+    # Lines keep the original direction; the box stacks them on the other axis.
+    assert wrapping.style.direction == "column"
+    assert all(line.style.direction == "row" for line in lines)
+
+
+def test_flex_wrap_is_undone_when_the_style_changes() -> None:
+    backend = TogaBackend()
+    node = backend.createInstance("View", {"style": Style(flexDirection="row", flexWrap="wrap")})
+    for _ in range(3):
+        backend.appendChild(node, backend.createInstance("View", {}))
+
+    backend.updateInstance(
+        node,
+        {"style": Style(flexDirection="row")},
+        {"style": Style(flexDirection="row", flexWrap="wrap")},
+    )
+    assert id(node) not in backend._wrapParents
+    assert all(child in node.children for child in node.children)
+    assert node.style.direction == "row"
+
+
+def test_grid_groups_children_into_rows_with_frame_sizes() -> None:
+    """A grid groups its children into rows and sizes cells from the frames."""
+    from ruo import Root
+    from ruo.layout import Size
+
+    backend = TogaBackend()
+    container = backend.createInstance("View", {})
+    root = Root(backend, container, size=Size(200, 300))
+    root.render(
+        View(
+            style=Style(display="grid", width=200, gridTemplateColumns="1fr 1fr", gap=10),
+            children=[View(style=Style(height=20)) for _ in range(4)],
+        )
+    )
+
+    grid = container.children[0]
+    rows = backend._wrapLines.get(id(grid), [])
+    assert len(rows) == 2, f"expected 2 rows, got {len(rows)}"
+    assert all(len(row.children) == 2 for row in rows)
+    # Pack sizes come from the engine's frames, so the columns align:
+    # (200 - 10 gap) / 2 = 95.
+    first = rows[0].children[0]
+    assert first.style.width == 95, first.style.width
+
+
+def test_clip_path_circle_is_approximated_with_a_radius() -> None:
+    """GTK rejects clip-path: circle/ellipse become a 50% border radius."""
+    backend = TogaBackend()
+    for clip in ("circle(50%)", "ellipse(50% 30%)"):
+        rules = " ".join(backend._cssRules(Style(clipPath=clip)))
+        assert "border-radius: 50%;" in rules, (clip, rules)
+
+    # An explicit radius wins over the approximation.
+    rules = " ".join(backend._cssRules(Style(clipPath="circle(50%)", borderRadius=8)))
+    assert "border-radius: 8px;" in rules
+    assert "border-radius: 50%;" not in rules
+
+    # Shapes GTK cannot approximate add nothing.
+    rules = " ".join(backend._cssRules(Style(clipPath="inset(10px)")))
+    assert "border-radius" not in rules

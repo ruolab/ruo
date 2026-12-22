@@ -63,7 +63,7 @@ def _runLoopWake(loop: object) -> Callable[[], None] | None:
     try:
         from ctypes import c_void_p
 
-        from rubicon.objc import eventloop  # type: ignore[import-not-found]
+        from rubicon.objc import eventloop
 
         libcf = eventloop.libcf
         libcf.CFRunLoopWakeUp.argtypes = [c_void_p]

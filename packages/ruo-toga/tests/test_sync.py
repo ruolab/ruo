@@ -27,7 +27,7 @@ def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     source = tmp_path / "computer"
     source.mkdir()
     (source / "screen.py").write_text("VALUE = 1\n")
-    webApp = webServer.WebApp(lambda: None)  # type: ignore[arg-type]
+    webApp = webServer.WebApp(lambda: None)
     webApp.sourceRoot = source
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), webServer._makeHandler(webApp, None))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -73,7 +73,7 @@ def test_apply_swaps_files_and_reimports(served: tuple[str, Path], tmp_path: Pat
         (source / "extra.py").unlink()
         sync.apply(sync.fetch() or b"")
 
-        import screen as reloaded  # type: ignore[import-not-found]
+        import screen as reloaded
 
         assert reloaded.VALUE == 2
         assert not (phone / "extra.py").exists()
@@ -154,7 +154,9 @@ def test_large_archive_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
             return None
 
     monkeypatch.setattr(
-        sync_module.urllib.request, "urlopen", lambda *a, **k: Response(data.getvalue())
+        sync_module.urllib.request,  # type: ignore[attr-defined]
+        "urlopen",
+        lambda *a, **k: Response(data.getvalue()),
     )
     with pytest.raises(ValueError):
         SourceSync("http://x/source.zip", tmp_path).fetch()
@@ -195,7 +197,7 @@ def Home(params):
         container = backend.createRoot()
         root = Root(backend, container, size=Size(390, 844))
         root.render(build())
-        probe.setCount(5)  # type: ignore[attr-defined]
+        probe.setCount(5)
         assert "before 5" in _texts(container)
 
         (source / "app" / "index.py").write_text(screen.replace("{label}", "after"))
@@ -204,7 +206,7 @@ def Home(params):
 
         assert "after 5" in _texts(container)  # new code, same state
         # Like Fast Refresh: the edited component re-runs its effects.
-        assert probe.runs == ["before", "after"]  # type: ignore[attr-defined]
+        assert probe.runs == ["before", "after"]
     finally:
         sys.path.remove(str(phone))
         sys.modules.pop("probe", None)
