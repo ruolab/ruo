@@ -266,6 +266,7 @@ def test_position_try_fallback_keeps_an_absolute_box_inside() -> None:
         """
     )
     root, container = makeRoot(sheet)
+    root.setSize(Size(800, 600))
     root.render(View(style=Style(width=100, height=100), children=[View(className="popover")]))
     outer = container.children[0]
     assert isinstance(outer, Node)
@@ -315,6 +316,7 @@ def test_position_try_order_picks_the_widest_fitting_fallback() -> None:
         """
     )
     root, container = makeRoot(sheet)
+    root.setSize(Size(800, 600))
     root.render(View(style=Style(width=100, height=100), children=[View(className="popover")]))
     outer = container.children[0]
     assert isinstance(outer, Node)

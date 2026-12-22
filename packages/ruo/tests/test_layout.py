@@ -70,8 +70,9 @@ def test_vertical_writing_mode_stacks_blocks_horizontally() -> None:
     )
     run(root)
     first, second = root.children
-    assert frameOf(first) == Frame(80, 0, 20, 100)
-    assert frameOf(second) == Frame(60, 0, 20, 100)
+    # An explicit size wins over the block-axis fill, like the browser.
+    assert frameOf(first) == Frame(80, 0, 20, 10)
+    assert frameOf(second) == Frame(60, 0, 20, 10)
 
     leftToRight = Box(
         Style(display="block", width=100, height=100, writingMode="vertical-lr"),
@@ -79,8 +80,9 @@ def test_vertical_writing_mode_stacks_blocks_horizontally() -> None:
     )
     run(leftToRight)
     first, second = leftToRight.children
-    assert frameOf(first) == Frame(0, 0, 20, 100)
-    assert frameOf(second) == Frame(20, 0, 20, 100)
+    # An explicit size wins over the block-axis fill, like the browser.
+    assert frameOf(first) == Frame(0, 0, 20, 10)
+    assert frameOf(second) == Frame(20, 0, 20, 10)
 
 
 def test_inline_line_boxes_wrap_and_align_on_the_baseline() -> None:
@@ -583,9 +585,12 @@ def test_column_wraps_items() -> None:
     run(root)
 
     first, second, third = root.children
+    # align-content defaults to stretch: the 10px of free cross space is
+    # shared by the two columns, so the second column starts at 45 (checked
+    # against the browser).
     assert frameOf(first) == Frame(0, 0, 40, 40)
-    assert frameOf(second) == Frame(40, 0, 50, 40)
-    assert frameOf(third) == Frame(40, 40, 30, 10)
+    assert frameOf(second) == Frame(45, 0, 50, 40)
+    assert frameOf(third) == Frame(45, 40, 30, 10)
 
 
 def test_column_wrap_aligns_columns() -> None:
@@ -679,6 +684,21 @@ def test_env_uses_fallback_until_the_platform_provides_a_value() -> None:
 
     widths = [frameOf(child).width for child in root.children]
     assert widths == [24.0, 10.0]
+
+
+def test_env_reads_the_platform_values() -> None:
+    root = Box(
+        Style(width=200),
+        children=[
+            Box(Style(width="env(safe-area-inset-left, 24px)", height=10)),
+            Box(Style(width="calc(env(safe-area-inset-left) + 10px)", height=10)),
+            Box(Style(width="env(unknown-inset, 7px)", height=10)),
+        ],
+    )
+    layout(root, Size(200, 100), measure, env={"safe-area-inset-left": 44.0})
+
+    widths = [frameOf(child).width for child in root.children]
+    assert widths == [44.0, 54.0, 7.0]
 
 
 def test_flex_order() -> None:
@@ -867,3 +887,28 @@ def test_grid_row_spans_reserve_cells() -> None:
     assert below.frame is not None and (below.frame.x, below.frame.y) == (100, 20)
     # The span grows the last spanned row so the tall item fits: 20 + 30.
     assert placed.frame is not None and (placed.frame.x, placed.frame.y) == (100, 50)
+
+
+def test_min_height_makes_the_content_height_definite() -> None:
+    """An auto height bounded by min-height lets flex items grow, like the browser."""
+    root = Box(
+        Style(minHeight=300),
+        children=[Box(Style(flexGrow=1, height=50))],
+    )
+    run(root, width=400, height=300)
+
+    child = frameOf(root.children[0])
+    assert child.height == 300, child
+
+
+def test_row_stretch_fills_a_min_height_container() -> None:
+    """In a row, the default align-items: stretch fills the definite height."""
+    root = Box(
+        Style(width=300, minHeight=200, flexDirection="row"),
+        children=[Box(Style(flexGrow=1, width=50))],
+    )
+    run(root, width=300, height=200)
+
+    child = frameOf(root.children[0])
+    assert child.width == 300, child
+    assert child.height == 200, child

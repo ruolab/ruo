@@ -57,3 +57,48 @@ def test_build_options(tmp_path: Path) -> None:
 def test_build_rejects_a_non_project(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="ruoconfig"):
         buildApp(tmp_path)
+
+
+def test_bundle_is_self_contained_and_renders(tmp_path: Path) -> None:
+    """Extracting the bundle like the launcher does yields a renderable app.
+
+    This exercises the artifact a user ships: the .pyz is unzipped, its
+    sources are put on the path exactly as the launcher does, and the app is
+    rendered. A missing file in the bundle fails here.
+    """
+    from ruo import Root
+    from ruo.element import el
+    from ruo.layout import Size
+    from ruo_lang.import_hook import JsxFinder, install
+    from ruo_test import HeadlessBackend, collectText
+
+    project = makeProject(tmp_path)
+    result = buildApp(project)
+
+    extracted = tmp_path / "extracted"
+    with zipfile.ZipFile(result.bundle) as archive:
+        archive.extractall(extracted)
+
+    # The launcher inserts <cache>/src and <cache> on the path.
+    sys.path.insert(0, str(extracted / "src"))
+    sys.path.insert(0, str(extracted))
+    install([extracted])
+    try:
+        from app.index import Home  # type: ignore[import-not-found]
+
+        backend = HeadlessBackend()
+        container = backend.createRoot()
+        Root(backend, container, size=Size(1024, 800)).render(el(Home, params={}))
+        assert "Dashboard" in collectText(container)
+    finally:
+        sys.path.remove(str(extracted / "src"))
+        sys.path.remove(str(extracted))
+        for finder in list(sys.meta_path):
+            if isinstance(finder, JsxFinder):
+                sys.meta_path.remove(finder)
+        for name in [
+            name
+            for name in sys.modules
+            if name.split(".")[0] in {"app", "components", "utils", "hooks"}
+        ]:
+            del sys.modules[name]

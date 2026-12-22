@@ -1,4 +1,18 @@
-"""Element tree primitives."""
+"""Element tree primitives.
+
+This module defines the fundamental declarative building blocks of Ruo:
+
+* :class:`Element` — an immutable description of a host component or a
+  component function (the result of ``<View .../>`` or ``el(View, ...)``).
+* :class:`Component` — a user component wrapped so the reconciler, not the
+  caller, executes it (this is what makes hooks work).
+* :class:`HostComponent` — a primitive provided by a backend (``View``,
+  ``Text``, ...), identified by a string ``kind``.
+
+Elements are never rendered directly: the reconciler in :mod:`ruo.runtime`
+turns an element tree into mounted host instances, diffs it on every update
+and reuses instances wherever the type and key are unchanged.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +28,18 @@ Props = Mapping[str, Any]
 
 @dataclass(frozen=True, eq=False)
 class Element:
-    """A declaration of a host component or of a component function."""
+    """An immutable declaration of a host component or a component function.
+
+    ``type`` is either a string host-kind (e.g. ``"View"``) for primitives,
+    or a :class:`Component` / callable for user components. ``props`` are the
+    attributes passed to the component. ``children`` is the flattened tuple of
+    child elements and text strings. ``key``, when set, is used by the
+    reconciler to preserve instance identity across re-renders (it is read
+    automatically from ``props["key"]``).
+
+    Elements are value objects: they describe *what* to render, never *how*.
+    The reconciler owns the mutable tree of mounted instances.
+    """
 
     type: str | Component
     props: Props
@@ -28,10 +53,17 @@ class Element:
 
 
 class Component:
-    """A callable component.
+    """A callable component whose body is executed by the reconciler.
 
-    Calling it returns an :class:`Element` without executing the function:
-    the reconciler runs it, which is what makes hooks work.
+    Wrap a component function with :func:`component` (or simply pass any
+    callable as ``element.type``). Calling a ``Component`` does **not** run
+    the function: it returns an :class:`Element`. The reconciler later calls
+    the wrapped function inside a component instance so that hooks
+    (:func:`useState`, :func:`useEffect`, …) can read and write per-instance
+    state.
+
+    ``id`` is a stable identity string ``module.qualname`` that survives
+    module reloads, used by hot-reload to detect edited components.
     """
 
     def __init__(self, fn: Callable[..., Any]) -> None:
@@ -49,7 +81,12 @@ class Component:
 
 
 class HostComponent:
-    """A primitive component provided by a backend (``View``, ``Text``...)."""
+    """A primitive component provided by a backend (``View``, ``Text``, …).
+
+    ``kind`` is the string name the host backend uses to create the native
+    node. Calling a ``HostComponent`` returns an :class:`Element` whose
+    ``type`` is that kind string.
+    """
 
     def __init__(self, kind: str) -> None:
         self.kind = kind
@@ -60,21 +97,22 @@ class HostComponent:
 
 
 def component(fn: Callable[..., Any]) -> Component:
-    """Wrap *fn* as a component.
+    """Wrap *fn* as a :class:`Component`.
 
-    Deprecated for stateless components: any callable is accepted as a
-    component. Keep it for components that use hooks, which still need a
-    ``Component`` instance.
+    Stateless components do not need this: any callable is accepted as
+    ``element.type``. Use :func:`component` only when the function calls
+    hooks, since hooks require a :class:`Component` instance to anchor state.
     """
     return Component(fn)
 
 
 def el(componentType: Any, **props: Any) -> Element:
-    """Build an element without calling *componentType*.
+    """Build an :class:`Element` without calling *componentType*.
 
-    This is what the JSX transform emits for ``<Tag .../>``: a host component
-    instance becomes its kind, any other value is kept as the element type and
-    is called later by the reconciler (which is what makes hooks work).
+    This is the low-level equivalent of JSX: ``el(View, children=[...])``.
+    A :class:`HostComponent` becomes its ``kind`` string; anything else is
+    kept as the element ``type`` and is invoked later by the reconciler,
+    which is what makes hooks work.
     """
     children = normalizeChildren(props.pop("children", ()))
     if isinstance(componentType, HostComponent):
@@ -83,7 +121,12 @@ def el(componentType: Any, **props: Any) -> Element:
 
 
 def normalizeChildren(value: Any) -> tuple[Element | str, ...]:
-    """Flatten children, dropping ``None`` and booleans like JSX does."""
+    """Flatten *value* into a tuple of child elements and text strings.
+
+    Behaves like JSX children: ``None`` and booleans are dropped, strings and
+    elements pass through, numbers are stringified, and nested iterables are
+    flattened recursively. Anything else raises :exc:`TypeError`.
+    """
     if value is None or isinstance(value, bool):
         return ()
     if isinstance(value, (str, Element)):

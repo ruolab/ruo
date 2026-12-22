@@ -7,11 +7,12 @@ import sys
 import types
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from ruo.cli import main
+from ruo.config import AppConfig
 from ruo.start import changedFiles, purgeModules, renderOnce, snapshot
 
 SCREEN = """
@@ -231,9 +232,7 @@ def test_cli_start_passes_the_go_choice(monkeypatch: pytest.MonkeyPatch) -> None
     assert calls["backend"] is None
 
 
-def test_web_without_go_stays_on_loopback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_web_without_go_stays_on_loopback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import ruo_web.server
 
     from ruo import View
@@ -245,7 +244,9 @@ def test_web_without_go_stays_on_loopback(
         captured.update(kwargs)
 
     monkeypatch.setattr(ruo_web.server, "serve", fakeServe)
-    config = types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    config = cast(
+        AppConfig, types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    )
     assert _runWeb(tmp_path, config, go=False) == 0
     assert captured["host"] == "127.0.0.1"
     assert captured["pairing"] is None
@@ -266,7 +267,9 @@ def test_web_with_go_serves_the_pairing_endpoint(
         captured.update(kwargs)
 
     monkeypatch.setattr(ruo_web.server, "serve", fakeServe)
-    config = types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    config = cast(
+        AppConfig, types.SimpleNamespace(app=lambda: View(), styles=None, size=(100, 100))
+    )
     assert _runWeb(tmp_path, config, go=True) == 0
     assert captured["host"] == "0.0.0.0"
     assert isinstance(captured["pairing"], PairingStore)
@@ -282,10 +285,12 @@ def test_auto_uses_the_window_with_a_display(
     monkeypatch.setattr("ruo.start._hasGsk", lambda: True)
     calls: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(
-        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0
+        "ruo.start._runGsk",
+        lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0,  # type: ignore[func-returns-value]
     )
     monkeypatch.setattr(
-        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0
+        "ruo.start._runWeb",
+        lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0,  # type: ignore[func-returns-value]
     )
 
     assert start(tmp_path) == 0
@@ -302,19 +307,39 @@ def test_auto_falls_back_to_web_without_gtk(
     monkeypatch.setattr("ruo.start._hasGsk", lambda: False)
     calls: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(
-        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0
+        "ruo.start._runGsk",
+        lambda root, config, **kwargs: calls.append(("gsk", kwargs)) or 0,  # type: ignore[func-returns-value]
     )
     monkeypatch.setattr(
-        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0
+        "ruo.start._runWeb",
+        lambda root, config, **kwargs: calls.append(("web", kwargs)) or 0,  # type: ignore[func-returns-value]
     )
 
     assert start(tmp_path) == 0
     assert calls == [("web", {"go": True})]
 
 
-def test_auto_goes_web_without_a_display(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_auto_explains_a_missing_desktop_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """With a display but no GTK bindings, start() says why it uses the web."""
+    from ruo.start import start
+
+    writeApp(tmp_path)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr("ruo.start._hasGsk", lambda: False)
+    monkeypatch.setattr(
+        "ruo.start._runWeb",
+        lambda root, config, **kwargs: 0,
+    )
+
+    assert start(tmp_path) == 0
+    captured = capsys.readouterr()
+    assert "desktop window unavailable" in captured.err
+    assert "pygobject" in captured.err
+
+
+def test_auto_goes_web_without_a_display(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ruo.start import start
 
     writeApp(tmp_path)
@@ -323,10 +348,12 @@ def test_auto_goes_web_without_a_display(
     monkeypatch.setattr("ruo.start._hasGsk", lambda: True)
     calls: list[str] = []
     monkeypatch.setattr(
-        "ruo.start._runGsk", lambda root, config, **kwargs: calls.append("gsk") or 0
+        "ruo.start._runGsk",
+        lambda root, config, **kwargs: calls.append("gsk") or 0,  # type: ignore[func-returns-value]
     )
     monkeypatch.setattr(
-        "ruo.start._runWeb", lambda root, config, **kwargs: calls.append("web") or 0
+        "ruo.start._runWeb",
+        lambda root, config, **kwargs: calls.append("web") or 0,  # type: ignore[func-returns-value]
     )
 
     assert start(tmp_path) == 0

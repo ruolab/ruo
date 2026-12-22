@@ -127,7 +127,8 @@ def test_page_keeps_an_explicit_height() -> None:
 
 def test_content_size_reports_overflow() -> None:
     root, _ = makeRoot()
-    root.render(View(children=[View(style=Style(height=300))]))
+    # flexShrink 0: overflow content keeps its size, as on the web.
+    root.render(View(children=[View(style=Style(height=300, flexShrink=0))]))
 
     assert root.contentSize.width <= 200
     assert root.contentSize.height == 300
@@ -358,9 +359,10 @@ def test_text_shrinks_to_fit_by_default() -> None:
     assert isinstance(page, Node)
     text = page.children[0]
     assert isinstance(text, Node)
-    # Headless text measurement: one character is 8px wide by default.
+    # Headless text measurement: one character is 16px wide by default,
+    # like the browser's initial font size.
     assert text.frame is not None
-    assert text.frame.width == 16
+    assert text.frame.width == 32
 
 
 def test_long_text_still_wraps_at_the_container_width() -> None:
@@ -385,7 +387,7 @@ def test_button_shrinks_to_fit_by_default() -> None:
     button = page.children[0]
     assert isinstance(button, Node)
     assert button.frame is not None
-    assert button.frame.width == 16
+    assert button.frame.width == 32
 
 
 def test_link_shrinks_to_fit_by_default() -> None:
@@ -397,7 +399,7 @@ def test_link_shrinks_to_fit_by_default() -> None:
     link = page.children[0]
     assert isinstance(link, Node)
     assert link.frame is not None
-    assert link.frame.width == 32
+    assert link.frame.width == 64
 
 
 def test_raw_text_inherits_the_parent_font_size() -> None:
@@ -555,9 +557,11 @@ def test_native_fallback_is_counted_by_reason() -> None:
     if os.environ.get("RUO_LAYOUT", "").strip().lower() == "python":
         pytest.skip("native core disabled")
     backend = HeadlessBackend()
-    before = native.fallback_reasons().get("flexWrap", 0)
+    # repeat() is not ported: the native core falls back safely to Python.
+    before = native.fallback_reasons().get("gridTemplate", 0)
     page = Box(
-        style=Style(width=100, flexWrap="wrap"), children=[Box(style=Style(width=10, height=10))]
+        style=Style(width=100, height=100, display="grid", gridTemplateColumns="repeat(2, 1fr)"),
+        children=[Box(style=Style(width=10, height=10))],
     )
     layout(page, Size(100, 100), backend.measureText)
-    assert native.fallback_reasons().get("flexWrap", 0) == before + 1
+    assert native.fallback_reasons().get("gridTemplate", 0) == before + 1

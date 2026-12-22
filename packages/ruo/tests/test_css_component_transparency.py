@@ -62,7 +62,10 @@ def test_root_element_height_percent_fills_the_viewport() -> None:
     container = backend.createRoot()
     root = Root(backend, container, size=Size(390, 844))
     root.render(View(style=Style(height="100%"), children=[View(style=Style(height=10))]))
-    assert container.children[0].frame.height == 844
+    frame = container.children[0].frame
+    assert frame is not None
+    assert frame.height == 844
     # Taller content still scrolls.
-    root.render(View(children=[View(style=Style(height=2000))]))
+    # flexShrink 0: overflow content keeps its size, as on the web.
+    root.render(View(children=[View(style=Style(height=2000, flexShrink=0))]))
     assert root.contentSize.height == 2000

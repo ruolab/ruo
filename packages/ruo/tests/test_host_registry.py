@@ -1,13 +1,20 @@
-"""Tests for custom host components (widget plugins)."""
+"""Tests for custom host components (widget plugins) and the conformance kit."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
-from ruo import Root, registerHostComponent
+from ruo import Root, Text, View, registerHostComponent
 from ruo.element import el
 from ruo.host import hostFactory, unregisterHostComponent
-from ruo_test import HeadlessBackend, Node
+from ruo_test import (
+    HeadlessBackend,
+    Node,
+    assertHostWidget,
+    collectText,
+    renderTree,
+)
 
 
 def makeRoot() -> tuple[Root, Node]:
@@ -59,3 +66,56 @@ def test_registering_again_replaces_the_factory() -> None:
         assert node.kind == "Second"
     finally:
         unregisterHostComponent("Chart")
+
+
+# -- conformance kit ---------------------------------------------------------
+
+
+def test_assert_host_widget_passes_for_a_valid_plugin() -> None:
+    def chartFactory(props: Mapping[str, Any]) -> Node:
+        return Node("Chart", dict(props))
+
+    assertHostWidget("Chart", chartFactory, {"value": 1})
+    # The registry is restored after the check.
+    assert hostFactory("Chart") is None
+
+
+def test_assert_host_widget_restores_the_registry_on_failure() -> None:
+    def brokenFactory(props: Mapping[str, Any]) -> Node:
+        raise ValueError("broken plugin")
+
+    try:
+        assertHostWidget("Chart", brokenFactory)
+    except ValueError:
+        pass
+    else:  # pragma: no cover - the factory must have raised
+        raise AssertionError("assertHostWidget did not propagate the factory error")
+    assert hostFactory("Chart") is None
+
+
+def test_render_tree_mounts_an_element() -> None:
+    container = renderTree(el(View, children=[el(Text, children=["hello"])]))
+    assert container.kind == "root"
+    assert collectText(container) == "hello"
+
+
+def test_render_tree_honors_the_size() -> None:
+    container = renderTree(el(View, children=[el(Text, children=["hi"])]), size=(390, 844))
+    assert container.kind == "root"
+    child = container.children[0]
+    assert isinstance(child, Node)
+    assert child.frame is not None
+    assert child.frame.width <= 390
+
+
+def test_collect_text_is_depth_first() -> None:
+    container = renderTree(
+        el(
+            View,
+            children=[
+                el(Text, children=["a"]),
+                el(View, children=[el(Text, children=["b"]), el(Text, children=["c"])]),
+            ],
+        )
+    )
+    assert collectText(container) == "abc"

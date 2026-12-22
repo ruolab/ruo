@@ -63,6 +63,14 @@ def test_pointer_event_carries_local_coordinates() -> None:
     assert (event.x, event.y, event.button, event.pointer_type) == (10, 20, 1, "touch")
 
 
+def test_pointer_event_carries_page_coordinates() -> None:
+    event = PointerEvent("pointermove", x=4, y=6, page_x=104, page_y=206)
+
+    assert (event.x, event.y) == (4, 6)
+    assert (event.page_x, event.page_y) == (104, 206)
+    assert PointerEvent("pointermove").page_x == 0
+
+
 def test_touch_event_carries_points() -> None:
     from ruo.events import TouchEvent, TouchPoint
 

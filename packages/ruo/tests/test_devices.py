@@ -203,9 +203,7 @@ def test_ios_devices_use_xtool_on_linux(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
     devices = iosDevices()
-    assert [device.name for device in devices] == [
-        "Espoir LOEMBA [usb]: 00008110-000944C11A62401E"
-    ]
+    assert [device.name for device in devices] == ["Espoir LOEMBA [usb]: 00008110-000944C11A62401E"]
     assert devices[0].target == "00008110-000944C11A62401E"
 
 
@@ -323,4 +321,3 @@ def test_launch_target_dispatches_on_the_device_kind(
     simulator = Device("iPhone 15 (Booted)", "AAAA-BBBB", "simulator")
     assert launchTarget("ios", "http://machine:8000/", simulator) is None
     assert calls[-1][0].endswith("xcrun")
-

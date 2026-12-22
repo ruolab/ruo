@@ -51,9 +51,7 @@ def test_every_version_matches_segno(length: int, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.parametrize("error", ["L", "M", "Q", "H"])
-def test_every_error_level_matches_segno(
-    error: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_every_error_level_matches_segno(error: str, monkeypatch: pytest.MonkeyPatch) -> None:
     data = "ruo://10.0.0.2:8080?token=xyz"
     assert qrMatrix(data, error=error, mask=0) == reference(
         data, error=error, mask=0, monkeypatch=monkeypatch

@@ -192,20 +192,29 @@ def _runWeb(root: Path, config: AppConfig, *, go: bool = True) -> int:
         # The pairing QR code and its menu are printed by the server itself.
         print(f"[ruo] web: {url.replace('0.0.0.0', localAddress())}", file=sys.stderr, flush=True)
 
-    serve(
-        # A callable so a reload re-scans and re-imports the routes.
-        lambda: _appElement(root, config),
-        styles=config.styles,
-        # Ruo Go needs the LAN address of this machine; without it the web
-        # preview stays on the loopback interface.
-        host="0.0.0.0" if go else "127.0.0.1",
-        port=port,
-        size=config.size,
-        watch=root,
-        public=root / "public",
-        pairing=PairingStore() if go else None,
-        onReady=announce,
-    )
+    try:
+        serve(
+            # A callable so a reload re-scans and re-imports the routes.
+            lambda: _appElement(root, config),
+            styles=config.styles,
+            # Ruo Go needs the LAN address of this machine; without it the web
+            # preview stays on the loopback interface.
+            host="0.0.0.0" if go else "127.0.0.1",
+            port=port,
+            size=config.size,
+            watch=root,
+            public=root / "public",
+            pairing=PairingStore() if go else None,
+            onReady=announce,
+        )
+    except OSError as error:
+        # The common case: another `ruo start` already owns the port.
+        print(
+            f"[ruo] cannot serve on port {port}: {error.strerror or error}. "
+            f"Is another `ruo start` running? Stop it or set PORT.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -327,6 +336,15 @@ def start(
         elif hasDisplay and _hasGsk():
             backend = "gsk"
         else:
+            if hasDisplay:
+                # A display exists but the window backend cannot run: say so,
+                # or the missing `d` key in the web menu looks like a regression.
+                print(
+                    "[ruo] desktop window unavailable (missing gi or ruo-skia in this "
+                    "environment): using the web backend. Install pygobject + GTK4 to "
+                    "get the window back.",
+                    file=sys.stderr,
+                )
             backend = "web"
     reload = reload and config.reload
     if interval is None:

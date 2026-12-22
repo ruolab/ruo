@@ -363,9 +363,7 @@ def _penalty(modules: list[list[bool]]) -> int:
     score = 0
 
     # Rule 1: runs of five or more same-colored modules.
-    lines = [list(row) for row in modules] + [
-        list(column) for column in zip(*modules, strict=True)
-    ]
+    lines = [list(row) for row in modules] + [list(column) for column in zip(*modules, strict=True)]
     for line in lines:
         run = 1
         for index in range(1, size):

@@ -313,10 +313,16 @@ class Event:
 
 @dataclass
 class PointerEvent(Event):
-    """A mouse, pen or touch pointer."""
+    """A mouse, pen or touch pointer.
+
+    ``x``/``y`` are local to the event target; ``page_x``/``page_y`` are the
+    window (document) coordinates, stable while a dragged handle moves.
+    """
 
     x: float = 0.0
     y: float = 0.0
+    page_x: float = 0.0
+    page_y: float = 0.0
     button: int = 0
     buttons: int = 0
     pointer_id: int = 0
@@ -487,9 +493,14 @@ def hoverEvents(
     left = [index for index, node in enumerate(previous) if node not in kept]
     entered = [index for index, node in enumerate(current) if node not in kept]
     pairs: list[tuple[Event, list[str]]] = []
+    # Shared payload of every fired event, built once: a pointer move that
+    # crosses a boundary fires up to 8 events.
+    base = {item.name: getattr(event, item.name) for item in fields(PointerEvent)}
+    base.pop("path", None)
+    base.pop("immediate_stopped", None)
 
     def fire(kind: str, path: Sequence[str], mouse: bool) -> None:
-        values = {item.name: getattr(event, item.name) for item in fields(PointerEvent)}
+        values = dict(base)
         values.update(
             type=kind,
             bubbles=None,
@@ -499,8 +510,6 @@ def hoverEvents(
             default_prevented=False,
             propagation_stopped=False,
         )
-        values.pop("path", None)
-        values.pop("immediate_stopped", None)
         pairs.append(((MouseEvent if mouse else PointerEvent)(**values), list(path)))
 
     if previous:
@@ -527,6 +536,8 @@ def dispatch(event: Event, path: list[str], listeners: Listeners) -> DispatchRes
     if not path:
         return result
     event.target = path[0]
+    if not listeners:
+        return _finish(event, result)
     for node in reversed(path[1:]):
         event.phase = "capture"
         _run(event, node, f"capture:{event.type}", listeners, result)
@@ -552,7 +563,11 @@ def _run(
     listeners: Listeners,
     result: DispatchResult,
 ) -> None:
-    handler = listeners.get(node, {}).get(key)
+    # No default {} here: a miss must not allocate on the hot path.
+    nodeListeners = listeners.get(node)
+    if nodeListeners is None:
+        return
+    handler = nodeListeners.get(key)
     if handler is None:
         return
     handler(event)

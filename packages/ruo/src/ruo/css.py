@@ -1690,6 +1690,9 @@ class Environment:
     scan: str = "progressive"
     grid: int = 0
     mediaType: str = "screen"
+    #: Platform values for CSS ``env()`` (``safe-area-inset-top``, ...), as
+    #: pairs so the frozen environment stays hashable for style caches.
+    platformEnv: frozenset[tuple[str, float]] = frozenset()
 
     def feature(self, name: str) -> str | None:
         """The value of a media feature, or ``None`` when unknown."""

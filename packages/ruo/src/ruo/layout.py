@@ -10,7 +10,7 @@ import math
 import os
 import re
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -235,13 +235,21 @@ def layout(
     measure: MeasureText,
     theme: Theme = DEFAULT_THEME,
     baseline: MeasureBaseline | None = None,
+    env: Mapping[str, float] | None = None,
 ) -> None:
-    """Lay out *root* and fill every ``frame``."""
-    if _native is not None and _native[0](
-        root, available.width, available.height, measure, _nativeContext()
+    """Lay out *root* and fill every ``frame``.
+
+    *env* holds the platform values of CSS ``env()`` (safe-area insets, ...).
+    The native core does not know them, so a layout that needs them stays in
+    Python.
+    """
+    if (
+        not env
+        and _native is not None
+        and _native[0](root, available.width, available.height, measure, _nativeContext())
     ):
         return
-    engine = _Engine(measure, theme)
+    engine = _Engine(measure, theme, env)
     engine.baseline = baseline
     engine.run(root, available)
 
@@ -254,6 +262,7 @@ def layoutSubtree(
     natural: bool = False,
     viewport: Size | None = None,
     reuseClean: bool = False,
+    env: Mapping[str, float] | None = None,
 ) -> Size:
     """Re-run layout for *box* with the constraints of its previous layout.
 
@@ -267,7 +276,7 @@ def layoutSubtree(
     constraints = box.constraints
     if constraints is None:
         raise ValueError("box has never been laid out")
-    if _native is not None:
+    if not env and _native is not None:
         size = _native[1](
             box,
             measure,
@@ -278,7 +287,7 @@ def layoutSubtree(
         )
         if size is not None:
             return Size(size[0], size[1])
-    engine = _Engine(measure, theme)
+    engine = _Engine(measure, theme, env)
     engine.reuseClean = reuseClean
     if viewport is not None:
         engine.rootFrame = Frame(0, 0, viewport.width, viewport.height)
@@ -385,11 +394,18 @@ def _lengthTokens(text: str) -> list[tuple[str, object]] | None:
 class _LengthParser:
     """Recursive descent over CSS length math: calc(), min(), max(), clamp()."""
 
-    def __init__(self, tokens: list[tuple[str, object]], base: float, viewport: Size) -> None:
+    def __init__(
+        self,
+        tokens: list[tuple[str, object]],
+        base: float,
+        viewport: Size,
+        env: Mapping[str, float] | None = None,
+    ) -> None:
         self.tokens = tokens
         self.index = 0
         self.base = base
         self.viewport = viewport
+        self.env = env or {}
 
     def done(self) -> bool:
         return self.index == len(self.tokens)
@@ -495,16 +511,17 @@ class _LengthParser:
         raise ValueError(kind)
 
     def _env(self) -> float:
-        """CSS ``env(name[, fallback])``; platform values default to zero."""
+        """CSS ``env(name[, fallback])``: a platform value, else the fallback."""
         token = self._take()
         if token[0] != "func":
             raise ValueError("env")
+        name = str(token[1])
         fallback = 0.0
         if self._peek() == ("op", ","):
             self._take()
             fallback = self._expression()
         self._expect(")")
-        return fallback
+        return self.env.get(name, fallback)
 
     def _round(self) -> float:
         """CSS ``round([strategy,] value[, step])``."""
@@ -547,12 +564,14 @@ class _LengthParser:
         return min((lower, upper), key=lambda candidate: (abs(candidate - value), -candidate))
 
 
-def _evalLength(text: str, base: float, viewport: Size) -> float | None:
+def _evalLength(
+    text: str, base: float, viewport: Size, env: Mapping[str, float] | None = None
+) -> float | None:
     """Evaluate a CSS length expression, or ``None`` when unsupported."""
     tokens = _lengthTokens(text)
     if not tokens:
         return None
-    parser = _LengthParser(tokens, base, viewport)
+    parser = _LengthParser(tokens, base, viewport, env)
     try:
         value = parser.parse()
     except (ValueError, ZeroDivisionError):
@@ -701,9 +720,13 @@ def _anchorSize(value: Any, prop: str, anchorFrame: Frame | None) -> Any:
 
 
 class _Engine:
-    def __init__(self, measure: MeasureText, theme: Theme) -> None:
+    def __init__(
+        self, measure: MeasureText, theme: Theme, env: Mapping[str, float] | None = None
+    ) -> None:
         self.measure = measure
         self.theme = theme
+        #: Platform values of CSS ``env()``, empty when none are provided.
+        self.env = env or {}
         #: Incremental runs skip unchanged subtrees whose constraints match.
         self.reuseClean = False
         self.baseline: MeasureBaseline | None = None
@@ -747,7 +770,7 @@ class _Engine:
             or any(unit in text for unit in ("vw", "vh", "vmin", "vmax", "dvh"))
         ):
             return None
-        return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height))
+        return _evalLength(text, base, Size(self.rootFrame.width, self.rootFrame.height), self.env)
 
     def _len(self, value: LengthInput, base: float) -> float | None:
         if value is None:
@@ -797,7 +820,15 @@ class _Engine:
             return extra
         direction = box.style.flexDirection or "column"
         if box.style.display == "block":
-            direction = "column"
+            # Inline-level children flow on one line: the max-content width is
+            # their sum, like a browser's inline formatting context.
+            inlineFlow = all(
+                self._isInlineBox(child)
+                for child in box.children
+                if child.style.display != "none"
+                and child.style.position not in ("absolute", "fixed")
+            )
+            direction = "row" if inlineFlow else "column"
         if direction in ("row", "row-reverse") and box.style.flexWrap != "wrap":
             gap = (
                 self._len(
@@ -1072,6 +1103,39 @@ class _Engine:
             return min(specified, content)
         return content
 
+    def _shrinkFloor(self, child: Box, height: float, available: float) -> float:
+        """CSS automatic minimum size of a flex item on the block axis.
+
+        The floor is the item's min-content height: an empty box shrinks to
+        its padding, a box with content keeps enough to hold it, and an
+        explicit min-height always wins.
+        """
+        if child.style.overflow not in (None, "visible"):
+            return 0.0
+        minimum = self._len(child.style.minHeight, available)
+        if minimum is not None:
+            return minimum
+        if child.text is not None and not child.children:
+            return height
+        return min(self._minContentHeight(child, available), height)
+
+    def _minContentHeight(self, box: Box, available: float) -> float:
+        """The shortest a box can be without overflowing its content."""
+        if box.text is not None and not box.children:
+            return self.measure(box.text, box.style, 0).height
+        heights: list[float] = []
+        for child in box.children:
+            if child.style.display == "none" or child.style.position in ("absolute", "fixed"):
+                continue
+            explicit = self._len(child.style.height, available)
+            minimum = self._minContentHeight(child, available)
+            m = self._edges(child.style, "margin", available)
+            heights.append((minimum if explicit is None else min(explicit, minimum)) + m[0] + m[2])
+        direction = box.style.flexDirection or "column"
+        if direction in ("column", "column-reverse"):
+            return sum(heights)
+        return max(heights, default=0.0)
+
     def _placeMeasured(self, box: Box, x: float, y: float, forcedH: float | None = None) -> Size:
         """Move an already laid out box instead of laying it out again.
 
@@ -1167,6 +1231,14 @@ class _Engine:
 
         # content-keyword heights are resolved after children layout.
         deferHeight = forcedH is None and resolvedH in (MIN_CONTENT, MAX_CONTENT, FIT_CONTENT)
+
+        if contentH is None and not deferHeight:
+            # An auto height bounded by min-height is definite for the
+            # children: the browser lets flex items grow and stretch into it
+            # (the root's min-height: 100dvh is the common case).
+            minimumH = self._len(style.minHeight, availH)
+            if minimumH is not None:
+                contentH = max(minimumH - extraH, 0.0)
 
         if box.text is not None and not box.children:
             measured = self.measure(box.text, style, contentW)
@@ -1420,7 +1492,7 @@ class _Engine:
         grow = [self._flex(child.style)[0] for child in items]
         shrink = [self._flex(child.style)[1] for child in items]
         floors = [
-            0.0 if child.style.overflow not in (None, "visible") else height
+            self._shrinkFloor(child, height, contentH or 0.0)
             for child, height in zip(items, heights, strict=False)
         ]
         finals = list(heights)
@@ -1471,15 +1543,22 @@ class _Engine:
             if bottomAuto:
                 marginB += autoSizeY
             leftAuto, rightAuto = self._autoMarginSides(child.style, "x")
+            alignment = aligns[index]
+            if (box.style.direction or "ltr").strip().lower() == "rtl":
+                # RTL: the cross-start edge is on the right.
+                if alignment in ("flex-start", "start", "stretch"):
+                    alignment = "flex-end"
+                elif alignment in ("flex-end", "end"):
+                    alignment = "flex-start"
             if leftAuto and rightAuto:
                 childX = x + (contentW - widths[index]) / 2
             elif leftAuto:
                 childX = x + contentW - widths[index] - marginR
             elif rightAuto:
                 childX = x + marginL
-            elif aligns[index] == "center":
+            elif alignment == "center":
                 childX = x + marginL + (contentW - widths[index] - marginL - marginR) / 2
-            elif aligns[index] == "flex-end":
+            elif alignment == "flex-end":
                 childX = x + contentW - widths[index] - marginR
             else:
                 childX = x + marginL
@@ -1723,6 +1802,17 @@ class _Engine:
         columnWidths = [max(widths[index] for index in column) for column in columns]
         alignContent, _justify = self._contentAlignment(box.style)
         totalW = sum(columnWidths) + crossGap * max(len(columns) - 1, 0)
+        if (
+            box.style.alignContent is None
+            and box.style.placeContent is None
+            and contentW > totalW
+            and columnWidths
+        ):
+            # CSS default align-content: normal behaves as stretch: the extra
+            # cross space is shared by the columns, like the browser.
+            share = (contentW - totalW) / len(columnWidths)
+            columnWidths = [columnW + share for columnW in columnWidths]
+            totalW = contentW
         offsetX, extraGap = self._justify(alignContent, contentW - totalW, len(columns))
         crossGap += extraGap
 
@@ -1738,6 +1828,11 @@ class _Engine:
     def _flexBase(self, child: Box, available: float) -> float:
         _grow, _shrink, basis = self._flex(child.style)
         base = self._resolveBoxSize(child.style.width, child, available)
+        if base is None and child.style.aspectRatio is not None:
+            # A known height and an aspect ratio give the width (CSS).
+            height = self._resolveBoxSize(child.style.height, child, available)
+            if height is not None:
+                base = height * child.style.aspectRatio
         basisLen = self._len(basis, available)
         if base is None:
             base = basisLen
@@ -1831,19 +1926,28 @@ class _Engine:
             cursor += marginL + widths[index] + marginR + mainGap + extra
 
         maxH = max(heights, default=0.0)
+        # The line's cross size: the definite container height when there is
+        # one (CSS aligns within the line, not within the tallest item).
+        lineH = contentH if contentH is not None else maxH
         for (child, childX, childW, marginT, marginB), height in zip(placed, heights, strict=False):
             childAlign = child.style.alignSelf or align
-            if childAlign == "stretch" and contentH is not None:
+            # CSS stretches only an auto cross size: an explicit height wins.
+            autoHeight = self._resolveBoxSize(child.style.height, child, contentH or 0.0) is None
+            if childAlign == "stretch" and contentH is not None and autoHeight:
                 finalH = max(contentH - marginT - marginB, 0.0)
                 if finalH == height:
                     self._placeMeasured(child, childX, y + marginT, finalH)
                 else:
                     self._box(child, childX, y + marginT, childW, finalH, contentW, contentH)
             elif childAlign == "center":
-                self._placeMeasured(child, childX, y + marginT + (maxH - height) / 2, height)
+                self._placeMeasured(child, childX, y + marginT + (lineH - height) / 2, height)
             elif childAlign == "flex-end":
-                self._placeMeasured(child, childX, y + marginT + (maxH - height), height)
-        if reverse or box.style.flexDirection == "row-reverse":
+                self._placeMeasured(child, childX, y + marginT + (lineH - height), height)
+        if (
+            reverse
+            or box.style.flexDirection == "row-reverse"
+            or (box.style.direction or "ltr").strip().lower() == "rtl"
+        ):
             for child in items:
                 frame = child.frame
                 if frame is None:
@@ -1897,6 +2001,17 @@ class _Engine:
         totalH = sum(heights) + crossGap * max(len(lines) - 1, 0)
         offsetY = 0.0
         if contentH is not None:
+            if (
+                box.style.alignContent is None
+                and box.style.placeContent is None
+                and contentH > totalH
+                and heights
+            ):
+                # CSS default align-content: normal behaves as stretch: the
+                # extra cross space is shared by the lines, like the browser.
+                share = (contentH - totalH) / len(heights)
+                heights = [height + share for height in heights]
+                totalH = contentH
             offsetY, extraGap = self._justify(alignContent, contentH - totalH, len(lines))
             crossGap += extraGap
 
@@ -2049,6 +2164,17 @@ class _Engine:
         totalH = sum(rowHeights) + rowGap * max(len(rowHeights) - 1, 0)
         offsetY = 0.0
         if contentH is not None:
+            if (
+                box.style.alignContent is None
+                and box.style.placeContent is None
+                and contentH > totalH
+                and rowHeights
+            ):
+                # CSS default align-content: normal behaves as stretch for
+                # grid: the extra space is shared by the rows, like the browser.
+                share = (contentH - totalH) / len(rowHeights)
+                rowHeights = [height + share for height in rowHeights]
+                totalH = contentH
             offsetY, extraRow = self._justify(alignContent, contentH - totalH, len(rowHeights))
             rowGap += extraRow
         totalW = sum(tracks) + colGap * max(columns - 1, 0)

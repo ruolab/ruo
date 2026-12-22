@@ -34,9 +34,7 @@ def _runLauncher(command: list[str]) -> str | None:
     line of its output), so the menu can show why nothing opened.
     """
     try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, timeout=10, check=False
-        )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError) as error:
         return str(error)
     if result.returncode == 0:
@@ -167,10 +165,7 @@ def iosHint(platform: str | None = None) -> str:
         return "install Xcode and boot an iOS simulator, then press i again"
     if name.startswith("linux"):
         if shutil.which("xtool"):
-            return (
-                "xtool is installed: connect an iPhone (Developer Mode), then "
-                + xtoolSetup()
-            )
+            return "xtool is installed: connect an iPhone (Developer Mode), then " + xtoolSetup()
         return (
             "install xtool to build the iOS shell on Linux "
             f"({_XTOOL_URL}#installation), with the Darwin SDK and a Swift toolchain"
@@ -209,9 +204,7 @@ class Device:
 def _commandLines(command: list[str]) -> list[str]:
     """The non-empty output lines of *command*, bounded: [] when it fails."""
     try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, timeout=5, check=False
-        )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
     if result.returncode != 0:

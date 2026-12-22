@@ -662,7 +662,8 @@ def test_root_min_height_dvh_and_overflow_track_window_resize() -> None:
     assert root.contentSize.width >= 400
     assert root.contentSize.height >= 300
 
-    root.render(View(children=[View(style=Style(width=2000, height=2000))]))
+    # flexShrink 0: overflow content keeps its size, as on the web.
+    root.render(View(children=[View(style=Style(width=2000, height=2000, flexShrink=0))]))
     assert root.contentSize.width >= 2000
     assert root.contentSize.height >= 2000
     root.setSize(Size(800, 600))

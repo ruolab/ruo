@@ -1346,7 +1346,9 @@ class Root:
         self._layoutSignature: tuple[Any, ...] | None = None
         #: id(host node) -> (node, frame) last sent with ``setFrame``.
         self._sentFrames: dict[int, tuple[Any, Frame]] = {}
+        #: Entries hold a whole Style (~6 KB): the cap bounds the cache.
         self._measureCache: dict[tuple[Any, ...], Size] = {}
+        self._measureCacheLimit = 512
         self._boxByInstance: dict[int, Box] = {}
         self._rootBox: Box | None = None
         self.onUpdate: Callable[[], None] | None = None
@@ -1363,6 +1365,12 @@ class Root:
     def setSize(self, size: Size) -> None:
         """Update the viewport size and re-layout."""
         self.size = size
+        if self._element is not None:
+            self.scheduleUpdate()
+
+    def setEnvironment(self, environment: Environment) -> None:
+        """Update the media / platform environment and re-layout."""
+        self.environment = environment
         if self._element is not None:
             self.scheduleUpdate()
 
@@ -1639,7 +1647,8 @@ class Root:
             self._rootBox = rootBox
         for child in boxes:
             child.parent = rootBox
-        signature = (_boxLayoutKey(rootBox), self.size)
+        # The platform env values change lengths without changing any style.
+        signature = (_boxLayoutKey(rootBox), self.size, self.environment.platformEnv)
         if signature == self._layoutSignature:
             # Only paint properties changed: frames are already correct.
             return
@@ -1657,6 +1666,7 @@ class Root:
                 measure,
                 self.theme,
                 baseline=getattr(self.host, "measureBaseline", None),
+                env=dict(self.environment.platformEnv),
             )
         self._layoutSignature = signature
         contentWidth = 0.0
@@ -1834,7 +1844,13 @@ class Root:
                 return False
             previous = node.lastSize
             size = layoutSubtree(
-                node, measure, self.theme, natural=True, viewport=self.size, reuseClean=True
+                node,
+                measure,
+                self.theme,
+                natural=True,
+                viewport=self.size,
+                reuseClean=True,
+                env=dict(self.environment.platformEnv),
             )
             if previous == size:
                 return True
@@ -1850,7 +1866,9 @@ class Root:
                 return self.host.measureText(text, style, maxWidth)
             if cached is None:
                 cached = self.host.measureText(text, style, maxWidth)
-                if len(self._measureCache) > 4096:
+                # A Style is a ~6 KB object: the cap bounds the cache to a
+                # few MB while keeping exact value-based hits.
+                if len(self._measureCache) > self._measureCacheLimit:
                     self._measureCache.clear()
                 self._measureCache[key] = cached
             return cached
@@ -2097,23 +2115,33 @@ def _inheritStyle(style: Style, parent: Style | None) -> Style:
     return result
 
 
-_textStyleCache: dict[int, tuple[Style | None, Style]] = {}
+_textStyleCache: dict[
+    int, tuple[weakref.ReferenceType[Style] | None, weakref.ReferenceType[Style]]
+] = {}
 
 
 def _textStyle(parent: Style | None) -> Style:
     """The style of raw text: inherited typography, shrunk to its content."""
     key = id(parent)
     hit = _textStyleCache.get(key)
-    if hit is not None and hit[0] is parent:
-        return hit[1]
+    if hit is not None:
+        # Weak entries: the cache must not keep a Style alive. A dead or
+        # id-reused entry never matches.
+        matched = hit[0] is None if parent is None else (hit[0] is not None and hit[0]() is parent)
+        cachedStyle = hit[1]()
+        if matched and cachedStyle is not None:
+            return cachedStyle
     style = replaceStyle(_inheritStyle(emptyStyle(), parent), width=FIT_CONTENT)
     if len(_textStyleCache) >= 512:
         _textStyleCache.clear()
-    _textStyleCache[key] = (parent, style)
+    _textStyleCache[key] = (
+        weakref.ref(parent) if parent is not None else None,
+        weakref.ref(style),
+    )
     return style
 
 
-_fitContentCache: dict[int, tuple[Style, Style]] = {}
+_fitContentCache: dict[int, tuple[weakref.ReferenceType[Style], weakref.ReferenceType[Style]]] = {}
 
 
 _rootElementCache: dict[int, tuple[weakref.ref[Style], Style]] = {}
@@ -2154,12 +2182,14 @@ def _fitContentStyle(style: Style) -> Style:
     """*style* with ``width: fit-content``, cached per source style."""
     key = id(style)
     hit = _fitContentCache.get(key)
-    if hit is not None and hit[0] is style:
-        return hit[1]
+    if hit is not None and hit[0]() is style:
+        cached = hit[1]()
+        if cached is not None:
+            return cached
     result = replaceStyle(style, width=FIT_CONTENT)
     if len(_fitContentCache) >= 2048:
         _fitContentCache.clear()
-    _fitContentCache[key] = (style, result)
+    _fitContentCache[key] = (weakref.ref(style), weakref.ref(result))
     return result
 
 
